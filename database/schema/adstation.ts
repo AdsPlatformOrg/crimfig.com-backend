@@ -1,5 +1,6 @@
-import { pgTable, uuid, varchar, text, integer, bigint, boolean, timestamp, pgEnum, index } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, integer, bigint, boolean, timestamp, pgEnum, index, primaryKey } from 'drizzle-orm/pg-core';
 import { adsPromoters, adsPromoterWebsites } from './ads_promoters';
+import { adsMediaAssets } from './ads_serves_and_assets';
 
 /**
  * adstation_slot_type
@@ -122,6 +123,11 @@ export const adstationDirectCampaigns = pgTable(
     headline: text('headline'),
     imageUrl: text('image_url'),
     videoUrl: text('video_url'),
+    mediaAssetId: uuid('media_asset_id').references(() => adsMediaAssets.id),
+    adFormat: varchar('ad_format', { length: 32 }),
+    width: integer('width'),
+    height: integer('height'),
+    presetId: varchar('preset_id', { length: 64 }),
 
     // Goal and target constraints
     targetImpressions: bigint('target_impressions', { mode: 'number' }).notNull().default(0),
@@ -143,6 +149,14 @@ export const adstationDirectCampaigns = pgTable(
     index('adstation_direct_campaigns_status_idx').on(t.status),
   ],
 );
+
+export const adstationTermsAcceptances = pgTable('adstation_terms_acceptances', {
+  promoterId: uuid('promoter_id').notNull().references(() => adsPromoters.id, { onDelete: 'cascade' }),
+  termsVersion: varchar('terms_version', { length: 32 }).notNull(),
+  acceptedAt: timestamp('accepted_at', { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  primaryKey({ columns: [t.promoterId, t.termsVersion] }),
+]);
 
 /**
  * adstation_ad_events

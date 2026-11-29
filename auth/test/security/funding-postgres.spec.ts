@@ -127,6 +127,8 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     }
     await pool.query('alter table ads_campaigns drop column report_pseudonym');
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0049_campaign_report_pseudonyms.sql'), 'utf8'));
+    await pool.query('ALTER TABLE adstation_direct_campaigns DROP COLUMN media_asset_id, DROP COLUMN ad_format, DROP COLUMN width, DROP COLUMN height, DROP COLUMN preset_id');
+    await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0059_adstation_direct_creatives_and_network_modes.sql'), 'utf8'));
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0055_ads_serve_ratings.sql'), 'utf8'));
     const clients = await Promise.all([pool.connect(),pool.connect(),pool.connect()]);
     try { const ids = await Promise.all(clients.map(client=>client.query('select pg_backend_pid() id'))); expect(new Set(ids.map(result=>result.rows[0].id)).size).toBe(3); } finally { clients.forEach(client=>client.release()); }
@@ -216,7 +218,10 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const service = new AdOpportunityService(db);
     await expect(db.transaction((tx: typeof db) => (service as any).expire(tx, randomUUID()))).resolves.toBeUndefined();
   });
-  test.each(['cpc', 'cpm'] as const)('PLAN0092 Billing HTTP validates, issues and settles %s network events', async model => {
+  test.each([
+    ['PLAN0092', 'cpc', 'network'], ['PLAN0092', 'cpm', 'network'],
+    ['PLAN0172', 'cpc', 'direct'], ['PLAN0172', 'cpm', 'direct'],
+  ] as const)('%s Billing HTTP validates, issues and settles %s Network events on %s inventory', async (_plan, model, slotType) => {
     const key = 'local-plan0092-authority-key';
     const previousEnv = { ...process.env };
     process.env.INTERNAL_ECOSYSTEM_KEY = key;
@@ -266,6 +271,11 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       const paid={...body,ipHash:tokens.hashIp(visitorIp),serveBefore:new Date(Date.now()+9000).toISOString(),opportunityId,campaignId:f.campaign.id,creativeId:f.creative.id,submissionId:f.campaign.currentSubmissionId,contentRevision:f.campaign.contentRevision,promoterId:f.promoter.id,websiteId:site.id,slotId:slot.id,policyVersion:decision.policyVersion,priceNanos,clearingPriceMicros,decision};
       const client = new OpportunityClient(new ConfigService({ BILLING_API_URL:origin, INTERNAL_ECOSYSTEM_KEY:key }));
       const ledgerBefore=(await pool.query('select count(*)::int n from billing_transactions')).rows[0].n;
+      if (slotType === 'direct') {
+        await pool.query("update adstation_slots set slot_delivery_preference='off' where id=$1", [slot.id]);
+        await expect(client.reserve(paid)).rejects.toMatchObject({ reasonCode: 'BILLING_SUPPLY_INELIGIBLE' });
+        await pool.query("update adstation_slots set slot_delivery_preference='full' where id=$1", [slot.id]);
+      }
       await pool.query("update users set status='SUSPENDED' where id=$1",[f.publisher]);
       await expect(client.reserve(paid)).rejects.toMatchObject({reasonCode:'BILLING_ACCOUNT_INELIGIBLE'} satisfies Partial<OpportunityConflictError>);
       expect((await pool.query('select count(*)::int n from ads_opportunity_reservations where opportunity_id=$1',[opportunityId])).rows[0].n).toBe(0);
@@ -412,6 +422,57 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const directDeal=await service.createDirectCampaign(promoter.id,{websiteId:website.id,slotId:slot.id,clientName:'Fixture advertiser',campaignTitle:'Fixture direct campaign',destinationUrl:'https://advertiser.example.test'});
     expect(directDeal.slotId).toBe(slot.id);
     expect((await pool.query('select id, slot_tag_id from adstation_slots order by id')).rows).toEqual(beforeSlots.rows);
+  });
+
+  test('PLAN0172 requires versioned terms and an owned ready image on a live Direct slot', async () => {
+    const [promoter] = await db.insert(schema.adsPromoters).values({ userId: owner, type: 'WEBSITE' }).returning();
+    const [website] = await db.insert(schema.adsPromoterWebsites).values({
+      promoterId: promoter.id, url: 'https://publisher.example.test', domain: 'publisher.example.test',
+      verificationToken: randomUUID(), verificationMethod: 'dns_txt', verificationStatus: 'verified',
+      verificationExpiresAt: new Date(Date.now() + 86400000), policyStatus: 'approved', isActive: true,
+    }).returning();
+    const [direct] = await db.insert(schema.adstationSlots).values([
+      { websiteId: website.id, promoterId: promoter.id, name: 'Direct', slotTagId: 'cf-slot-plan0172-direct',
+        slotType: 'direct', format: 'banner', lifecycleStatus: 'active', isActive: true,
+        manualReviewStatus: 'approved', approvedRevision: 1, policyRevision: 1 },
+      { websiteId: website.id, promoterId: promoter.id, name: 'Network', slotTagId: 'cf-slot-plan0172-network',
+        slotType: 'network', format: 'banner', lifecycleStatus: 'active', installationStatus: 'verified', isActive: true },
+    ]).returning();
+    const [asset] = await db.insert(schema.adsMediaAssets).values({
+      ownerId: owner, storageKey: 'plan0172-fixture', cdnUrl: '/api/v1/uploads/media/plan0172',
+      mimeType: 'image/webp', width: 300, height: 250, bytes: 100, sha256: 'a'.repeat(64), status: 'ready',
+    }).returning();
+    const service = new AdstationService(db);
+    const dto = { websiteId: website.id, slotId: direct.id, clientName: 'Fixture', campaignTitle: 'Direct ad',
+      destinationUrl: 'https://advertiser.example.test', mediaAssetId: asset.id };
+    const terms = await service.directTerms(promoter.id);
+    expect(terms.acceptedAt).toBeNull();
+    await expect(service.createDirectCampaign(promoter.id, dto)).rejects.toThrow('Accept the current AdStation Terms');
+    const first = await service.acceptDirectTerms(promoter.id, terms.version);
+    expect(first.acceptedAt).toBeInstanceOf(Date);
+    await expect(service.acceptDirectTerms(promoter.id, terms.version)).resolves.toEqual(first);
+    await expect(service.createDirectCampaign(promoter.id, { ...dto, mediaAssetId: randomUUID() }))
+      .rejects.toThrow('ready Direct ad image');
+    const deal = await service.createDirectCampaign(promoter.id, dto);
+    expect(deal).toMatchObject({
+      mediaAssetId: asset.id, imageUrl: asset.cdnUrl, width: 300, height: 250,
+    });
+    await expect(service.updateDirectCampaign(randomUUID(), deal.id, dto)).rejects.toThrow('unauthorized');
+    await expect(service.updateDirectCampaign(promoter.id, deal.id, { ...dto, status: 'paused', mediaAssetId: undefined }))
+      .resolves.toMatchObject({ status: 'paused' });
+    await expect(service.updateDirectCampaign(promoter.id, deal.id, { ...dto, status: 'active', campaignTitle: 'Updated deal' }))
+      .resolves.toMatchObject({ status: 'active', campaignTitle: 'Updated deal' });
+    const event = { directCampaignId: deal.id, websiteId: website.id, slotId: direct.id, promoterId: promoter.id };
+    const issued = randomUUID();
+    await service.recordDirectEvent({ ...event, eventType: 'impression', idempotencyKey: `direct:${issued}:impression` });
+    await service.recordDirectEvent({ ...event, eventType: 'viewable_impression', idempotencyKey: `direct:${issued}:viewable_impression`, isViewable: true, viewDurationMs: 1000 });
+    await service.recordDirectEvent({ ...event, eventType: 'click', idempotencyKey: `direct:${issued}:click` });
+    const from = new Date(Date.now() - 60000), to = new Date(Date.now() + 60000);
+    await expect(service.websiteAnalytics(promoter.id, website.id, from, to)).resolves.toMatchObject({
+      rows: [{ source: 'direct', slotId: direct.id, dealId: deal.id, views: 1, clicks: 1 }],
+    });
+    const [updated] = await service.getDirectCampaigns(promoter.id, website.id);
+    expect(updated).toMatchObject({ deliveredImpressions: 1, deliveredClicks: 1 });
   });
 
   test('PLAN0131 owners can switch verification methods without losing good proof on alternate failure', async () => {

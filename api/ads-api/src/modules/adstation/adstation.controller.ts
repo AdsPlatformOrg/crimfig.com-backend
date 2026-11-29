@@ -3,12 +3,18 @@ import {
   Get,
   Post,
   Put,
+  Patch,
+  Query,
+  ParseUUIDPipe,
+  BadRequestException,
   Body,
   Param,
   Req,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { AdstationService } from './adstation.service';
+import { AdsRoles } from '../security/ads-staff-grants';
+import { networkDeliveryModes, type NetworkDeliveryMode } from './network-delivery-mode';
 import { PublisherInventoryController } from '../publisher-inventory/publisher-inventory.controller';
 export { CreateSlotDto } from '../publisher-inventory/publisher-inventory.controller';
 import { PromotersService } from '../promoters/promoters.service';
@@ -17,16 +23,21 @@ import {
   IsString,
   IsIn,
   IsOptional,
-  IsNumber,
+  IsInt,
+  IsISO8601,
+  Min,
+  Max,
+  IsUUID,
+  MaxLength,
 } from 'class-validator';
 
 export class UpdateDeliveryPreferenceDto {
-  @IsIn(['high', 'medium', 'low'])
-  preference: 'high' | 'medium' | 'low';
+  @IsIn(networkDeliveryModes)
+  preference: NetworkDeliveryMode;
 }
 
 export class CreateDirectDealDto {
-  @IsString()
+  @IsUUID()
   websiteId: string;
 
   @IsOptional()
@@ -34,9 +45,11 @@ export class CreateDirectDealDto {
   slotId?: string;
 
   @IsString()
+  @MaxLength(150)
   clientName: string;
 
   @IsString()
+  @MaxLength(255)
   campaignTitle: string;
 
   @IsString()
@@ -51,8 +64,39 @@ export class CreateDirectDealDto {
   imageUrl?: string;
 
   @IsOptional()
-  @IsNumber()
+  @IsUUID()
+  mediaAssetId?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(Number.MAX_SAFE_INTEGER)
   targetImpressions?: number;
+
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  startsAt?: string;
+
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  endsAt?: string;
+}
+
+class UpdateDirectDealDto extends CreateDirectDealDto {
+  @IsOptional()
+  @IsIn(['active', 'paused', 'archived'])
+  status?: 'active' | 'paused' | 'archived';
+}
+
+function directDealDates<T extends CreateDirectDealDto>(dto: T) {
+  return { ...dto, startsAt: dto.startsAt ? new Date(dto.startsAt) : undefined,
+    endsAt: dto.endsAt ? new Date(dto.endsAt) : undefined };
+}
+
+class AcceptDirectTermsDto {
+  @IsString()
+  @MaxLength(32)
+  version!: string;
 }
 
 @ApiTags('AdStation')
@@ -63,6 +107,18 @@ export class AdstationController extends PublisherInventoryController {
     promotersService: PromotersService,
     setupChecks: SetupChecksService,
   ) { super(adstationService, promotersService, setupChecks); }
+
+  @Get('direct-terms')
+  async directTerms(@Req() req: any) {
+    const promoter = await this.promotersService.getOrCreatePromoter(req.user.sub, 'WEBSITE');
+    return { status: 'success', data: await this.adstationService.directTerms(promoter.id) };
+  }
+
+  @Post('direct-terms')
+  async acceptDirectTerms(@Req() req: any, @Body() dto: AcceptDirectTermsDto) {
+    const promoter = await this.promotersService.getOrCreatePromoter(req.user.sub, 'WEBSITE');
+    return { status: 'success', data: await this.adstationService.acceptDirectTerms(promoter.id, dto.version) };
+  }
 
   @Post('websites/:websiteId/slots/:slotId/verify-consideration')
   @ApiOperation({ summary: 'Verify consideration slot status' })
@@ -86,7 +142,7 @@ export class AdstationController extends PublisherInventoryController {
 
   @Put('websites/:websiteId/delivery-preference')
   @ApiOperation({
-    summary: 'Set website delivery preference (high, medium, low)',
+    summary: 'Set website Network delivery preference',
   })
   async setDeliveryPreference(
     @Req() req: any,
@@ -151,9 +207,27 @@ export class AdstationController extends PublisherInventoryController {
     );
     const campaign = await this.adstationService.createDirectCampaign(
       promoter.id,
-      dto,
+      directDealDates(dto),
     );
     return { status: 'success', data: campaign };
+  }
+
+  @Patch('direct-campaigns/:id')
+  async updateDirectCampaign(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateDirectDealDto) {
+    const promoter = await this.promotersService.getOrCreatePromoter(req.user.sub, 'WEBSITE');
+    return { status: 'success', data: await this.adstationService.updateDirectCampaign(promoter.id, id, directDealDates(dto)) };
+  }
+
+  @Get('websites/:websiteId/analytics')
+  async websiteAnalytics(@Req() req: any, @Param('websiteId', ParseUUIDPipe) websiteId: string,
+    @Query('from') from?: string, @Query('to') to?: string) {
+    const end = to ? new Date(to) : new Date();
+    const start = from ? new Date(from) : new Date(end.getTime() - 30 * 86400000);
+    if (!(start < end) || end.getTime() - start.getTime() > 90 * 86400000) {
+      throw new BadRequestException('Choose a valid reporting period of up to 90 days.');
+    }
+    const promoter = await this.promotersService.getOrCreatePromoter(req.user.sub, 'WEBSITE');
+    return { status: 'success', data: await this.adstationService.websiteAnalytics(promoter.id, websiteId, start, end) };
   }
 
   @Post('direct-events')
@@ -173,6 +247,9 @@ export class AdstationController extends PublisherInventoryController {
       viewDurationMs?: number;
     },
   ) {
+    if (typeof dto.idempotencyKey !== 'string' || dto.idempotencyKey.startsWith('direct:')) {
+      throw new BadRequestException('Invalid Direct event key.');
+    }
     const userId = req.user.sub;
     const promoter = await this.promotersService.getOrCreatePromoter(
       userId,
@@ -220,4 +297,23 @@ export class AdstationController extends PublisherInventoryController {
     return { status: 'success', data: result };
   }
 
+}
+
+@Controller('admin/adstation/direct-campaigns')
+export class AdminAdstationDirectCampaignController {
+  constructor(private readonly service: AdstationService) {}
+
+  @Get()
+  @AdsRoles('ads_admin', 'super_admin')
+  async list(@Query('websiteId', new ParseUUIDPipe({ optional: true })) websiteId?: string,
+    @Query('status') status?: 'active' | 'paused' | 'archived' | 'draft' | 'completed', @Query('search') search?: string) {
+    if (status && !['active', 'paused', 'archived', 'draft', 'completed'].includes(status)) throw new BadRequestException('Invalid Direct deal status.');
+    return { status: 'success', data: await this.service.adminDirectCampaigns(websiteId, status, search?.trim().slice(0, 150)) };
+  }
+
+  @Post(':id/remove')
+  @AdsRoles('ads_admin', 'super_admin')
+  async remove(@Param('id', ParseUUIDPipe) id: string, @Req() req: any, @Body('reason') reason: string) {
+    return { status: 'success', data: await this.service.removeDirectCampaign(id, req.user.sub, reason) };
+  }
 }

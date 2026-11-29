@@ -165,3 +165,4 @@ Implemented scoped database Platform Admin/staff grants and current-DB authoriza
 2026-11-24 12:24 UTC | PLAN-0165 | Ratings table and staff feedback report verified locally. SDK suite passed 21/21 and disposable PostgreSQL integration passed 1/1. Production release pending.
 
 2026-11-25 04:20 UTC | PLAN-0134 | Light-theme ratings overlay (`data-cf-rating-theme="light"`) and corner attribution pill updated in `delivery.service.ts`; `plan0079-sdk-integration.spec.ts` passed 21/21 and `@crimfig/ads-api` typecheck/build/lint passed with zero errors.
+2026-11-29 | PLAN-0172 | Verified locally. Three focused suites passed 49 cases and disposable PostgreSQL passed three selected cases, including CPC and CPM Billing on approved Direct inventory. Browser and release gates remain open. See ../docs/reviews/plan-0172/verification.md.

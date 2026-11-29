@@ -15,9 +15,10 @@ import { TrafficQualityController } from './traffic-quality.controller';
 import { ImpressionTokenService } from './impression-token.service';
 import { AuctionEngineService } from './auction-engine.service';
 import { VerificationModule } from '../verification/verification.module';
+import { AdstationModule } from '../adstation/adstation.module';
 
 @Module({
-  imports: [DashboardAuthModule, VerificationModule, BillingModule],
+  imports: [DashboardAuthModule, VerificationModule, BillingModule, AdstationModule],
   controllers: [PromoterCfigController, AdminCfigController, AdminPerformanceController, DeliveryController, EvidenceController, AdminHouseAdsController, TrafficQualityController],
   providers: [AdsStaffGrants, CfigWorker, CfigService, EvidenceService, DeliveryService, ImpressionTokenService, AuctionEngineService],
   exports: [DeliveryService, ImpressionTokenService, AuctionEngineService],
