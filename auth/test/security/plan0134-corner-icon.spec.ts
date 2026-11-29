@@ -29,6 +29,7 @@ test('PLAN0134 corner attribution icon uses clean light surface at rest (never w
         clickUrl: 'https://advertiser.example.test/landing',
         impToken: 'imp_signed_fixture',
         isHouseAd: false,
+        ratingEligible: true,
       },
     }),
   });
