@@ -46,13 +46,13 @@ export const SELECTABLE_AVATAR_PRESETS = AVATAR_PRESETS.filter(preset => preset.
 export const DEFAULT_AVATAR_PRESET_ID = 'geo-1';
 
 export const AVATAR_ATTRIBUTION: AvatarAttribution = {
-  title: 'CrimFig Original Avatars & 2D Chibi Ninja - 8 Actions',
-  artist: 'CrimFig (Geometric & Portraits); ashuuya (Chibi Ninjas, CC0 1.0)',
+  title: 'Crimfig Original Avatars & 2D Chibi Ninja - 8 Actions',
+  artist: 'Crimfig (Geometric & Portraits); ashuuya (Chibi Ninjas, CC0 1.0)',
   sourceUrl: 'https://opengameart.org/content/2d-chibi-ninja-8-actions',
   license: 'CC0-1.0',
   licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
-  summary: 'Geometric Characters and Portraits are original CrimFig artwork free for platform use. Chibi Ninjas are CC0 1.0 Public Domain adapted from “2D Chibi Ninja - 8 Actions” by ashuuya (OpenGameArt), free for commercial use.',
-  modifications: 'Geometric and Portrait avatars are original 512 × 512 CrimFig shape illustrations. Chibi Ninjas were cropped, centered, upscaled to 512 × 512, and recolored from CC0 sprite frames with no franchise marks.',
+  summary: 'Geometric Characters and Portraits are original Crimfig artwork free for platform use. Chibi Ninjas are CC0 1.0 Public Domain adapted from “2D Chibi Ninja - 8 Actions” by ashuuya (OpenGameArt), free for commercial use.',
+  modifications: 'Geometric and Portrait avatars are original 512 × 512 Crimfig shape illustrations. Chibi Ninjas were cropped, centered, upscaled to 512 × 512, and recolored from CC0 sprite frames with no franchise marks.',
 };
 
 export function getAvatarPreset(id: string | null | undefined): AvatarPreset | undefined {

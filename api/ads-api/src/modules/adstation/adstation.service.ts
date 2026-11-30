@@ -196,7 +196,7 @@ export class AdstationService extends PublisherSlotsService {
 
       if (slot.isConsiderationSlot || slot.slotType === 'consideration') {
         throw new BadRequestException(
-          'Direct deals cannot be assigned to a Consideration Slot. Consideration slots serve exclusively CrimFig network ads.',
+          'Direct deals cannot be assigned to a Consideration Slot. Consideration slots serve exclusively Crimfig network ads.',
         );
       }
     }

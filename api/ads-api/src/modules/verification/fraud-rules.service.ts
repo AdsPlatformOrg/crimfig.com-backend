@@ -117,7 +117,7 @@ export class FraudRulesService {
   /**
    * Evaluates supply-time traffic risk for a slot request.
    * When traffic is suspicious or high_risk on an otherwise authorized slot,
-   * DeliveryService switches to shadow serving (CrimFig House Ad, zero financial liability).
+   * DeliveryService switches to shadow serving (Crimfig House Ad, zero financial liability).
    */
   assessSupplyRequestRisk(params: SupplyRiskParams): {
     trafficRiskStatus: TrafficRiskStatus;

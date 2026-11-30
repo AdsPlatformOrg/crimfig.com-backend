@@ -1,5 +1,5 @@
 /**
- * CrimFig Ads & Ecosystem Billing Constants
+ * Crimfig Ads & Ecosystem Billing Constants
  *
  * Single source of truth for revenue sharing, platform retention, and commission allocations.
  * STRICT DIRECTIVE: Configured as exported constants in application code, NEVER in .env.
@@ -25,7 +25,7 @@ export const PERFORMANCE_BONUS_POOL_RATIO = 0.00;          // Separately budgete
 /**
  * Helper to calculate revenue distribution for a given gross spend in cents.
  *
- * Integer-exact: publisher and commission-pool shares are floored and CrimFig base revenue is
+ * Integer-exact: publisher and commission-pool shares are floored and Crimfig base revenue is
  * the remainder, so publisher + crimfigBase + commissionPool === grossSpendUsdCents always.
  * Independent rounding of each share could create or destroy cents; flooring the publisher
  * side never over-pays promoters. Gross must be a non-negative safe integer.

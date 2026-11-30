@@ -2,7 +2,7 @@
   "name": "@crimfig/stream-api",
   "version": "0.0.1",
   "private": true,
-  "description": "CrimFig Live Streaming Microservice — WebRTC & RTMP Ingestion API",
+  "description": "Crimfig Live Streaming Microservice — WebRTC & RTMP Ingestion API",
   "scripts": {
     "build": "nest build",
     "dev": "nest start --watch",

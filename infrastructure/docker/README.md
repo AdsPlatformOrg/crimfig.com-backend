@@ -1,6 +1,6 @@
 # infrastructure/docker — Container Definitions
 
-Dockerfiles and Docker Compose configurations for all CrimFig services.
+Dockerfiles and Docker Compose configurations for all Crimfig services.
 
 ## Files
 

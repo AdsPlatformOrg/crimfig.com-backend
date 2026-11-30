@@ -1,6 +1,6 @@
 # Deployment Implementation Plans & Production Playbook
 
-This directory stores serial implementation plans and architectural playbooks for deploying services and applications across the **CrimFig Ecosystem** on Railway and CI/CD platforms.
+This directory stores serial implementation plans and architectural playbooks for deploying services and applications across the **Crimfig Ecosystem** on Railway and CI/CD platforms.
 
 ---
 

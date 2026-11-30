@@ -16,7 +16,7 @@ export class EmailTemplatesController {
 
   @Get()
   @Header('Cache-Control', 'no-store')
-  @ApiOperation({ summary: 'Preview CrimFig email templates with sample data' })
+  @ApiOperation({ summary: 'Preview Crimfig email templates with sample data' })
   list() {
     return { status: 'success', data: this.emailService.listTemplatePreviews() };
   }

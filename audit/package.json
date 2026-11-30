@@ -2,7 +2,7 @@
   "name": "@crimfig/audit-api",
   "version": "0.0.1",
   "private": true,
-  "description": "CrimFig Audit Microservice — Centralized Security & Compliance Event Logger",
+  "description": "Crimfig Audit Microservice — Centralized Security & Compliance Event Logger",
   "scripts": {
     "build": "nest build",
     "dev": "nest start --watch",

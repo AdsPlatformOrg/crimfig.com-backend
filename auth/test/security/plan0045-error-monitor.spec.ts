@@ -451,7 +451,7 @@ describe('PLAN-0045: Platform Error Monitor in Auth & Email Notifications', () =
             route: '/api/v1/campaigns',
             statusCode: 500,
           }),
-        ).rejects.toThrow(/not an allowlisted CrimFig error source/);
+        ).rejects.toThrow(/not an allowlisted Crimfig error source/);
       } finally {
         process.env.ERROR_MONITOR_INTERNAL_KEY = prevKey;
       }

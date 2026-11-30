@@ -69,7 +69,7 @@ export const config = {
   EMAIL: {
     BREVO_API_KEY: required('BREVO_API_KEY'),
     FROM: process.env.EMAIL_FROM ?? 'noreply@crimfig.com',
-    FROM_NAME: process.env.EMAIL_FROM_NAME ?? 'CrimFig',
+    FROM_NAME: process.env.EMAIL_FROM_NAME ?? 'Crimfig',
   },
 
   ENCRYPTION: {

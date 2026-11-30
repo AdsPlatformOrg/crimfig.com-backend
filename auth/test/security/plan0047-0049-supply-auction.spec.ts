@@ -379,7 +379,7 @@ describe('PLAN-0047 & PLAN-0049 Supply Admission, House/Shadow Ads, Loader & GIV
       }finally{process.env=original;}
     });
 
-    it('serves a zero-charge CrimFig House Ad on verified testing slots and allows house click redirects without campaign budget', async () => {
+    it('serves a zero-charge Crimfig House Ad on verified testing slots and allows house click redirects without campaign budget', async () => {
       const slotRow = {
         slot: {
           id: '44444444-4444-4444-8444-444444444444',
@@ -599,7 +599,7 @@ describe('PLAN-0047 & PLAN-0049 Supply Admission, House/Shadow Ads, Loader & GIV
                   data: {
                     adType: 'image',
                     format: 'banner',
-                    headline: 'CrimFig Test Banner',
+                    headline: 'Crimfig Test Banner',
                     bodyText: 'Verified supply test',
                     ctaText: 'Learn More',
                     imageUrl: '/api/v1/uploads/media/test-banner.webp',

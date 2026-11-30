@@ -54,7 +54,7 @@ function fetchDoH(urlStr: string, acceptHeader: string): Promise<DoHResponse> {
         method: 'GET',
         headers: {
           Accept: acceptHeader,
-          'User-Agent': 'CrimFig-Verification-Bot/1.0',
+          'User-Agent': 'Crimfig-Verification-Bot/1.0',
         },
       },
       (res) => {

@@ -1,7 +1,7 @@
 version: '3.9'
 
 # ─────────────────────────────────────────────────────────────────────────────
-# CrimFig Local Dev Infrastructure
+# Crimfig Local Dev Infrastructure
 #
 # Starts ONLY the infrastructure services (PostgreSQL + Redis).
 # NestJS/Next.js services run natively via `pnpm dev` for fast HMR.

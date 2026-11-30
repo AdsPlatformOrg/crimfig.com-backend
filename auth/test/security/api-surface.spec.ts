@@ -79,7 +79,7 @@ describe('Shared API welcome route and OpenAPI authentication metadata', () => {
     app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
     app.setGlobalPrefix('api');
     registerApiWelcomeRoute(app, {
-      service: 'CrimFig Test API',
+      service: 'Crimfig Test API',
       code: 'test-api',
       description: 'Test description',
       docsEnabled: false,
@@ -96,7 +96,7 @@ describe('Shared API welcome route and OpenAPI authentication metadata', () => {
       const body = await res.json();
       expect(body).toMatchObject({
         status: 'ok',
-        service: 'CrimFig Test API',
+        service: 'Crimfig Test API',
         code: 'test-api',
         environment: 'production',
         links: {
@@ -143,7 +143,7 @@ describe('Shared API welcome route and OpenAPI authentication metadata', () => {
     expect(guardOnlyDoc.paths['/api/v1/items']?.get?.security).toBeUndefined();
 
     registerApiWelcomeRoute(app, {
-      service: 'CrimFig Ads API',
+      service: 'Crimfig Ads API',
       code: 'ads-api',
       description: 'Ads Campaign Management & Delivery Microservice',
       docsEnabled: true,
@@ -160,7 +160,7 @@ describe('Shared API welcome route and OpenAPI authentication metadata', () => {
         const body = await res.json();
         expect(body).toEqual({
           status: 'ok',
-          service: 'CrimFig Ads API',
+          service: 'Crimfig Ads API',
           code: 'ads-api',
           description: 'Ads Campaign Management & Delivery Microservice',
           version: '1.0',

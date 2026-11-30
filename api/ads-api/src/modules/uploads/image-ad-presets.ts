@@ -1,7 +1,7 @@
 /**
  * PLAN-0067: Canonical Image Ad Presets and Responsive Compatibility Registry
  *
- * Exactly nine approved image display presets for CrimFig Ads.
+ * Exactly nine approved image display presets for Crimfig Ads.
  * Ratios are represented in their mathematically reduced integer form (numerator/denominator).
  * 600x600 is treated as a high-resolution source for square renditions, not a tenth preset.
  */

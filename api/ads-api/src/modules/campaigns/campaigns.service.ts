@@ -1521,7 +1521,7 @@ export class CampaignsService {
         account?.status === 'ACTIVE' ? 'Advertiser account is active.' : 'Paid delivery requires an active advertiser account.',
         'Advertiser', 'Auth account');
       report.add('ADVERTISER_EMAIL', !account ? 'unknown' : account.verified ? 'eligible' : 'action_required',
-        account?.verified ? 'Email verified.' : 'Check your email verification in CrimFig Auth.',
+        account?.verified ? 'Email verified.' : 'Check your email verification in Crimfig Auth.',
         'Advertiser', 'Auth account', account && !account.verified ? 'verify_email' : undefined);
       const approval = currentApproval(campaign);
       const pending = ['pending_primary_review', 'pending_manager_approval'].includes(campaign.moderationStatus);

@@ -47,9 +47,9 @@ export class TokensService {
         .insert(schema.apps)
         .values({
           clientId: appClientId,
-          name: appClientId === 'crimfig_auth' ? 'CrimFig Central Identity' : appClientId,
+          name: appClientId === 'crimfig_auth' ? 'Crimfig Central Identity' : appClientId,
           subdomain: appClientId === 'crimfig_auth' ? 'auth.crimfig.com' : `${appClientId.replace('crimfig_', '')}.crimfig.com`,
-          description: 'First-party CrimFig ecosystem application',
+          description: 'First-party Crimfig ecosystem application',
           currentTermsVersion: '1.0.0',
           isFirstParty: true,
           isActive: true,

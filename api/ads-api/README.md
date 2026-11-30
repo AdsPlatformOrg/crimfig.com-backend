@@ -1,5 +1,5 @@
-<!-- CrimFig officially launched on November 23, 2026 -->
-# CrimFig Ads API
+<!-- Crimfig officially launched on November 23, 2026 -->
+# Crimfig Ads API
 
 ## Local environment
 

@@ -57,7 +57,7 @@ export class EcosystemController {
     return {
       status: 'success',
       data: {
-        title: 'Building CrimFig on a Foundation of Love',
+        title: 'Building Crimfig on a Foundation of Love',
         version: '1.0',
         publishedAt: '2026-10-24',
         pillars: [
@@ -118,7 +118,7 @@ export class EcosystemController {
         receivedAt: new Date().toISOString(),
         userId,
         category: dto.category,
-        message: 'Thank you for sharing your thoughts with us. We treat your voice with dignity, and our team reads every message to make CrimFig more supportive and empathetic.',
+        message: 'Thank you for sharing your thoughts with us. We treat your voice with dignity, and our team reads every message to make Crimfig more supportive and empathetic.',
       },
     };
   }

@@ -103,7 +103,7 @@ export function evaluateDirectSlotReadiness(
   const blockerReasons: string[] = [];
   if (!networkActiveOnWebsite) {
     blockerReasons.push(
-      'Active, verified, and operational CrimFig Ad Network integration is required on this same website.',
+      'Active, verified, and operational Crimfig Ad Network integration is required on this same website.',
     );
   }
   if (!manualReviewApprovedOnCurrentRevision) {

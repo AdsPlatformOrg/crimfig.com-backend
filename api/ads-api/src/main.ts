@@ -59,7 +59,7 @@ async function bootstrap() {
       SwaggerModule.createDocument(
         app,
         new DocumentBuilder()
-          .setTitle('CrimFig Ads API')
+          .setTitle('Crimfig Ads API')
           .setDescription('Ads Campaign Management & Delivery Microservice')
           .setVersion('1.0')
           .addBearerAuth()
@@ -74,7 +74,7 @@ async function bootstrap() {
   }
 
   registerApiWelcomeRoute(app, {
-    service: 'CrimFig Ads API',
+    service: 'Crimfig Ads API',
     code: 'ads-api',
     description: 'Ads Campaign Management & Delivery Microservice',
     version: '1.0',
@@ -83,7 +83,7 @@ async function bootstrap() {
 
   const port = process.env.PORT || 3004;
   await app.listen(port);
-  logger.log(`🚀 CrimFig Ads API running on port ${port}`);
+  logger.log(`🚀 Crimfig Ads API running on port ${port}`);
 }
 
 bootstrap().catch((err) => {

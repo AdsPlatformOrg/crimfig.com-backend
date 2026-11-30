@@ -414,6 +414,13 @@
       "when": 1795651200002,
       "tag": "0059_adstation_direct_creatives_and_network_modes",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1795651200003,
+      "tag": "0060_house_ad_brand_casing",
+      "breakpoints": true
     }
   ]
 }

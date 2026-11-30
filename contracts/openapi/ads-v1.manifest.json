@@ -2,7 +2,7 @@
   "service": "ads",
   "contractVersion": 1,
   "dialect": "3.0",
-  "sha256": "e85fec99c3c62d30f992087636fdb02ed2b320d0fe281ed75b38909b7a58909d",
+  "sha256": "c09b2e92f99835160813168ea614ab3a022bcec67a823f9abaf438a130904e6d",
   "operations": [
     "DELETE /api/v1/campaigns/{id}/ad-stacks/{stackId}",
     "DELETE /api/v1/campaigns/{id}/ad-stacks/{stackId}/live",

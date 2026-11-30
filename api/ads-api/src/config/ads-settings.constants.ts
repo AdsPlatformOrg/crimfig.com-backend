@@ -1,5 +1,5 @@
 /**
- * CrimFig Ads Platform — Media Upload Restrictions & Storage Settings
+ * Crimfig Ads Platform — Media Upload Restrictions & Storage Settings
  * 
  * Design Pattern:
  * Centralized settings constant to ensure single source of truth across

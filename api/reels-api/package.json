@@ -2,7 +2,7 @@
   "name": "@crimfig/reels-api",
   "version": "0.0.1",
   "private": true,
-  "description": "CrimFig Reels Microservice — Short-Form Video & Creator Feed API",
+  "description": "Crimfig Reels Microservice — Short-Form Video & Creator Feed API",
   "scripts": {
     "build": "nest build",
     "dev": "nest start --watch",

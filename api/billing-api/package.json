@@ -2,7 +2,7 @@
   "name": "@crimfig/billing-api",
   "version": "0.0.1",
   "private": true,
-  "description": "CrimFig Billing & Payments Microservice \u2014 Multi-provider, Wallets, Subscriptions & FX API",
+  "description": "Crimfig Billing & Payments Microservice \u2014 Multi-provider, Wallets, Subscriptions & FX API",
   "scripts": {
     "build": "nest build",
     "dev": "nest start --watch",

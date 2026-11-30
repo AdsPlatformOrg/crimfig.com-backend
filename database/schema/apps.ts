@@ -9,7 +9,7 @@ export const apps = pgTable('apps', {
   // Hashed client secret for confidential clients (server-side apps)
   clientSecretHash: text('client_secret_hash'),
 
-  name: varchar('name', { length: 100 }).notNull(), // Display name: "CrimFig Ads"
+  name: varchar('name', { length: 100 }).notNull(), // Display name: "Crimfig Ads"
   subdomain: varchar('subdomain', { length: 100 }).notNull().unique(), // "ads.crimfig.com"
   description: text('description'),
   logoUrl: text('logo_url'),

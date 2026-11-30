@@ -1,12 +1,12 @@
-# CrimFig Database Schema Architecture & Naming Conventions
+# Crimfig Database Schema Architecture & Naming Conventions
 
-This document defines the strict table naming conventions and anti-collision rules for the CrimFig Ecosystem shared PostgreSQL database (`crimfig_core`).
+This document defines the strict table naming conventions and anti-collision rules for the Crimfig Ecosystem shared PostgreSQL database (`crimfig_core`).
 
 ---
 
 ## 1. Core Ecosystem Rule: Namespaced vs. Shared Tables
 
-The CrimFig platform operates as a unified multi-service ecosystem sharing a high-availability PostgreSQL cluster (`crimfig_core`).
+The Crimfig platform operates as a unified multi-service ecosystem sharing a high-availability PostgreSQL cluster (`crimfig_core`).
 
 To ensure total isolation between app domains while allowing seamless cross-app relationships (via foreign keys):
 
@@ -19,7 +19,7 @@ Tables representing platform-wide entities shared across all applications MUST u
 | `individual_profiles` | Core Platform | User public profiles (full name, avatar, bio, country) |
 | `organizations` | Core Platform | Workspaces, business accounts, teams |
 | `organization_members` | Core Platform | Multi-tenant organization memberships and roles |
-| `apps` | Core Platform | Registered applications within CrimFig SSO/OIDC ecosystem |
+| `apps` | Core Platform | Registered applications within Crimfig SSO/OIDC ecosystem |
 | `user_app_consents` | Core Platform | User authorization grant records per ecosystem app |
 | `mfa_devices` | Core Platform | Hardware/TOTP/FIDO2 MFA authentication factors |
 | `oauth_clients` | Core Platform | Registered OAuth2 clients for third-party & internal apps |
@@ -50,7 +50,7 @@ Tables that belong to a specific microservice or feature app MUST be explicitly 
 - `ads_placements`: Placement instances linking campaigns to promoter channels.
 - `ads_interactions`: Append-only immutable interaction log (impressions, clicks, embed pings).
 - `ads_promoter_earnings`: Accrued promoter revenue ledger per interaction.
-- `ads_reels_consents`: Creator consent for auto-posting ad placements to CrimFig Reels.
+- `ads_reels_consents`: Creator consent for auto-posting ad placements to Crimfig Reels.
 
 #### 3. Future Ecosystem App Prefix Standard
 Any new service integrated into `crimfig_core` must follow its designated prefix:

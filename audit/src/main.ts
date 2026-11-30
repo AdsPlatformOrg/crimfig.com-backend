@@ -57,7 +57,7 @@ async function bootstrap() {
       SwaggerModule.createDocument(
         app,
         new DocumentBuilder()
-          .setTitle('CrimFig Audit API')
+          .setTitle('Crimfig Audit API')
           .setDescription('Centralized Audit & Compliance Event Logging Microservice')
           .setVersion('1.0')
           .addBearerAuth()
@@ -72,7 +72,7 @@ async function bootstrap() {
   }
 
   registerApiWelcomeRoute(app, {
-    service: 'CrimFig Audit API',
+    service: 'Crimfig Audit API',
     code: 'audit-api',
     description: 'Centralized Audit & Compliance Event Logging Microservice',
     version: '1.0',
@@ -80,7 +80,7 @@ async function bootstrap() {
   });
 
   await app.listen(config.PORT);
-  logger.log(`🚀 CrimFig Audit API running on port ${config.PORT}`);
+  logger.log(`🚀 Crimfig Audit API running on port ${config.PORT}`);
 }
 
 bootstrap().catch((err) => {

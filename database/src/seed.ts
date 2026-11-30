@@ -24,7 +24,7 @@ async function seed() {
   const initialApps = [
     {
       clientId: 'crimfig_auth',
-      name: 'CrimFig Central Identity',
+      name: 'Crimfig Central Identity',
       subdomain: 'auth.crimfig.com',
       description: 'Single Sign-On & Account Management',
       currentTermsVersion: '1.0.0',
@@ -33,7 +33,7 @@ async function seed() {
     },
     {
       clientId: 'crimfig_ads',
-      name: 'CrimFig Ads',
+      name: 'Crimfig Ads',
       subdomain: 'ads.crimfig.com',
       description: 'Advertising & Marketing Platform',
       currentTermsVersion: '1.0.0',
@@ -42,7 +42,7 @@ async function seed() {
     },
     {
       clientId: 'crimfig_chat',
-      name: 'CrimFig Chat',
+      name: 'Crimfig Chat',
       subdomain: 'chat.crimfig.com',
       description: 'Instant Messaging & Community Chat',
       currentTermsVersion: '1.0.0',
@@ -51,7 +51,7 @@ async function seed() {
     },
     {
       clientId: 'crimfig_reels',
-      name: 'CrimFig Reels',
+      name: 'Crimfig Reels',
       subdomain: 'reels.crimfig.com',
       description: 'Short-Form Video Entertainment',
       currentTermsVersion: '1.0.0',
@@ -60,7 +60,7 @@ async function seed() {
     },
     {
       clientId: 'crimfig_stream',
-      name: 'CrimFig Stream',
+      name: 'Crimfig Stream',
       subdomain: 'stream.crimfig.com',
       description: 'Live Video Broadcast & Streaming',
       currentTermsVersion: '1.0.0',
@@ -69,7 +69,7 @@ async function seed() {
     },
     {
       clientId: 'crimfig_tetris',
-      name: 'CrimFig Tetris',
+      name: 'Crimfig Tetris',
       subdomain: 'tetrisgame.crimfig.com',
       description: 'Classic & Competitive Arcade Gaming',
       currentTermsVersion: '1.0.0',
@@ -93,7 +93,7 @@ async function seed() {
 
   const initialClients = [
     {
-      name: 'CrimFig Central Auth Web Client',
+      name: 'Crimfig Central Auth Web Client',
       clientId: 'crimfig_auth',
       redirectUris: JSON.stringify([
         'http://localhost:3000/api/auth/callback',
@@ -105,7 +105,7 @@ async function seed() {
       isActive: true,
     },
     {
-      name: 'CrimFig Ads Web Client',
+      name: 'Crimfig Ads Web Client',
       clientId: 'crimfig_ads',
       redirectUris: JSON.stringify([
         'http://localhost:3001/api/auth/callback',
@@ -116,7 +116,7 @@ async function seed() {
       isActive: true,
     },
     {
-      name: 'CrimFig Chat Client',
+      name: 'Crimfig Chat Client',
       clientId: 'crimfig_chat',
       redirectUris: JSON.stringify([
         'http://localhost:3002/api/auth/callback',

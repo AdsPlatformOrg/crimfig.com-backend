@@ -8,10 +8,10 @@ import { verifyReleaseAlertIdentity } from './release-alert-identity';
 import policy from '../../../../shared/src/config/release-alerts.json';
 
 const subjects = {
-  failure: 'CrimFig staging release check failed',
-  test: 'CrimFig release alert delivery test',
-  'production-success': 'CrimFig production ad delivery check passed',
-  'production-failure': 'CrimFig production ad delivery check failed',
+  failure: 'Crimfig staging release check failed',
+  test: 'Crimfig release alert delivery test',
+  'production-success': 'Crimfig production ad delivery check passed',
+  'production-failure': 'Crimfig production ad delivery check failed',
 };
 
 class ReleaseAlertDto {

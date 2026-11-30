@@ -118,7 +118,7 @@ export const adsPromoterWebsites = pgTable(
       .default(0),
 
     // AdStation Configuration (PLAN-0018)
-    // CrimFig Network delivery mode inherited by AdStation slots.
+    // Crimfig Network delivery mode inherited by AdStation slots.
     deliveryPreference: varchar("delivery_preference", { length: 20 })
       .notNull()
       .default("low"),

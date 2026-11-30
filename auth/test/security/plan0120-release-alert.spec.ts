@@ -70,7 +70,7 @@ describe('release email workload identity and delivery', () => {
       .rejects.toMatchObject({ status: 401 });
     await expect(controller.notify('Bearer ' + token(production), body)).resolves.toMatchObject({ accepted: true });
     expect(mail.sendErrorAlertEmail).toHaveBeenCalledWith(expect.objectContaining({
-      subject: 'CrimFig production ad delivery check passed',
+      subject: 'Crimfig production ad delivery check passed',
       recipients: policy.ADMIN_ALERTS_EMAIL,
     }));
   });

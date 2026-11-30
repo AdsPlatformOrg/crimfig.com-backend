@@ -5,8 +5,8 @@ import { billingSavedCards } from './billing_saved_cards';
 /**
  * billing_subscriptions
  *
- * One row per user per CrimFig app subscription.
- * app_slug identifies which CrimFig service this subscription is for
+ * One row per user per Crimfig app subscription.
+ * app_slug identifies which Crimfig service this subscription is for
  * (e.g. 'reels', 'chat', 'tetris', 'stream').
  *
  * Auto-renewal: A NestJS cron job runs daily, finds rows where
@@ -36,7 +36,7 @@ export const billingSubscriptions = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
 
-    // Which CrimFig service this subscription is for
+    // Which Crimfig service this subscription is for
     appSlug: varchar('app_slug', { length: 50 }).notNull(), // 'reels' | 'chat' | 'tetris' | ...
 
     plan: subscriptionPlanEnum('plan').notNull().default('monthly'),

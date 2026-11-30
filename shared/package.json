@@ -2,7 +2,7 @@
   "name": "@crimfig/shared",
   "version": "0.0.1",
   "private": true,
-  "description": "Shared TypeScript types, DTOs, NestJS Guards, decorators, and logger for all CrimFig backend services",
+  "description": "Shared TypeScript types, DTOs, NestJS Guards, decorators, and logger for all Crimfig backend services",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {

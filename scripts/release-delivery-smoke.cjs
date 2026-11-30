@@ -58,7 +58,7 @@ async function delivery({ base, origin, slot }) {
   request.searchParams.set('domain', new URL(publisher).hostname);
   request.searchParams.set('consent', 'unknown');
   const response = await fetch(request, {
-    headers: { Origin: publisher, Referer: publisher + '/', 'User-Agent': 'CrimFig release delivery probe' },
+    headers: { Origin: publisher, Referer: publisher + '/', 'User-Agent': 'Crimfig release delivery probe' },
     redirect: 'error', signal: AbortSignal.timeout(15000),
   });
   const body = await response.json();

@@ -181,7 +181,7 @@ export class SetupChecksService {
       instances: inst.rows,
       evidenceScope: 'website_since_check_start',
       coverage:
-        'Evidence reflects beacons that reached CrimFig. Blocked scripts, denied consent, lazy or offline instances may be missing; serve/render evidence is website-scoped, not page-scoped.',
+        'Evidence reflects beacons that reached Crimfig. Blocked scripts, denied consent, lazy or offline instances may be missing; serve/render evidence is website-scoped, not page-scoped.',
     };
   }
 }

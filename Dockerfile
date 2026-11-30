@@ -1,4 +1,4 @@
-# Multi-stage Dockerfile for CrimFig Auth API on Railway
+# Multi-stage Dockerfile for Crimfig Auth API on Railway
 FROM node:22-alpine AS builder
 
 WORKDIR /app

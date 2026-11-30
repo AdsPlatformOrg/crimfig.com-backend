@@ -38,7 +38,7 @@ async function bootstrap() {
       SwaggerModule.createDocument(
         app,
         new DocumentBuilder()
-          .setTitle('CrimFig Reels API')
+          .setTitle('Crimfig Reels API')
           .setDescription('Short-Form Video & Creator Feed Microservice')
           .setVersion('1.0')
           .addBearerAuth()
@@ -52,7 +52,7 @@ async function bootstrap() {
   }
 
   registerApiWelcomeRoute(app, {
-    service: 'CrimFig Reels API',
+    service: 'Crimfig Reels API',
     code: 'reels-api',
     description: 'Short-Form Video & Creator Feed Microservice',
     version: '1.0',
@@ -62,7 +62,7 @@ async function bootstrap() {
 
   const port = process.env.PORT || 3007;
   await app.listen(port);
-  logger.log(`🚀 CrimFig Reels API running on port ${port}`);
+  logger.log(`🚀 Crimfig Reels API running on port ${port}`);
 }
 
 bootstrap().catch((err) => {

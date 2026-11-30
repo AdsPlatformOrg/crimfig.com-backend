@@ -2,7 +2,7 @@
   "name": "@crimfig/ads-api",
   "version": "0.0.1",
   "private": true,
-  "description": "CrimFig Ads Management Microservice — Campaign, Bidding & Ad Delivery API",
+  "description": "Crimfig Ads Management Microservice — Campaign, Bidding & Ad Delivery API",
   "scripts": {
     "build": "nest build",
     "dev": "nest start --watch",
