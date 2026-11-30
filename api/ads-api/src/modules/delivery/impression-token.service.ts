@@ -30,11 +30,24 @@ export class ImpressionTokenService {
   }
 
   generateToken(payload: Omit<ImpressionTokenPayload, 'timestamp' | 'version'>): string {
+    return this.sign(payload, 'imp');
+  }
+
+  generateDirectToken(payload: Omit<ImpressionTokenPayload, 'timestamp' | 'version'>): string {
+    return this.sign(payload, 'direct');
+  }
+
+  private signature(prefix: 'imp' | 'direct', encoded: string): string {
+    return crypto.createHmac('sha256', this.secretKey!)
+      .update(prefix === 'direct' ? `direct:${encoded}` : encoded).digest('base64url');
+  }
+
+  private sign(payload: Omit<ImpressionTokenPayload, 'timestamp' | 'version'>, prefix: 'imp' | 'direct'): string {
     this.assertConfigured();
     const fullPayload = { ...payload, version: 2 as const, timestamp: Date.now() };
     if (!this.validPayload(fullPayload)) throw new ServiceUnavailableException('Ad serve identity is invalid');
     const encoded = Buffer.from(JSON.stringify(fullPayload)).toString('base64url');
-    return `imp_${encoded}.${crypto.createHmac('sha256', this.secretKey!).update(encoded).digest('base64url')}`;
+    return `${prefix}_${encoded}.${this.signature(prefix, encoded)}`;
   }
 
   private validPayload(payload: any, allowExpired = false): payload is ImpressionTokenPayload {
@@ -51,11 +64,25 @@ export class ImpressionTokenService {
     clientIp?: string,
     options?: { allowIpMismatch?: boolean; allowExpired?: boolean },
   ): ImpressionTokenPayload | null {
+    return this.verify(token, 'imp', clientIp, options);
+  }
+
+  verifyDirectToken(token: string, clientIp?: string, allowIpMismatch = false): ImpressionTokenPayload | null {
+    return this.verify(token, 'direct', clientIp, { allowIpMismatch });
+  }
+
+  private verify(
+    token: string,
+    prefix: 'imp' | 'direct',
+    clientIp?: string,
+    options?: { allowIpMismatch?: boolean; allowExpired?: boolean },
+  ): ImpressionTokenPayload | null {
     if (!this.configured() || typeof token !== 'string' || token.length > 2048) return null;
-    const match = /^imp_([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/.exec(token);
+    if (!token.startsWith(prefix + '_')) return null;
+    const match = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43})$/.exec(token.slice(prefix.length + 1));
     if (!match) return null;
     const [, encoded, signature] = match;
-    const expected = crypto.createHmac('sha256', this.secretKey!).update(encoded).digest('base64url');
+    const expected = this.signature(prefix, encoded);
     // Equal-length canonical ASCII prevents timingSafeEqual throwing on attacker input.
     if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return null;
     try {

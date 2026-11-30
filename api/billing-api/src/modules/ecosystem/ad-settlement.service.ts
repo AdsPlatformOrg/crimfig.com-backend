@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import { supportsPaidNetworkSupply } from './adstation-supply';
 import { and, asc, desc, eq, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from '@crimfig/database/schema';
@@ -146,9 +147,10 @@ export class AdSettlementService {
             .where(and(eq(s.adstationSlots.id, funded.slotId), eq(s.adsPromoterWebsites.id, funded.websiteId))).for('share');
           if (!supply || supply.site.promoterId !== promoter.id || supply.slot.promoterId !== promoter.id ||
             !supply.slot.isActive || supply.slot.lifecycleStatus !== 'active' || supply.slot.installationStatus !== 'verified' ||
-            !['network', 'hybrid'].includes(supply.slot.slotType) || !supply.site.isActive || supply.site.isSuspended ||
+            !supply.site.isActive || supply.site.isSuspended ||
             supply.site.policyStatus !== 'approved' || supply.site.verificationStatus !== 'verified' ||
-            !supply.site.verificationExpiresAt || supply.site.verificationExpiresAt <= new Date()) continue;
+            !supply.site.verificationExpiresAt || supply.site.verificationExpiresAt <= new Date() ||
+            !await supportsPaidNetworkSupply(tx, supply.slot, supply.site)) continue;
           const [assessment] = await tx.select().from(s.adsEventAssessments)
             .where(eq(s.adsEventAssessments.eventId, event.id))
             .orderBy(desc(s.adsEventAssessments.createdAt), desc(s.adsEventAssessments.id)).limit(1);
