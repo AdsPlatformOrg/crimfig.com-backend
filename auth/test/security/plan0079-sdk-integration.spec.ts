@@ -145,7 +145,7 @@ test('PLAN0134 ratings require a signed serve and write only to the rating table
   expect(db.transaction).not.toHaveBeenCalled();
 });
 
-test('PLAN0134 SDK DOM: hover reveals Ads by CrimFig, rating overlay offers Love/Like/Dislike + Cancel/Close, Dislike hides ad on close without extra ad/billing calls', async () => {
+test.each([true, false, undefined])('PLAN0172 SDK shows attribution and ratings only on explicitly eligible ads (%s)', async ratingEligible => {
   const previous = process.env.ADS_PUBLIC_URL;
   process.env.ADS_PUBLIC_URL = 'https://ads.example.test';
   const dom = new JSDOM('<!doctype html><ins class="crimfig-pub-slot" data-ad-slot="cf-slot-test" style="display:block;min-height:250px"></ins>', { url: 'https://publisher.example.test', runScripts: 'outside-only' });
@@ -168,6 +168,7 @@ test('PLAN0134 SDK DOM: hover reveals Ads by CrimFig, rating overlay offers Love
           clickUrl: 'https://advertiser.example.test/landing',
           impToken: 'imp_signed_fixture',
           isHouseAd: false,
+          ratingEligible,
         },
       }),
     };
@@ -187,6 +188,13 @@ test('PLAN0134 SDK DOM: hover reveals Ads by CrimFig, rating overlay offers Love
     const trigger = win.document.querySelector('[data-cf-rating-trigger="true"]');
     const label = win.document.querySelector('[data-cf-attribution-label="true"]');
     const overlay = win.document.querySelector('[data-cf-rating-overlay="true"]');
+    if (ratingEligible !== true) {
+      expect(trigger).toBeNull();
+      expect(label).toBeNull();
+      expect(overlay).toBeNull();
+      expect(calls.some(call => call.url.endsWith('/rating'))).toBe(false);
+      return;
+    }
     expect(trigger).not.toBeNull();
     expect(label.textContent).toBe('Ads by CrimFig');
     expect(label.style.display).toBe('none');

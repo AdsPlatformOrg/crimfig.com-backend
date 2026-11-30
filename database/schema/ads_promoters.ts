@@ -118,10 +118,10 @@ export const adsPromoterWebsites = pgTable(
       .default(0),
 
     // AdStation Configuration (PLAN-0018)
-    // Global CrimFig network ad delivery preference: 'high' | 'medium' | 'low'
+    // CrimFig Network delivery mode inherited by AdStation slots.
     deliveryPreference: varchar("delivery_preference", { length: 20 })
       .notNull()
-      .default("medium"),
+      .default("low"),
     // Consideration slot status (required for AdStation access)
     considerationSlotActive: boolean("consideration_slot_active")
       .notNull()

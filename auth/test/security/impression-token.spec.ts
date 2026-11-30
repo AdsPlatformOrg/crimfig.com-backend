@@ -39,6 +39,38 @@ test('tampered payload rejected', () => {
   const service = new ImpressionTokenService();
   expect(service.verifyToken(service.generateToken(payload).replace('imp_', 'imp_a'))).toBeNull();
 });
+test('Direct and Network token signatures cannot be exchanged', () => {
+  const service = new ImpressionTokenService();
+  const direct = service.generateDirectToken(payload);
+  const network = service.generateToken(payload);
+  expect(service.verifyDirectToken(direct)).toMatchObject(payload);
+  expect(service.verifyToken(direct.replace('direct_', 'imp_'))).toBeNull();
+  expect(service.verifyDirectToken(network.replace('imp_', 'direct_'))).toBeNull();
+});
+
+test('Direct impressions and redirect clicks use separate stable keys and bypass Network tracking', async () => {
+  const service = new ImpressionTokenService();
+  const token = service.generateDirectToken(payload);
+  const recordDirectEvent = jest.fn().mockResolvedValue({ status: 'recorded' });
+  const deal = { id, websiteId: id, destinationUrl: 'https://sponsor.example.test/landing?source=ad' };
+  const query: any = {
+    from: () => query, innerJoin: () => query, where: () => query,
+    limit: async () => [{ adstation_direct_campaigns: deal }],
+  };
+  const db = { select: jest.fn(() => query), insert: jest.fn() };
+  const delivery = new DeliveryService(db as any, service, {} as any, {} as any,
+    undefined, undefined, { recordDirectEvent } as any);
+  await delivery.logInteraction({ impToken: token, type: 'impression', eventId: id });
+  await delivery.logInteraction({ impToken: token, type: 'impression' });
+  await delivery.logInteraction({ impToken: token, type: 'click' });
+  await delivery.logInteraction({ impToken: token, type: 'viewable_impression', visibleRatio: 0.49, durationSeconds: 1 });
+  await delivery.logInteraction({ impToken: token, type: 'viewable_impression', visibleRatio: 0.5, durationSeconds: 1 });
+  await expect(delivery.handleClick(token)).resolves.toBe(deal.destinationUrl);
+  expect(recordDirectEvent.mock.calls.map(([event]) => event.idempotencyKey)).toEqual([
+    `direct:${id}:impression`, `direct:${id}:impression`, `direct:${id}:viewable_impression`, `direct:${id}:click`,
+  ]);
+  expect(db.insert).not.toHaveBeenCalled();
+});
 test('invalid signed claims cannot downgrade to legacy or write telemetry', async () => {
   const db = { select: jest.fn(), insert: jest.fn() };
   const delivery = new DeliveryService(db as any, new ImpressionTokenService(), {} as any, {} as any);

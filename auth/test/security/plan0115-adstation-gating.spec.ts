@@ -1,4 +1,6 @@
 import { DeliveryService } from '../../../api/ads-api/src/modules/delivery/delivery.service';
+import { effectiveNetworkDeliveryMode, shouldTryNetwork } from '../../../api/ads-api/src/modules/adstation/network-delivery-mode';
+import { supportsPaidNetworkSupply } from '../../../api/billing-api/src/modules/ecosystem/adstation-supply';
 import { BadRequestException, ForbiddenException, Get } from '@nestjs/common';
 import {
   evaluateDirectSlotReadiness,
@@ -12,6 +14,28 @@ import { documentAdsController } from '../../../api/ads-api/src/contracts/ads-co
 import { AnalyticsService } from '../../../api/ads-api/src/modules/analytics/analytics.service';
 
 const futureDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+test('Network allocation respects overrides, availability, ratios, and Low pacing', () => {
+  expect(effectiveNetworkDeliveryMode(null, 'full')).toBe('full');
+  expect(effectiveNetworkDeliveryMode('off', 'full')).toBe('off');
+  expect(effectiveNetworkDeliveryMode(null, null)).toBe('low');
+  for (const [mode, expected] of [['off', 0], ['low', 15], ['medium', 40], ['high', 75], ['full', 100]] as const) {
+    expect(Array.from({ length: 100 }, (_, bucket) => shouldTryNetwork(mode, true, false, bucket)).filter(Boolean)).toHaveLength(expected);
+  }
+  expect(shouldTryNetwork('low', true, true, 0)).toBe(false);
+  expect(shouldTryNetwork('low', false, false, 99)).toBe(true);
+  expect(shouldTryNetwork('off', false, false, 0)).toBe(false);
+});
+
+test('Billing accepts Direct supply only when the approved revision and Network integration are current', async () => {
+  const site = makeWebsite({ deliveryPreference: 'medium' });
+  const slot = makeDirectSlot({ manualReviewStatus: 'approved', approvedRevision: 1 });
+  const select = jest.fn(() => ({ from: () => ({ where: () => ({ for: async () => [makeNetworkSlot()] }) }) }));
+  const tx = { select };
+  await expect(supportsPaidNetworkSupply(tx, slot as any, site as any)).resolves.toBe(true);
+  await expect(supportsPaidNetworkSupply(tx, { ...slot, slotDeliveryPreference: 'off' } as any, site as any)).resolves.toBe(false);
+  await expect(supportsPaidNetworkSupply(tx, { ...slot, approvedRevision: 2 } as any, site as any)).resolves.toBe(false);
+});
 
 function makeWebsite(overrides: Record<string, any> = {}) {
   return {
@@ -323,4 +347,43 @@ test('PLAN0136 a Live Direct slot cannot fall into the Network auction or House 
   expect(auction.runAuction).not.toHaveBeenCalled();
   expect(db.update).not.toHaveBeenCalled();
   expect(db.transaction).not.toHaveBeenCalled();
+});
+
+test.each(['off', 'low', 'full'])('public delivery handles a prepared Direct image in %s mode', async mode => {
+  const slot = makeDirectSlot({
+    lifecycleStatus: 'active', manualReviewStatus: 'approved', approvedRevision: 1,
+    format: 'general', slotDeliveryPreference: mode,
+    allowedPresetIds: '["medium_rectangle"]',
+  });
+  const website = makeWebsite({ domain: 'publisher.example.test' });
+  const promoter = { id: 'promoter-1', userId: 'owner-1', isActive: true, isSuspended: false };
+  const asset = { id: 'asset-1', cdnUrl: 'https://cdn.example.test/image.webp', width: 300, height: 250, bytes: 2000 };
+  const deals = {
+    from: () => deals, innerJoin: () => deals, where: () => deals, orderBy: () => deals,
+    limit: async () => [{ campaign: { id: 'deal-1', destinationUrl: 'https://sponsor.example.test' }, asset }],
+  };
+  const db = {
+    select: jest.fn()
+      .mockReturnValueOnce({ from: () => ({ innerJoin: () => ({ innerJoin: () => ({
+        where: () => ({ limit: async () => [{ slot, website, promoter }] }),
+      }) }) }) })
+      .mockReturnValueOnce({ from: () => ({ where: async () => [makeNetworkSlot()] }) })
+      .mockReturnValueOnce(deals),
+    update: () => ({ set: () => ({ where: async () => undefined }) }),
+    execute: async () => ({ rows: [] }),
+  };
+  const auction = { runAuction: jest.fn() };
+  const tokens = { assertConfigured: jest.fn(), generateDirectToken: jest.fn(() => 'direct_signed'), hashIp: () => 'unknown' };
+  const risk = { assessSupplyRequestRisk: () => ({ trafficRiskStatus: 'normal' }) };
+  const delivery = new DeliveryService(db as any, tokens as any, auction as any, risk as any, undefined, undefined, {} as any);
+  const ad = await delivery.getAdForPlacement('cf-slot-direct-fixture', undefined, undefined, 'publisher.example.test',
+    undefined, undefined, undefined, { containerWidth: 320 });
+  if (mode === 'full') {
+    expect(ad).toBeNull();
+    expect(tokens.generateDirectToken).not.toHaveBeenCalled();
+  } else {
+    expect(ad).toMatchObject({ adType: 'image', imageUrl: asset.cdnUrl, width: 300, height: 250, ratingEligible: false });
+    expect(tokens.generateDirectToken).toHaveBeenCalledWith(expect.objectContaining({ campaignId: 'deal-1', placementId: slot.id }));
+  }
+  expect(auction.runAuction).not.toHaveBeenCalled();
 });

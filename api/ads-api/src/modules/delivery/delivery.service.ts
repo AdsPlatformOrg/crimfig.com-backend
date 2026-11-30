@@ -15,6 +15,8 @@ import { adDigest, approvedAdPolicy, stableAdValue } from '@crimfig/shared';
 import { currentApproval } from '../campaigns/campaign-workflow';
 import { paidDeliveryReadiness } from './paid-delivery-policy';
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
+import { AdstationService } from '../adstation/adstation.service';
+import { effectiveNetworkDeliveryMode, shouldTryNetwork } from '../adstation/network-delivery-mode';
 import { selectImageRendition } from '../uploads/prepared-image';
 import { resolvedSchedule, scheduleMatches } from '../campaigns/daily-schedule';
 import {
@@ -39,6 +41,7 @@ import {
   adsPromoterWebsites,
   adsPromoters,
   adstationSlots,
+  adstationDirectCampaigns,
   adsEmbedRunAudits,
   adsServes,
   adsServeRatings,
@@ -49,7 +52,7 @@ import {
   crimfigGeoTargets,
   adsHouseCreatives,
 } from '@crimfig/database/schema';
-import { eq, sql, and, or, inArray, desc } from 'drizzle-orm';
+import { eq, sql, and, or, inArray, desc, isNull, lte, gt } from 'drizzle-orm';
 import { ImpressionTokenService,
   ImpressionTokenPayload,
 } from './impression-token.service';
@@ -171,6 +174,7 @@ export class DeliveryService {
     private readonly fraudRules: FraudRulesService,
     @Optional() private readonly opportunities?: OpportunityClient,
     @Optional() private readonly evidence?: EvidenceService,
+    @Optional() private readonly adstation?: AdstationService,
   ) { }
 
   private publicBaseUrl(): string {
@@ -184,6 +188,100 @@ export class DeliveryService {
     if (value.startsWith('/api/v1/uploads/media/'))
       return `${this.publicBaseUrl()}${value}`;
     return null;
+  }
+
+  private directDestination(value: string): string | null {
+    try {
+      const url = new URL(value);
+      if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+    } catch { /* Invalid stored destination. */ }
+    return null;
+  }
+
+  private async serveDirectAd(
+    slot: typeof adstationSlots.$inferSelect,
+    promoter: typeof adsPromoters.$inferSelect,
+    containerWidth: number | undefined,
+    clientIp?: string,
+  ) {
+    const allowedTypes = slot.format === 'general' ? resolveGeneralSlotCreativeTypes : resolveSlotCreativeTypes;
+    if (!allowedTypes(slot.allowedAdTypes).types.includes('image')) return null;
+    const now = new Date();
+    const deals = await this.db.select({ campaign: adstationDirectCampaigns, asset: adsMediaAssets })
+      .from(adstationDirectCampaigns)
+      .innerJoin(adsMediaAssets, eq(adsMediaAssets.id, adstationDirectCampaigns.mediaAssetId))
+      .where(and(
+        eq(adstationDirectCampaigns.websiteId, slot.websiteId),
+        eq(adstationDirectCampaigns.promoterId, promoter.id),
+        or(eq(adstationDirectCampaigns.slotId, slot.id), isNull(adstationDirectCampaigns.slotId)),
+        eq(adstationDirectCampaigns.status, 'active'),
+        lte(adstationDirectCampaigns.startsAt, now),
+        or(isNull(adstationDirectCampaigns.endsAt), gt(adstationDirectCampaigns.endsAt, now)),
+        sql`(${adstationDirectCampaigns.targetImpressions} = 0 OR ${adstationDirectCampaigns.deliveredImpressions} < ${adstationDirectCampaigns.targetImpressions})`,
+        eq(adsMediaAssets.ownerId, promoter.userId),
+        eq(adsMediaAssets.status, 'ready'),
+        inArray(adsMediaAssets.mimeType, ['image/jpeg', 'image/png', 'image/webp']),
+      ))
+      .orderBy(adstationDirectCampaigns.startsAt, adstationDirectCampaigns.id)
+      .limit(50);
+
+    const sizing = { ...slot, width: containerWidth === undefined ? slot.width : Math.min(slot.width ?? containerWidth, containerWidth) };
+    for (const { campaign, asset } of deals) {
+      if (!this.directDestination(campaign.destinationUrl)) continue;
+      const rendition = selectGeneralSlotImage(
+        (asset.preparation as { renditions?: Parameters<typeof selectGeneralSlotImage>[0] } | null)?.renditions ??
+          [{ url: asset.cdnUrl ?? '', width: asset.width ?? 0, height: asset.height ?? 0, bytes: asset.bytes ?? 0 }],
+        sizing,
+      );
+      const imageUrl = this.absoluteMediaUrl(rendition?.url);
+      if (!rendition || !imageUrl) continue;
+      const impToken = this.tokenService.generateDirectToken({
+        servedId: crypto.randomUUID(), placementId: slot.id, campaignId: campaign.id,
+        creativeId: asset.id, promoterId: promoter.id, ipHash: this.tokenService.hashIp(clientIp),
+      });
+      const behindPace = campaign.endsAt != null && campaign.targetImpressions > 0 &&
+        campaign.deliveredImpressions < campaign.targetImpressions *
+          (now.getTime() - campaign.startsAt.getTime()) / (campaign.endsAt.getTime() - campaign.startsAt.getTime());
+      return { behindPace, ad: {
+        adType: 'image' as const, format: rendition.presetId, imageUrl,
+        width: rendition.width, height: rendition.height, headline: campaign.headline || campaign.campaignTitle,
+        isHouseAd: false, ratingEligible: false, impToken,
+        clickUrl: `${this.publicBaseUrl()}/api/v1/delivery/go/${impToken}`,
+      } };
+    }
+    return null;
+  }
+
+  private async recordDirectInteraction(token: string, eventType: 'impression' | 'viewable_impression' | 'click', clientIp?: string) {
+    if (!this.adstation) return null;
+    const payload = this.tokenService.verifyDirectToken(token, clientIp, eventType === 'click');
+    if (!payload) return null;
+    const [campaign] = await this.db.select().from(adstationDirectCampaigns)
+      .innerJoin(adstationSlots, and(
+        eq(adstationSlots.id, payload.placementId),
+        eq(adstationSlots.websiteId, adstationDirectCampaigns.websiteId),
+        eq(adstationSlots.promoterId, payload.promoterId),
+        eq(adstationSlots.slotType, 'direct'),
+        eq(adstationSlots.isActive, true),
+        eq(adstationSlots.lifecycleStatus, 'active'),
+        isNull(adstationSlots.retiredAt),
+      ))
+      .where(and(
+        eq(adstationDirectCampaigns.id, payload.campaignId),
+        eq(adstationDirectCampaigns.promoterId, payload.promoterId),
+        eq(adstationDirectCampaigns.mediaAssetId, payload.creativeId),
+        eq(adstationDirectCampaigns.status, 'active'),
+        or(eq(adstationDirectCampaigns.slotId, payload.placementId), isNull(adstationDirectCampaigns.slotId)),
+      )).limit(1);
+    const deal = campaign?.adstation_direct_campaigns;
+    const destination = deal && this.directDestination(deal.destinationUrl);
+    if (!deal || !destination) return null;
+    await this.adstation.recordDirectEvent({
+      promoterId: payload.promoterId, directCampaignId: deal.id, websiteId: deal.websiteId,
+      slotId: payload.placementId, eventType, idempotencyKey: `direct:${payload.servedId}:${eventType}`,
+      ...(eventType === 'viewable_impression' ? { isViewable: true, viewDurationMs: 1000 } : {}),
+    });
+    return destination;
   }
 
   private requestedPlacementHandle(
@@ -639,7 +737,7 @@ export class DeliveryService {
     }
 
     function attachRatingOverlay(hostCard, servedAd, rateBase) {
-      if (!hostCard || !servedAd || !servedAd.impToken) return;
+      if (!hostCard || !servedAd || servedAd.ratingEligible !== true || !servedAd.impToken) return;
       function makeIcon(pathD, color) {
         var createSvg = typeof document.createElementNS === 'function'
           ? function(tag) { return document.createElementNS('http://www.w3.org/2000/svg', tag); }
@@ -1371,6 +1469,7 @@ export class DeliveryService {
         durationSeconds: null,
         isHouseAd: false,
         isBonusPromoAd: true,
+        ratingEligible: true,
         impToken,
         clickUrl: `${this.publicBaseUrl()}/api/v1/delivery/go/${impToken}?pid=${params.promoter.id}`,
       };
@@ -1691,6 +1790,7 @@ export class DeliveryService {
       height: activeHouseCreative.height,
       durationSeconds: null,
       isHouseAd: params.inventoryClass === 'house',
+      ratingEligible: true,
       impToken,
       clickUrl,
     };
@@ -1728,6 +1828,7 @@ export class DeliveryService {
     const requestId = crypto.randomUUID();
     const serverDeadline = Date.now() + DELIVERY_RUNTIME.serverMs;
     let canonicalSlot: any = null, canonicalWebsite: any = null, canonicalPromoter: any = null;
+    let directFallback: NonNullable<Awaited<ReturnType<DeliveryService['serveDirectAd']>>>['ad'] | undefined;
     try {
       const isSlotCatalog = token.startsWith('cf_slot_');
 
@@ -1805,7 +1906,7 @@ export class DeliveryService {
             canonicalWebsite,
             websiteSlots,
           );
-          if (canonicalSlot.lifecycleStatus !== 'active' || !readiness.liveEligible) {
+          if (canonicalSlot.lifecycleStatus !== 'active' || canonicalSlot.retiredAt || !readiness.liveEligible) {
             throw new ForbiddenException(
               `Direct Ad Slot "${canonicalSlot.slotTagId}" is not eligible for live delivery: ${readiness.blockerReasons.join(' ')}`,
             );
@@ -1827,9 +1928,7 @@ export class DeliveryService {
           );
         }
 
-        // The Network auction cannot fill AdStation Direct inventory. Until assigned
-        // deal serving is available on this endpoint, return an empty slot.
-        if (canonicalSlot.slotType === 'direct') return null;
+        if (canonicalSlot.slotType === 'direct' && !this.adstation) return null;
 
         // Update website heartbeat timestamp
         await this.db
@@ -1853,6 +1952,22 @@ export class DeliveryService {
           ),
         });
 
+        if (canonicalSlot.slotType === 'direct') {
+          const mode = effectiveNetworkDeliveryMode(canonicalSlot.slotDeliveryPreference, canonicalWebsite.deliveryPreference);
+          if (restricted || riskAssessment.trafficRiskStatus !== 'normal') return null;
+          const direct = mode === 'full' ? null : await withinDeliveryBudget(
+            this.serveDirectAd(canonicalSlot, canonicalPromoter, containerWidth, clientIp),
+            Math.min(serverDeadline, Date.now() + DELIVERY_RUNTIME.candidateMs),
+            'direct_candidate_fetch',
+          );
+          directFallback = direct?.ad;
+          const bucket = Math.floor(parseInt(requestId.slice(0, 8), 16) / 0x100000000 * 100);
+          if (canonicalSlot.installationStatus !== 'verified' ||
+              !shouldTryNetwork(mode, Boolean(direct), direct?.behindPace ?? false, bucket)) {
+            return directFallback ?? null;
+          }
+        }
+
         // Evaluate pre-auction gates explicitly (PLAN-0087)
         const paidReadiness = paidDeliveryReadiness();
         let earlyFallbackReason: string | null = null;
@@ -1873,6 +1988,7 @@ export class DeliveryService {
         }
 
         if (earlyFallbackReason) {
+          if (directFallback) return directFallback;
           const isShadowRisk = restricted || riskAssessment.trafficRiskStatus !== 'normal';
           return this.serveHouseOrShadowAd({
             containerWidth,
@@ -2274,6 +2390,7 @@ export class DeliveryService {
           userAgent,
         });
         if (bonusServed) return bonusServed;
+        if (directFallback) return directFallback;
 
         return this.serveHouseOrShadowAd({
           containerWidth,
@@ -2415,6 +2532,7 @@ export class DeliveryService {
           (error instanceof OpportunityConflictError ? error.reasonCode : undefined) ?? rejection ?? 'BILLING_OUTCOME_UNCONFIRMED';
         const capacityDetails = error instanceof OpportunityConflictError ? error.capacityDetails : undefined;
         const attemptOutcome = rejection ? 'rejected' : 'unconfirmed';
+        if (directFallback) return directFallback;
         return this.serveHouseOrShadowAd({
           containerWidth, consentState: requestHeaders?.consentState, serveBefore: serverDeadline, parentOpportunityId: requestId, requestId: crypto.randomUUID(), slotTagId: canonicalSlot.slotTagId, slotId: canonicalSlot.id, websiteId: canonicalWebsite.id,
           promoterId, placementId: null, format: canonicalSlot.format || 'banner', inventoryClass: 'house', deliveryMode: 'normal', trafficRiskStatus: 'normal',
@@ -2513,12 +2631,15 @@ export class DeliveryService {
         height: (winningCreative as any).height || null,
         durationSeconds: (winningCreative as any).durationSeconds || null,
         isHouseAd: false,
+        ratingEligible: true,
         impToken,
         clickUrl,
       };
     } catch (error) {
       if (this.evidence) await this.evidence.append(requestId, { version: 1, stage: 'no_fill', reasonCode: 'REQUEST_NOT_SERVED', errorCategory: error instanceof Error ? error.name : 'UNKNOWN', runtimeVersion: DELIVERY_RUNTIME.version, elapsedMs: DELIVERY_RUNTIME.serverMs - (serverDeadline - Date.now()), slotHandleHash: adDigest(token), consentState: requestHeaders?.consentState ?? 'unknown', serverReceivedAt: new Date() });
+      if (error instanceof DeliveryDeadlineError && error.stage === 'direct_candidate_fetch') return null;
       if (error instanceof DeliveryDeadlineError && ['candidate_fetch', 'candidate_targeting', 'auction'].includes(error.stage) && canonicalSlot && Date.now() < serverDeadline) {
+        if (directFallback) return directFallback;
         return this.serveHouseOrShadowAd({
           containerWidth, consentState: requestHeaders?.consentState, serveBefore: serverDeadline, parentOpportunityId: requestId, requestId: crypto.randomUUID(), slotTagId: canonicalSlot.slotTagId, slotId: canonicalSlot.id, websiteId: canonicalWebsite.id,
           promoterId: canonicalPromoter.id, placementId: null, format: canonicalSlot.format || 'banner', inventoryClass: 'house', deliveryMode: 'normal', trafficRiskStatus: 'normal', fallbackReasonCode: 'DELIVERY_DEADLINE_EXCEEDED', terminationStage: error.stage, candidateEvaluationStatus: 'failed', clientIp, userAgent, referrerDomain, clientGeo
@@ -2539,6 +2660,11 @@ export class DeliveryService {
     userAgent?: string,
     referrer?: string,
   ) {
+    if (token.startsWith('direct_')) {
+      const destination = await this.recordDirectInteraction(token, 'click', clientIp);
+      if (!destination) throw new NotFoundException('Direct ad is unavailable');
+      return destination;
+    }
     let placementId: string | undefined;
     let serveId: string | undefined;
     let campaignId: string | undefined;
@@ -2840,6 +2966,13 @@ export class DeliveryService {
     durationSeconds?: number;
     eventId?: string; occurredAt?: string;
   }, recovery?: RedirectEvidence) {
+    if (params.impToken?.startsWith('direct_')) {
+      if (params.type === 'impression') await this.recordDirectInteraction(params.impToken, 'impression', params.clientIp);
+      if (params.type === 'viewable_impression' && (params.visibleRatio ?? 0) >= 0.5 && (params.durationSeconds ?? 0) >= 1) {
+        await this.recordDirectInteraction(params.impToken, 'viewable_impression', params.clientIp);
+      }
+      return;
+    }
     let placementId: string | undefined;
     let promoterId: string | undefined;
     let serveId: string | undefined;

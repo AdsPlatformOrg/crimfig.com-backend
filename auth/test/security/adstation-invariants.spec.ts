@@ -1,4 +1,6 @@
-import { AdstationService } from '../../../api/ads-api/src/modules/adstation/adstation.service';
+import { ADSTATION_TERMS_VERSION, AdstationService } from '../../../api/ads-api/src/modules/adstation/adstation.service';
+import { AdstationUploadController } from '../../../api/ads-api/src/modules/adstation/adstation-upload.controller';
+import { PublisherSlotsService } from '../../../api/ads-api/src/modules/publisher-inventory/publisher-slots.service';
 
 describe('AdStation Security & Zero Commission Invariants (PLAN-0018)', () => {
   let adstationService: AdstationService;
@@ -64,6 +66,56 @@ describe('AdStation Security & Zero Commission Invariants (PLAN-0018)', () => {
         destinationUrl: 'https://client.com',
       }),
     ).rejects.toThrow('Direct deals cannot be assigned to a Consideration Slot');
+  });
+
+  test('website mode supports both endpoints of the range and rejects invalid values', async () => {
+    await expect(adstationService.updateDeliveryPreference('promoter-1', 'web-1', 'off'))
+      .resolves.toMatchObject({ deliveryPreference: 'off' });
+    await expect(adstationService.updateDeliveryPreference('promoter-1', 'web-1', 'full'))
+      .resolves.toMatchObject({ deliveryPreference: 'full' });
+    await expect(adstationService.updateDeliveryPreference('promoter-1', 'web-1', 'invalid' as never))
+      .rejects.toThrow('Choose Off, Low');
+    expect(mockDb.update).toHaveBeenCalledTimes(2);
+  });
+
+  test('Direct slot mode changes and inheritance preserve current approval', async () => {
+    savedRows = [{
+      id: 'slot-1', slotType: 'direct', slotDeliveryPreference: 'low',
+      lifecycleStatus: 'active', isActive: true, manualReviewStatus: 'approved',
+      approvedRevision: 4, policyRevision: 4, updatedAt: new Date(),
+    }];
+    const slots = new PublisherSlotsService(mockDb);
+    for (const mode of ['off', 'full', null]) {
+      await expect(slots.updateSlot('promoter-1', 'slot-1', { slotDeliveryPreference: mode }))
+        .resolves.toMatchObject({
+          slotDeliveryPreference: mode, lifecycleStatus: 'active', isActive: true,
+          manualReviewStatus: 'approved', approvedRevision: 4, policyRevision: 4,
+        });
+    }
+    await expect(slots.updateSlot('promoter-1', 'slot-1', { slotDeliveryPreference: 'invalid' }))
+      .rejects.toThrow('Choose Inherit');
+    expect(mockDb.update).toHaveBeenCalledTimes(3);
+    expect(mockDb.insert).not.toHaveBeenCalled();
+  });
+
+  test('Direct upload rejects missing terms before media storage is called', async () => {
+    const uploadPrepared = jest.fn();
+    const controller = new AdstationUploadController(
+      adstationService,
+      { getOrCreatePromoter: async () => ({ id: 'promoter-1' }) } as any,
+      { uploadPrepared } as any,
+    );
+    await expect(controller.upload({ user: { sub: 'owner' } }, [], '{}'))
+      .rejects.toThrow('Accept the current AdStation Terms');
+    expect(uploadPrepared).not.toHaveBeenCalled();
+    await expect(adstationService.acceptDirectTerms('promoter-1', 'stale-version'))
+      .rejects.toThrow('terms have changed');
+    expect(mockDb.insert).not.toHaveBeenCalled();
+    savedRows = [{ acceptedAt: new Date() }];
+    await expect(adstationService.directTerms('promoter-1'))
+      .resolves.toMatchObject({ version: ADSTATION_TERMS_VERSION, acceptedAt: savedRows[0].acceptedAt });
+    await controller.upload({ user: { sub: 'owner' } }, [], '{}');
+    expect(uploadPrepared).toHaveBeenCalledWith('owner', [], {});
   });
 
   test('Direct events record deduplicated with zero platform billing fee', async () => {

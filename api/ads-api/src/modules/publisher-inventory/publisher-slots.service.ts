@@ -10,13 +10,14 @@ import { and, eq, desc, gte, sql, or } from 'drizzle-orm';
 import * as crypto from 'crypto';
 import { normalizeSlotPresetPolicy, CURRENT_IMAGE_PRESETS_POLICY_VERSION } from '../uploads/image-ad-presets';
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
+import { isNetworkDeliveryMode } from '../adstation/network-delivery-mode';
 
 export interface CreateAdstationSlotDto {
   websiteId: string;
   name: string;
   slotType: 'consideration' | 'direct' | 'network' | 'hybrid';
   format?: string;
-  slotDeliveryPreference?: string;
+  slotDeliveryPreference?: string | null;
   lifecycleStatus?: 'draft' | 'testing';
   width?: number;
   height?: number;
@@ -28,13 +29,19 @@ export interface CreateAdstationSlotDto {
 export interface UpdateAdstationSlotDto {
   name?: string;
   format?: string;
-  slotDeliveryPreference?: string;
+  slotDeliveryPreference?: string | null;
   lifecycleStatus?: 'draft' | 'testing' | 'active' | 'paused' | 'disabled';
   width?: number|null;
   height?: number|null;
   responsive?: boolean;
   allowedAdTypes?: string[];
   allowedPresetIds?: string[];
+}
+
+function validateDirectDeliveryMode(mode: unknown) {
+  if (mode != null && !isNetworkDeliveryMode(mode)) {
+    throw new BadRequestException('Choose Inherit, Off, Low, Medium, High, or Full.');
+  }
 }
 
 function slotTypesForWrite(types: string[] | undefined): string {
@@ -143,6 +150,7 @@ export class PublisherSlotsService {
    * Requires a verified promoter website owned by this promoter.
    */
   async createSlot(promoterId: string, dto: CreateAdstationSlotDto) {
+    if (dto.slotType === 'direct') validateDirectDeliveryMode(dto.slotDeliveryPreference);
     const [website] = await this.db
       .select()
       .from(adsPromoterWebsites)
@@ -275,11 +283,14 @@ export class PublisherSlotsService {
         );
       }
 
+      const deliveryModeChanged = dto.slotDeliveryPreference !== undefined &&
+        dto.slotDeliveryPreference !== slot.slotDeliveryPreference;
+      if (slot.slotType === 'direct') validateDirectDeliveryMode(dto.slotDeliveryPreference);
+
       const hasMaterialEdit =
         (dto.name !== undefined && dto.name.trim() !== slot.name) ||
         (dto.format !== undefined && dto.format !== slot.format) ||
-        (dto.slotDeliveryPreference !== undefined &&
-          dto.slotDeliveryPreference !== slot.slotDeliveryPreference) ||
+        (slot.slotType !== 'direct' && deliveryModeChanged) ||
         (dto.width !== undefined && dto.width !== slot.width) ||
         (dto.height !== undefined && dto.height !== slot.height) ||
         (dto.responsive !== undefined && dto.responsive !== slot.responsive) ||

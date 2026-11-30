@@ -1,5 +1,6 @@
 import { selectGeneralSlotImage } from '../../../../ads-api/src/modules/uploads/image-ad-presets';
 import { resolveGeneralSlotCreativeTypes, resolveSlotCreativeTypes } from './creative-slot-policy';
+import { supportsPaidNetworkSupply } from './adstation-supply';
 import type { OpportunityCapacityDetails, OpportunityConflictCode } from './ad-opportunity-conflict-codes';
 import {
   computeAdaptiveHourlyPacingDetails,
@@ -50,9 +51,10 @@ export class AdOpportunityService {
     const [supply]=await tx.select({slot:s.adstationSlots,site:s.adsPromoterWebsites,promoter:s.adsPromoters}).from(s.adstationSlots)
       .innerJoin(s.adsPromoterWebsites,eq(s.adsPromoterWebsites.id,s.adstationSlots.websiteId)).innerJoin(s.adsPromoters,eq(s.adsPromoters.id,s.adstationSlots.promoterId))
       .where(eq(s.adstationSlots.id,row.slotId)).for('share').limit(1);
-    if(!supply||!['network','hybrid'].includes(supply.slot.slotType)||supply.site.id!==row.websiteId||supply.promoter.id!==row.promoterId||supply.site.promoterId!==row.promoterId||supply.promoter.userId===c.advertiserId||
+    if(!supply||supply.site.id!==row.websiteId||supply.promoter.id!==row.promoterId||supply.site.promoterId!==row.promoterId||supply.promoter.userId===c.advertiserId||
       !supply.slot.isActive||supply.slot.lifecycleStatus!=='active'||supply.slot.installationStatus!=='verified'||!supply.site.isActive||supply.site.isSuspended||supply.site.policyStatus!=='approved'||
-      supply.site.verificationStatus!=='verified'||!supply.site.verificationExpiresAt||supply.site.verificationExpiresAt<=new Date()||!supply.promoter.isActive||supply.promoter.isSuspended)throw opportunityConflict('BILLING_SUPPLY_INELIGIBLE','Supply is not eligible for paid delivery');
+      supply.site.verificationStatus!=='verified'||!supply.site.verificationExpiresAt||supply.site.verificationExpiresAt<=new Date()||!supply.promoter.isActive||supply.promoter.isSuspended||
+      !await supportsPaidNetworkSupply(tx,supply.slot,supply.site))throw opportunityConflict('BILLING_SUPPLY_INELIGIBLE','Supply is not eligible for paid delivery');
     const controls=await tx.execute(sql`SELECT id FROM ads_traffic_controls WHERE is_active AND (expires_at IS NULL OR expires_at>now()) AND
       ((target_scope='slot' AND target_id=${row.slotId}) OR (target_scope='website' AND target_id=${row.websiteId}) OR (target_scope='promoter' AND target_id=${row.promoterId}) OR (target_scope='campaign' AND target_id=${c.id})) LIMIT 1`);
     if((controls.rows??controls).length)throw opportunityConflict('BILLING_TRAFFIC_RESTRICTED','Supply is under a traffic restriction');
