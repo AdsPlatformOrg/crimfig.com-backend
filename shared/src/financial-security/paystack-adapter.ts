@@ -34,7 +34,7 @@ export class IsolatedPaystackAdapter implements IsolatedPayoutAdapter {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { Authorization: `Bearer ${this.secret}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ source: 'balance', currency: 'NGN', amount: binding.amountKobo,
-        recipient: binding.recipientCode, reference: binding.reference, reason: 'CrimFig Withdrawal' }),
+        recipient: binding.recipientCode, reference: binding.reference, reason: 'Crimfig Withdrawal' }),
     });
     const body: any = await response.json();
     if (!response.ok || body?.status !== true) throw new Error('Provider submission unconfirmed');

@@ -323,7 +323,7 @@ export class ConversionsService {
   getPixelScript(): string {
     return `
 /**
- * CrimFig Ads Conversion Tracking Pixel (px.js)
+ * Crimfig Ads Conversion Tracking Pixel (px.js)
  * High-performance, consent-gated browser beacon.
  */
 (function(window, document) {

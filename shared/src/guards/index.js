@@ -19,7 +19,7 @@ const passport_1 = require("@nestjs/passport");
 // ─────────────────────────────────────────────────────────────────────────────
 // ── CrimfigAuthGuard ──────────────────────────────────────────────────────────
 /**
- * Primary JWT authentication guard for all CrimFig microservices.
+ * Primary JWT authentication guard for all Crimfig microservices.
  *
  * - Validates the Bearer token in the `Authorization` header using the 'jwt' Passport strategy.
  * - Rejects tokens whose `type` is not 'access' (e.g., refresh or mfa_challenge tokens).
@@ -46,7 +46,7 @@ let CrimfigAuthGuard = class CrimfigAuthGuard extends (0, passport_1.AuthGuard)(
     }
     /**
      * Override handleRequest so that missing/invalid tokens throw UnauthorizedException
-     * with a consistent CrimFig error format rather than NestJS defaults.
+     * with a consistent Crimfig error format rather than NestJS defaults.
      */
     handleRequest(err, user) {
         if (err || !user) {

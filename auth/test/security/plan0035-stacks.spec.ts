@@ -488,7 +488,7 @@ describe("PLAN-0035 ad stacks and geography", () => {
     }
   });
 
-  it("normalizes Google place details into CrimFig fields", async () => {
+  it("normalizes Google place details into Crimfig fields", async () => {
     const provider = new GooglePlacesProvider("test-key", 1000);
     jest.spyOn(global, "fetch" as any).mockResolvedValue({
       status: 200,

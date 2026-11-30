@@ -50,7 +50,7 @@ async function bootstrap() {
       SwaggerModule.createDocument(
         app,
         new DocumentBuilder()
-          .setTitle('CrimFig Chat API')
+          .setTitle('Crimfig Chat API')
           .setDescription('Realtime WebSockets, Presence & Messaging Microservice')
           .setVersion('1.0')
           .addBearerAuth()
@@ -65,7 +65,7 @@ async function bootstrap() {
   }
 
   registerApiWelcomeRoute(app, {
-    service: 'CrimFig Chat API',
+    service: 'Crimfig Chat API',
     code: 'chat-api',
     description: 'Realtime WebSockets, Presence & Messaging Microservice',
     version: '1.0',
@@ -74,7 +74,7 @@ async function bootstrap() {
 
   const port = process.env.PORT || 3003;
   await app.listen(port);
-  logger.log(`🚀 CrimFig Chat API running on port ${port}`);
+  logger.log(`🚀 Crimfig Chat API running on port ${port}`);
 }
 
 bootstrap().catch((err) => {

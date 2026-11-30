@@ -156,7 +156,7 @@ export class UploadsService {
 
         if (options?.targetSlot === "photo") {
           throw new BadRequestException(
-            "Animated GIFs are classified as videos on the CrimFig Ads platform. " +
+            "Animated GIFs are classified as videos on the Crimfig Ads platform. " +
               "Please select the Video ad format (up to 20MB) to upload animated GIFs, or upload a static image (JPG/PNG/WEBP/AVIF/Static GIF up to 750KB).",
           );
         }
@@ -199,7 +199,7 @@ export class UploadsService {
   /**
    * Direct binary upload to Firebase Storage bucket.
    * Enforces flat naming ("photo-..." or "file-...") without subfolders.
-   * Assumes private storage: returns CrimFig server proxy URL (/api/v1/uploads/media/:storageKey).
+   * Assumes private storage: returns Crimfig server proxy URL (/api/v1/uploads/media/:storageKey).
    */
   async uploadDirect(params: DirectUploadParams) {
     const { file, ownerId } = params;

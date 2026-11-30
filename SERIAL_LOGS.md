@@ -1,4 +1,4 @@
-# CrimFig Backend - Serial Logs
+# Crimfig Backend - Serial Logs
 
 Prior historical entries up to 2026-11-03 are archived in `backend/SERIAL_LOGS_ARCHIVE_20261103.md`.
 
@@ -166,3 +166,6 @@ Implemented scoped database Platform Admin/staff grants and current-DB authoriza
 
 2026-11-25 04:20 UTC | PLAN-0134 | Light-theme ratings overlay (`data-cf-rating-theme="light"`) and corner attribution pill updated in `delivery.service.ts`; `plan0079-sdk-integration.spec.ts` passed 21/21 and `@crimfig/ads-api` typecheck/build/lint passed with zero errors.
 2026-11-29 | PLAN-0172 | Verified locally. Three focused suites passed 49 cases and disposable PostgreSQL passed three selected cases, including CPC and CPM Billing on approved Direct inventory. Browser and release gates remain open. See ../docs/reviews/plan-0172/verification.md.
+
+## 2026-11-30 - Crimfig brand casing
+- Updated service copy, generated API metadata and built-in house ad copy. Verified migration 0060 registration, row targeting and repeatability in SQLite. API contract tests passed 51/51. The migration has not been applied to PostgreSQL.

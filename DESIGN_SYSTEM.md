@@ -9,7 +9,7 @@
 
 ## 1. Brand Identity
 
-**Brand Name:** CrimFig
+**Brand Name:** Crimfig
 **Brand Voice:** Modern · Confident · Clean · African
 **Platform Target:** Nigeria-first, Africa-wide. Design must be culturally neutral and accessible across all African regions and devices (including low-end Android phones).
 
@@ -19,7 +19,7 @@
 
 ### Primary Font: Poppins
 
-Poppins is the **only approved typeface** for all CrimFig digital products. It is a geometric modern sans-serif available from Google Fonts and must be loaded via `@fontsource/poppins` in production (not a CDN link) to guarantee offline availability and performance.
+Poppins is the **only approved typeface** for all Crimfig digital products. It is a geometric modern sans-serif available from Google Fonts and must be loaded via `@fontsource/poppins` in production (not a CDN link) to guarantee offline availability and performance.
 
 | Use | Font | Weight | Weight Name |
 |---|---|---|---|
@@ -135,7 +135,7 @@ background: linear-gradient(180deg, transparent 0%, rgba(23, 27, 42, 0.85) 100%)
 
 | Context | Icon Colour | Token |
 |---|---|---|
-| Primary navigation (active state) | CrimFig Crimson | `--color-crimson` |
+| Primary navigation (active state) | Crimfig Crimson | `--color-crimson` |
 | Primary navigation (inactive state) | Muted Gray | `--color-gray-500` |
 | Dark sidebar / drawer | White or Soft Gray | `--color-white` / `--color-gray-400` |
 | Cards on white background | Fig Dark | `--color-fig-dark` |
@@ -327,7 +327,7 @@ Every page must maintain consistent edge gutters to prevent content from touchin
 ## 10. Theme & Mode Strategy: Light Theme by Default
 
 ### ⚠️ Core Principle: White Background by Default
-> **CrimFig prioritizes a crisp, high-contrast white and soft-gray background across all web and mobile applications.**
+> **Crimfig prioritizes a crisp, high-contrast white and soft-gray background across all web and mobile applications.**
 >
 > - **Default State:** All applications **must default to Light Theme** (`--color-white: #FFFFFF` and `--color-soft-gray: #F5F6F8`) on initial visit, regardless of operating system preference, unless the user has explicitly toggled and saved a preference.
 > - **Visual Hierarchy:** Light surfaces convey clarity, professionalism, and high readability in African ambient daylight conditions.
@@ -690,11 +690,11 @@ export function EmptyState({
 
 ## 16. Modern UI Patterns & Replacement Component Standards
 
-To guarantee that all CrimFig interfaces feel modern, fluid, responsive, and state-of-the-art, engineering workflows should adhere to modern UI patterns. Older web interface idioms have modern equivalents that improve progressive disclosure, mobile responsiveness, accessibility, and cognitive load.
+To guarantee that all Crimfig interfaces feel modern, fluid, responsive, and state-of-the-art, engineering workflows should adhere to modern UI patterns. Older web interface idioms have modern equivalents that improve progressive disclosure, mobile responsiveness, accessibility, and cognitive load.
 
 ### Component Evolution & Equivalents Reference
 
-| Legacy / Older UI Feature | Modern Equivalent Component / Pattern | CrimFig Design Directive & Use Case |
+| Legacy / Older UI Feature | Modern Equivalent Component / Pattern | Crimfig Design Directive & Use Case |
 |---|---|---|
 | **Wizards** | **Step-by-step flows, guided journeys** | Multi-stage onboarding or creation (e.g. ad campaign builder, publication review). Keep users oriented with clear milestone indicators, linear progress, and contextual recovery. |
 | **Modal dialogs** | **Dialogs, drawers, bottom sheets** | Responsive interaction: use centered accessible dialogs on desktop, sliding bottom sheets / side drawers on mobile viewports (<= 375px) for natural thumb interaction. |

@@ -182,7 +182,7 @@ export class ErrorMonitorService implements ErrorMonitorSink {
       .toLowerCase();
     if (!ALLOWLISTED_ERROR_SERVICES.includes(candidateService as any)) {
       throw new BadRequestException(
-        `Service "${sanitizeMonitorString(candidateService, 40)}" is not an allowlisted CrimFig error source.`,
+        `Service "${sanitizeMonitorString(candidateService, 40)}" is not an allowlisted Crimfig error source.`,
       );
     }
 

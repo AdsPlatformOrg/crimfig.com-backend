@@ -214,7 +214,7 @@ describe('PLAN-0163 House Preset Resolution & Dynamic Slot Matching', () => {
       imageUrl: 'https://ads.crimfig.com/uploads/media/leaderboard.png',
       videoUrl: null,
       posterUrl: null,
-      headline: 'Promote on CrimFig',
+      headline: 'Promote on Crimfig',
       bodyText: 'Reach verified audiences.',
       ctaText: 'Start Advertising',
       destinationUrl: 'https://ads.crimfig.com',

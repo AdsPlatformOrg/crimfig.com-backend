@@ -2,7 +2,7 @@
   "name": "@crimfig/chat-api",
   "version": "0.0.1",
   "private": true,
-  "description": "CrimFig Chat API — Realtime WebSocket & Messaging Microservice",
+  "description": "Crimfig Chat API — Realtime WebSocket & Messaging Microservice",
   "scripts": {
     "build": "nest build",
     "dev": "nest start --watch",

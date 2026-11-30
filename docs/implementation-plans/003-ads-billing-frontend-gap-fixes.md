@@ -8,7 +8,7 @@
 
 ## Background
 
-Today's implementation overhauled the ADS App and Billing App landing pages to use the CrimFig Design System light theme, skeleton loading states, empty states, and a footer theme switcher. A gap audit revealed 18 issues. This plan documents and tracks the critical fixes.
+Today's implementation overhauled the ADS App and Billing App landing pages to use the Crimfig Design System light theme, skeleton loading states, empty states, and a footer theme switcher. A gap audit revealed 18 issues. This plan documents and tracks the critical fixes.
 
 ---
 
@@ -19,7 +19,7 @@ Today's implementation overhauled the ADS App and Billing App landing pages to u
 
 ### Answer — The Google / Industry Hybrid Approach (2026 Best Practice)
 
-CrimFig will use a **3-layer auth token architecture** — the same approach used by Google, GitHub, and all major platforms:
+Crimfig will use a **3-layer auth token architecture** — the same approach used by Google, GitHub, and all major platforms:
 
 #### Layer 1 — Refresh Token → HttpOnly Cookie (Server-set)
 - The **Auth API** (`auth.crimfig.com`) sets a **Refresh Token** in a cookie with these exact attributes:

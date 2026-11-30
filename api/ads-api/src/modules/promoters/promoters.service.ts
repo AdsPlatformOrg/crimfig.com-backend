@@ -132,7 +132,7 @@ export class PromotersService {
         .values({
           userId,
           type,
-          displayName: displayName || 'CrimFig Promoter',
+          displayName: displayName || 'Crimfig Promoter',
         })
         .onConflictDoNothing({ target: adsPromoters.userId });
 

@@ -6,8 +6,8 @@ import { adsMediaAssets } from './ads_serves_and_assets';
  * adstation_slot_type
  *
  * Distinct inventory types:
- *   consideration -> Dedicated 100% to CrimFig network ads (Mandatory for AdStation access). NEVER serves direct deals.
- *   direct        -> Website owner's direct client ads (100% revenue to site owner; 0% CrimFig commission).
+ *   consideration -> Dedicated 100% to Crimfig network ads (Mandatory for AdStation access). NEVER serves direct deals.
+ *   direct        -> Website owner's direct client ads (100% revenue to site owner; 0% Crimfig commission).
  *   network       -> Extra monetized website ad slots on the domain (55% publisher / 30% CF / 15% dynamic pool).
  *   hybrid        -> Co-existence slot allocated via account delivery preference (High/Medium/Low).
  */
@@ -101,8 +101,8 @@ export const adstationSlots = pgTable(
  * adstation_direct_campaigns
  *
  * Direct advertiser arrangements managed by website owners.
- * 100% of revenue goes to the website owner; 0% CrimFig platform cut.
- * Completely isolated from CrimFig network billing and dynamic pool.
+ * 100% of revenue goes to the website owner; 0% Crimfig platform cut.
+ * Completely isolated from Crimfig network billing and dynamic pool.
  */
 export const adstationDirectCampaigns = pgTable(
   'adstation_direct_campaigns',

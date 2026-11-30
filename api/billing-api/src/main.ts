@@ -55,7 +55,7 @@ async function bootstrap() {
       SwaggerModule.createDocument(
         app,
         new DocumentBuilder()
-          .setTitle('CrimFig Billing & Payments API')
+          .setTitle('Crimfig Billing & Payments API')
           .setDescription('Multi-provider Wallets, FX Rates, Saved Cards, Subscriptions & Payouts Microservice')
           .setVersion('1.0')
           .addBearerAuth()
@@ -70,7 +70,7 @@ async function bootstrap() {
   }
 
   registerApiWelcomeRoute(app, {
-    service: 'CrimFig Billing & Payments API',
+    service: 'Crimfig Billing & Payments API',
     code: 'billing-api',
     description: 'Multi-provider Wallets, FX Rates, Saved Cards, Subscriptions & Payouts Microservice',
     version: '1.0',
@@ -79,7 +79,7 @@ async function bootstrap() {
 
   const port = process.env.PORT || 3008;
   await app.listen(port);
-  logger.log(`🚀 CrimFig Billing API running on port ${port}`);
+  logger.log(`🚀 Crimfig Billing API running on port ${port}`);
 }
 
 bootstrap().catch((err) => {

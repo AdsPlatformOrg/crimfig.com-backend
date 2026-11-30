@@ -68,7 +68,7 @@ async function exportContract() {
   const app = await NestFactory.create(ContractModule, { logger: false, abortOnError: false });
   try {
     configure(app);
-    const document = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('CrimFig Ads campaign API').setVersion('1').addBearerAuth(undefined, 'bearer').build());
+    const document = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('Crimfig Ads campaign API').setVersion('1').addBearerAuth(undefined, 'bearer').build());
     const { PATH_METADATA, METHOD_METADATA } = require('@nestjs/common/constants');
     const { RequestMethod } = require('@nestjs/common');
     const expected = [];

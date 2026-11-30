@@ -1,5 +1,5 @@
 /**
- * CrimFig Anti-Fraud Engine Constants
+ * Crimfig Anti-Fraud Engine Constants
  *
  * Strict single-source thresholds for click and impression validation.
  * NEVER configured in .env per system guidelines.

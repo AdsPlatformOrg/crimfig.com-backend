@@ -2,7 +2,7 @@
   "name": "crimfig-backend",
   "version": "0.0.1",
   "private": true,
-  "description": "CrimFig Backend — NestJS microservices, Drizzle ORM, Auth, Audit, Ads, Chat, Reels, Stream, Notifications",
+  "description": "Crimfig Backend — NestJS microservices, Drizzle ORM, Auth, Audit, Ads, Chat, Reels, Stream, Notifications",
   "packageManager": "pnpm@9.15.0",
   "engines": {
     "node": ">=20.0.0",

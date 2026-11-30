@@ -349,7 +349,7 @@ export class LocationsService {
 
   private async ensureState(countryCode: string, details: ProviderPlaceDetails) {
     const country = await this.findCountry(countryCode);
-    if (!country) throw new BadRequestException('The selected country is not in the CrimFig geography.');
+    if (!country) throw new BadRequestException('The selected country is not in the Crimfig geography.');
     const name = details.subdivisionName || details.subdivisionCode;
     if (!name) return null;
     const normalized = normalizeName(name);
@@ -386,7 +386,7 @@ export class LocationsService {
 
   private async ensureCity(countryCode: string, details: ProviderPlaceDetails) {
     const country = await this.findCountry(countryCode);
-    if (!country) throw new BadRequestException('The selected country is not in the CrimFig geography.');
+    if (!country) throw new BadRequestException('The selected country is not in the Crimfig geography.');
     const state = await this.ensureState(countryCode, details);
     const parentId = state?.id || country.id;
     const name = details.cityName || details.name;
@@ -450,7 +450,7 @@ export class LocationsService {
     if (!countryCode) throw new BadRequestException('The selected location has no country; choose a more specific result.');
     if (params.scope === 'country') {
       const country = await this.findCountry(countryCode);
-      if (!country) throw new BadRequestException('The selected country is not in the CrimFig geography.');
+      if (!country) throw new BadRequestException('The selected country is not in the Crimfig geography.');
       return country;
     }
     if (params.scope === 'state') {

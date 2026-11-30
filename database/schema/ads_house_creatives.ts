@@ -4,7 +4,7 @@ import { pgTable, uuid, varchar, text, integer, boolean, timestamp, index } from
 /**
  * ads_house_creatives
  *
- * Dedicated database table for CrimFig House Ads.
+ * Dedicated database table for Crimfig House Ads.
  * Allows Platform Admins to configure, upload, prioritize, and manage house ads
  * that serve during promoter testing mode, unmonetized traffic, or auction no-fill.
  */

@@ -4,7 +4,7 @@ export type ProviderName = 'google' | 'geoapify';
 
 export interface NormalizedLocationSuggestion {
   scope: Exclude<LocationScope, 'global'>;
-  /** Present when the provider response already maps to a canonical CrimFig place. */
+  /** Present when the provider response already maps to a canonical Crimfig place. */
   canonicalId: string | null;
   /** Opaque provider selection handle used by POST /locations/resolve. */
   providerPlaceId: string;

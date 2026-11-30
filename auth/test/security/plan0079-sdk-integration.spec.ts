@@ -196,11 +196,11 @@ test.each([true, false, undefined])('PLAN0172 SDK shows attribution and ratings 
       return;
     }
     expect(trigger).not.toBeNull();
-    expect(label.textContent).toBe('Ads by CrimFig');
+    expect(label.textContent).toBe('Ads by Crimfig');
     expect(label.style.display).toBe('none');
     expect(overlay.style.display).toBe('none');
 
-    // Hovering card reveals "Ads by CrimFig"
+    // Hovering card reveals "Ads by Crimfig"
     const card = trigger.parentElement;
     card.dispatchEvent(new win.Event('mouseenter'));
     expect(label.style.display).toBe('inline');

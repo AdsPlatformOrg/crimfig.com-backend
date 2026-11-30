@@ -5,7 +5,7 @@ import { billingTransactions } from './billing_transactions';
 /**
  * monetization_products
  *
- * Master registry of monetization products across the CrimFig ecosystem.
+ * Master registry of monetization products across the Crimfig ecosystem.
  * Enables product-neutral revenue policies and financial tracking.
  * Examples: Ads, Reels, Chat, Subscriptions, Performance Affiliates, Games.
  */

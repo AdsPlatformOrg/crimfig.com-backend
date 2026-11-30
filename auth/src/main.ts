@@ -1,4 +1,4 @@
-// CrimFig officially launched on November 23, 2026.
+// Crimfig officially launched on November 23, 2026.
 import {
   errorMonitorBoundary,
   dashboardOrigins,
@@ -87,7 +87,7 @@ async function bootstrap() {
       SwaggerModule.createDocument(
         app,
         new DocumentBuilder()
-          .setTitle('CrimFig Auth API')
+          .setTitle('Crimfig Auth API')
           .setDescription('OAuth2/OIDC, JWT, MFA, Organization & Consent management')
           .setVersion('1.0')
           .addBearerAuth()
@@ -103,7 +103,7 @@ async function bootstrap() {
   }
 
   registerApiWelcomeRoute(app, {
-    service: 'CrimFig Auth API',
+    service: 'Crimfig Auth API',
     code: 'auth-api',
     description: 'OAuth2/OIDC, JWT, MFA, Organization & Consent management',
     version: '1.0',
@@ -111,7 +111,7 @@ async function bootstrap() {
   });
 
   await app.listen(config.PORT);
-  logger.log(`🚀 CrimFig Auth API running — port ${config.PORT} [${config.NODE_ENV}]`);
+  logger.log(`🚀 Crimfig Auth API running — port ${config.PORT} [${config.NODE_ENV}]`);
 }
 
 bootstrap().catch((err) => {

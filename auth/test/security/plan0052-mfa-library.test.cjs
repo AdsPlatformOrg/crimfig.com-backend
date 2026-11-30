@@ -10,5 +10,5 @@ test('installed MFA library rejects wrong and expired financial TOTP without a t
 test('installed MFA library accepts the RFC 6238 vector in seconds and supports enrollment APIs', () => {
   assert.equal(verifySync({ secret, token: '287082', epoch: 59, epochTolerance: 0, period: 30, digits: 6 }).valid, true);
   assert.match(generateSecret(), /^[A-Z2-7]+$/);
-  assert.match(generateURI({ secret, issuer: 'CrimFig', label: 'unit@example.invalid' }), /^otpauth:\/\/totp\//);
+  assert.match(generateURI({ secret, issuer: 'Crimfig', label: 'unit@example.invalid' }), /^otpauth:\/\/totp\//);
 });

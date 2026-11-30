@@ -104,7 +104,7 @@ export class MfaService {
     if (existingActive) throw new ConflictException('TOTP is already enabled on this account');
 
     const secret = generateSecret();
-    const otpauthUrl = generateURI({ issuer: 'CrimFig', label: userEmail, secret });
+    const otpauthUrl = generateURI({ issuer: 'Crimfig', label: userEmail, secret });
     const qrCodeDataUrl = await QRCode.toDataURL(otpauthUrl);
 
     // Store encrypted secret — not yet verified

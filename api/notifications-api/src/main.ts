@@ -38,7 +38,7 @@ async function bootstrap() {
       SwaggerModule.createDocument(
         app,
         new DocumentBuilder()
-          .setTitle('CrimFig Notifications API')
+          .setTitle('Crimfig Notifications API')
           .setDescription('Push, In-App & Event Notifications Dispatch Microservice')
           .setVersion('1.0')
           .addBearerAuth()
@@ -52,7 +52,7 @@ async function bootstrap() {
   }
 
   registerApiWelcomeRoute(app, {
-    service: 'CrimFig Notifications API',
+    service: 'Crimfig Notifications API',
     code: 'notifications-api',
     description: 'Push, In-App & Event Notifications Dispatch Microservice',
     version: '1.0',
@@ -62,7 +62,7 @@ async function bootstrap() {
 
   const port = process.env.PORT || 3006;
   await app.listen(port);
-  logger.log(`🚀 CrimFig Notifications API running on port ${port}`);
+  logger.log(`🚀 Crimfig Notifications API running on port ${port}`);
 }
 
 bootstrap().catch((err) => {

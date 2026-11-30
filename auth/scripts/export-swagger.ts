@@ -10,7 +10,7 @@ async function exportSwagger() {
   app.setGlobalPrefix('api');
 
   const config = new DocumentBuilder()
-    .setTitle('CrimFig Auth API')
+    .setTitle('Crimfig Auth API')
     .setDescription('Central OAuth2/OIDC server, JWT, MFA, Multi-Owner Organizations, App Consent')
     .setVersion('1.0')
     .addBearerAuth()

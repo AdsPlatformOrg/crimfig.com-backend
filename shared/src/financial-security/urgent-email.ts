@@ -10,7 +10,7 @@ export class BrevoUrgentEmailTransport implements UrgentEmailTransport {
       method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),
       headers:{'api-key':this.apiKey,'Content-Type':'application/json'},
       body:JSON.stringify({sender:{email:this.sender},to:[{email:input.recipient}],subject:input.subject,textContent:input.text,
-        headers:{'X-CrimFig-Alert-ID':input.messageId},tags:['financial-security']}),
+        headers:{'X-Crimfig-Alert-ID':input.messageId},tags:['financial-security']}),
     });
     const result:any = await response.json();
     if (!response.ok || typeof result?.messageId !== 'string' || !result.messageId) throw new Error('Urgent email submission unconfirmed');

@@ -1,4 +1,4 @@
-# docs/architecture — CrimFig System Architecture
+# docs/architecture — Crimfig System Architecture
 
 This directory contains architecture decision records (ADRs) and system diagrams.
 

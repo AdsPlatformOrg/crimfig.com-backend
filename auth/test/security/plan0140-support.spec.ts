@@ -2,7 +2,7 @@ jest.mock('../../src/config/config', () => ({
   config: {
     SUPPORT: { OUTBOX_WORKER_ENABLED: false },
     APP: { AUTH_WEB_URL: 'https://auth.example.test', ADS_WEB_URL: 'https://ads.example.test' },
-    EMAIL: { BREVO_API_KEY: '', FROM: 'noreply@crimfig.com', FROM_NAME: 'CrimFig' },
+    EMAIL: { BREVO_API_KEY: '', FROM: 'noreply@crimfig.com', FROM_NAME: 'Crimfig' },
   },
 }));
 

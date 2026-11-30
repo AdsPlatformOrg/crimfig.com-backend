@@ -415,7 +415,7 @@
         "badgeIcon": "🛡️",
         "qualifyingYears": 5,
         "rarity": "Rare",
-        "description": "Recognizes five years of qualifying advertising history on CrimFig Ads with sustained compliance"
+        "description": "Recognizes five years of qualifying advertising history on Crimfig Ads with sustained compliance"
       },
       {
         "tier": "B2",
@@ -447,7 +447,7 @@
       {
         "tier": "B5",
         "key": "adv_legacy_25yr",
-        "title": "CrimFig Advertising Legend",
+        "title": "Crimfig Advertising Legend",
         "badgeIcon": "👑",
         "qualifyingYears": 25,
         "rarity": "Legendary",

@@ -1,4 +1,4 @@
-# backend/shared — CrimFig Shared Backend Package
+# backend/shared — Crimfig Shared Backend Package
 
 **Package:** `@crimfig/shared`
 **Purpose:** Common TypeScript types, DTOs, Auth Guards, and utilities shared across all NestJS backend services.

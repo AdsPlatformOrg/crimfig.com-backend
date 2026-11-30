@@ -733,7 +733,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect((await pool.query('select consent_given from ads_reels_consents')).rows).toEqual([{ consent_given: 1 }]);
     const profile = await service.getOrCreatePromoter(owner);
     expect(profile.id).toBe(results[0].id);
-    expect(profile.displayName).toBe('CrimFig Promoter');
+    expect(profile.displayName).toBe('Crimfig Promoter');
   });
   test('PLAN0150 Direct event claims and counters roll back together and concurrent replays count once', async () => {
     const promoter = await new PromotersService(db).getOrCreatePromoter(owner, 'WEBSITE');
@@ -930,7 +930,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
         if (!response.ok || history.status !== true || !Array.isArray(history.data)) throw Error('Cannot establish prior TEST transfer state; no new payout created');
         for (const transfer of history.data) {
           if (transfer.domain !== 'test') throw Error('Unexpected provider domain; no new payout created');
-          if (String(transfer.reference).startsWith('wd_') && transfer.reason === 'CrimFig Withdrawal' &&
+          if (String(transfer.reference).startsWith('wd_') && transfer.reason === 'Crimfig Withdrawal' &&
             !['success', 'failed', 'reversed', 'abandoned', 'rejected'].includes(transfer.status)) {
             throw Error(`Earlier TEST payout remains unresolved: ${transfer.reference}. Recover that request before starting another acceptance run.`);
           }

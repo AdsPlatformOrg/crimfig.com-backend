@@ -2,7 +2,7 @@
   "name": "@crimfig/database",
   "version": "0.0.1",
   "private": true,
-  "description": "CrimFig shared PostgreSQL database schemas, migrations, and connection via Drizzle ORM",
+  "description": "Crimfig shared PostgreSQL database schemas, migrations, and connection via Drizzle ORM",
   "main": "dist/src/index.js",
   "types": "dist/src/index.d.ts",
   "exports": {

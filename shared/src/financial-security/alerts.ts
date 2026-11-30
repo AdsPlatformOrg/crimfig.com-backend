@@ -47,8 +47,8 @@ export class FinancialAlertWorker {
       if (lease.environment !== 'live') return this.store.failed(lease.id, lease.leaseToken, 'test_delivery_disabled');
       try {
         const result = await this.transport.submit({ messageId: lease.id, recipient: lease.recipient,
-          subject: `CrimFig financial security ${lease.severity} alert`,
-          text: 'A financial security incident needs your attention. Sign in to the CrimFig administration console to review and acknowledge it. Acknowledgement does not authorize payments or resume withdrawals.' });
+          subject: `Crimfig financial security ${lease.severity} alert`,
+          text: 'A financial security incident needs your attention. Sign in to the Crimfig administration console to review and acknowledge it. Acknowledgement does not authorize payments or resume withdrawals.' });
         if (!result.providerId) throw new Error('Missing email submission receipt');
         await this.store.accepted(lease.id, lease.leaseToken, result.providerId);
       } catch { await this.store.failed(lease.id, lease.leaseToken, 'submission_unknown'); }

@@ -79,7 +79,7 @@ function makeDirectSlot(overrides: Record<string, any> = {}) {
 
 describe('PLAN-0115: AdStation Direct Ad Slot Mandatory Dual LIVE Gating', () => {
   describe('Negative / Rejection Cases First', () => {
-    it('rejects LIVE eligibility when CrimFig Ad Network is not active on the same website even if manually approved', () => {
+    it('rejects LIVE eligibility when Crimfig Ad Network is not active on the same website even if manually approved', () => {
       const website = makeWebsite();
       const slot = makeDirectSlot({
         manualReviewStatus: 'approved',
@@ -95,7 +95,7 @@ describe('PLAN-0115: AdStation Direct Ad Slot Mandatory Dual LIVE Gating', () =>
       expect(readiness.blockerReasons.length).toBeGreaterThan(0);
     });
 
-    it('rejects LIVE eligibility when CrimFig Ad Network is active only on a DIFFERENT website', () => {
+    it('rejects LIVE eligibility when Crimfig Ad Network is active only on a DIFFERENT website', () => {
       const website = makeWebsite({ id: 'site-1' });
       const otherSiteNetworkSlot = makeNetworkSlot({ websiteId: 'site-2' });
       const directSlot = makeDirectSlot({

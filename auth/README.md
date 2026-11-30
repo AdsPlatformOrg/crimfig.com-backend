@@ -1,4 +1,4 @@
-# backend/auth — CrimFig Auth API (NestJS)
+# backend/auth — Crimfig Auth API (NestJS)
 
 **Service:** `auth.crimfig.com/api`
 **Framework:** NestJS + TypeScript

@@ -1,4 +1,4 @@
-# docs/api — CrimFig OpenAPI Contract
+# docs/api — Crimfig OpenAPI Contract
 
 This directory is the **cross-repo type contract** between the frontend and backend.
 

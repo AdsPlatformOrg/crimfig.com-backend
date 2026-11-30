@@ -72,7 +72,7 @@ export class ConversionsController {
   getPixelScript(@Res() res: Response) {
     res.setHeader('Content-Type', 'application/javascript');
     res.setHeader('Cache-Control', 'public, max-age=300');
-    return res.send('/* CrimFig conversion tracking is coming soon and currently paused. */\n');
+    return res.send('/* Crimfig conversion tracking is coming soon and currently paused. */\n');
   }
 
   /**

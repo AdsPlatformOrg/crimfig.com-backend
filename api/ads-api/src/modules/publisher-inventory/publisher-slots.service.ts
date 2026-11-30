@@ -458,7 +458,7 @@ export class PublisherSlotsService {
     ).replace(/\/$/, '');
 
     const slotSnippet = [
-      `<!-- CrimFig Ad Slot: ${slot.name} (${slot.slotTagId}) -->`,
+      `<!-- Crimfig Ad Slot: ${slot.name} (${slot.slotTagId}) -->`,
       `<!-- If you have a visitor consent choice, supply it before loading the SDK. The default is unknown. -->`,
       `<ins class="crimfig-pub-slot"`,
       `     style="display:block;min-height:0;"`,
@@ -476,7 +476,7 @@ export class PublisherSlotsService {
     const nextJsSnippet = [
       `// Next.js / React Component Usage (${website?.domain || 'your-domain.com'})`,
       `// measurementConsent must come from your visitor consent manager before mounting.`,
-      `<CrimFigAdSlot`,
+      `<CrimfigAdSlot`,
       `  slotTagId="${slot.slotTagId}"`,
       `  publisherKey="${website?.id || slot.websiteId}"`,
       `  apiBaseUrl="${adsPublicUrl}"`,

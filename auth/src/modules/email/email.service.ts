@@ -102,7 +102,7 @@ export class EmailService {
   private buildVerificationEmail(name: string | undefined, token: string) {
     const verifyUrl = `${config.APP.AUTH_WEB_URL}/verify-email?token=${encodeURIComponent(token)}`;
     return {
-      subject: 'Verify your CrimFig email address',
+      subject: 'Verify your Crimfig email address',
       htmlContent: `
         <div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
           <h2 style="color:#171B2A;font-weight:700;">Verify your email</h2>
@@ -116,7 +116,7 @@ export class EmailService {
           </p>
           <p style="color:#6B7280;font-size:13px;">Or copy this URL: <code>${verifyUrl}</code></p>
           <hr style="border:none;border-top:1px solid #E5E7EB;margin:24px 0;">
-          <p style="color:#9CA3AF;font-size:12px;">If you did not create a CrimFig account, you can safely ignore this email.</p>
+          <p style="color:#9CA3AF;font-size:12px;">If you did not create a Crimfig account, you can safely ignore this email.</p>
         </div>
       `,
     };
@@ -133,12 +133,12 @@ export class EmailService {
   private buildPasswordResetEmail(name: string | undefined, token: string) {
     const resetUrl = `${config.APP.AUTH_WEB_URL}/reset-password?token=${encodeURIComponent(token)}`;
     return {
-      subject: 'Reset your CrimFig password',
+      subject: 'Reset your Crimfig password',
       htmlContent: `
         <div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
           <h2 style="color:#171B2A;font-weight:700;">Reset your password</h2>
           <p>Hi${name ? ` ${escapeHtml(name)}` : ''},</p>
-          <p>We received a request to reset the password for your CrimFig account. Click below — this link expires in <strong>15 minutes</strong>.</p>
+          <p>We received a request to reset the password for your Crimfig account. Click below — this link expires in <strong>15 minutes</strong>.</p>
           <p style="margin:32px 0;">
             <a href="${resetUrl}"
                style="background:#D4143A;color:#ffffff;padding:14px 28px;border-radius:8px;text-decoration:none;font-weight:600;display:inline-block;">
@@ -175,12 +175,12 @@ export class EmailService {
   }) {
     const acceptUrl = `${config.APP.AUTH_WEB_URL}/org/accept-invite?token=${encodeURIComponent(params.inviteToken)}`;
     return {
-      subject: `You've been invited to join ${params.orgName} on CrimFig`,
+      subject: `You've been invited to join ${params.orgName} on Crimfig`,
       htmlContent: `
         <div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
           <h2 style="color:#171B2A;font-weight:700;">Organisation Invitation</h2>
           <p>Hi${name ? ` ${escapeHtml(name)}` : ''},</p>
-          <p><strong>${escapeHtml(params.inviterName)}</strong> has invited you to join <strong>${escapeHtml(params.orgName)}</strong> on CrimFig as a <strong>${escapeHtml(params.role)}</strong>.</p>
+          <p><strong>${escapeHtml(params.inviterName)}</strong> has invited you to join <strong>${escapeHtml(params.orgName)}</strong> on Crimfig as a <strong>${escapeHtml(params.role)}</strong>.</p>
           <p style="margin:32px 0;">
             <a href="${acceptUrl}"
                style="background:#D4143A;color:#ffffff;padding:14px 28px;border-radius:8px;text-decoration:none;font-weight:600;display:inline-block;">
@@ -205,7 +205,7 @@ export class EmailService {
   private buildMfaBackupCodesEmail(name: string | undefined, codes: string[]) {
     const codeList = codes.map((c) => `<li style="font-family:monospace;font-size:15px;padding:4px 0;">${escapeHtml(c)}</li>`).join('');
     return {
-      subject: 'Your CrimFig MFA backup codes',
+      subject: 'Your Crimfig MFA backup codes',
       htmlContent: `
         <div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
           <h2 style="color:#171B2A;font-weight:700;">Your MFA Backup Codes</h2>
@@ -251,10 +251,10 @@ export class EmailService {
     ];
 
     return {
-      subject: 'Welcome to CrimFig!',
+      subject: 'Welcome to Crimfig!',
       htmlContent: `
         <div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;line-height:1.6;">
-          <h2 style="margin-top:0;">Welcome to CrimFig!</h2>
+          <h2 style="margin-top:0;">Welcome to Crimfig!</h2>
           <p>Hi there,</p>
           <p>${intro}</p>
           ${sections.map(({ title, description, link, url }) => `
@@ -262,14 +262,14 @@ export class EmailService {
             <p style="margin:0 0 6px;">${description}</p>
             <a style="color:#A80F32;font-weight:600;" href="${escapeHtml(url)}">${escapeHtml(link)}</a>
           `).join('')}
-          <p style="margin-top:28px;">See you on CrimFig,<br>The CrimFig team</p>
+          <p style="margin-top:28px;">See you on Crimfig,<br>The Crimfig team</p>
         </div>
       `,
       textContent: [
         'Hi there,',
         intro,
         ...sections.map(({ title, description, link, url }) => `${title}\n${description}\n${link}: ${url}`),
-        'See you on CrimFig,\nThe CrimFig team',
+        'See you on Crimfig,\nThe Crimfig team',
       ].join('\n\n'),
     };
   }
@@ -282,7 +282,7 @@ export class EmailService {
       : kind === 'reply'
         ? `There is a new reply to request ${ticket.ticket_number}. Sign in to read it: ${target.href} — or email support@crimfig.com.`
         : `A support request ${ticket.ticket_number} needs attention. Sign in to review it: ${target.href}`;
-    return { subject: `CrimFig Support ${ticket.ticket_number}`, textContent: text };
+    return { subject: `Crimfig Support ${ticket.ticket_number}`, textContent: text };
   }
 
   listTemplatePreviews() {
@@ -325,7 +325,7 @@ export class EmailService {
   }
 
   /**
-   * Builds a sanitized, HTML-escaped CrimFig Error Alert card email subject, HTML body, and text body.
+   * Builds a sanitized, HTML-escaped Crimfig Error Alert card email subject, HTML body, and text body.
    * Never includes raw stack traces, request bodies, query values, headers, cookies, or secrets.
    */
   buildErrorAlertEmailContent(input: ErrorAlertCardTemplateInput): {
@@ -350,8 +350,8 @@ export class EmailService {
 
     const subjectPrefix =
       input.kind === 'window_summary'
-        ? `[CrimFig ${input.environment.toUpperCase()} Summary • ${count}x]`
-        : `[CrimFig ${input.environment.toUpperCase()} Alert]`;
+        ? `[Crimfig ${input.environment.toUpperCase()} Summary • ${count}x]`
+        : `[Crimfig ${input.environment.toUpperCase()} Alert]`;
     const subject = `${subjectPrefix} ${input.service} ${status} ${input.httpMethod.toUpperCase()} ${input.normalizedRoute} (${input.errorCategory})`.slice(
       0,
       240,
@@ -361,7 +361,7 @@ export class EmailService {
       <div style="font-family:'Poppins',Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;background:#FFFFFF;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden;color:#171B2A;">
         <div style="background:#171B2A;color:#FFFFFF;padding:20px 24px;border-bottom:3px solid #D4143A;">
           <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#F87171;margin-bottom:4px;">
-            CrimFig Platform Error Monitor • ${envBadge}
+            Crimfig Platform Error Monitor • ${envBadge}
           </div>
           <h2 style="margin:0;font-size:18px;font-weight:700;color:#FFFFFF;">
             ${input.kind === 'window_summary' ? `Suppressed Error Window Summary (${count} occurrences)` : `Service Error Detected: HTTP ${status}`}

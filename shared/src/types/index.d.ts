@@ -1,7 +1,7 @@
 /**
- * Payload embedded in every CrimFig JWT (access, refresh, mfa_challenge).
+ * Payload embedded in every Crimfig JWT (access, refresh, mfa_challenge).
  * This is the single source of truth for the JWT payload shape — all services
- * that validate CrimFig tokens must use this interface.
+ * that validate Crimfig tokens must use this interface.
  */
 export interface JwtPayload {
     /** userId (UUID) */

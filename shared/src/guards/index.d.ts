@@ -3,7 +3,7 @@ import { Reflector } from '@nestjs/core';
 import type { JwtPayload } from '../types';
 declare const CrimfigAuthGuard_base: import("@nestjs/passport").Type<import("@nestjs/passport").IAuthGuard>;
 /**
- * Primary JWT authentication guard for all CrimFig microservices.
+ * Primary JWT authentication guard for all Crimfig microservices.
  *
  * - Validates the Bearer token in the `Authorization` header using the 'jwt' Passport strategy.
  * - Rejects tokens whose `type` is not 'access' (e.g., refresh or mfa_challenge tokens).
@@ -18,7 +18,7 @@ export declare class CrimfigAuthGuard extends CrimfigAuthGuard_base {
     canActivate(context: ExecutionContext): Promise<boolean>;
     /**
      * Override handleRequest so that missing/invalid tokens throw UnauthorizedException
-     * with a consistent CrimFig error format rather than NestJS defaults.
+     * with a consistent Crimfig error format rather than NestJS defaults.
      */
     handleRequest<T extends JwtPayload>(err: Error | null, user: T | false): T;
 }

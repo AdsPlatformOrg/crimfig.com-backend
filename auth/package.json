@@ -2,7 +2,7 @@
   "name": "@crimfig/auth-api",
   "version": "0.0.1",
   "private": true,
-  "description": "CrimFig Central Auth API — OAuth2/OIDC server, JWT, MFA, Multi-Owner Organizations",
+  "description": "Crimfig Central Auth API — OAuth2/OIDC server, JWT, MFA, Multi-Owner Organizations",
   "scripts": {
     "build": "nest build",
     "dev": "nest start --watch",

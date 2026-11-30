@@ -38,7 +38,7 @@ async function bootstrap() {
       SwaggerModule.createDocument(
         app,
         new DocumentBuilder()
-          .setTitle('CrimFig Live Stream API')
+          .setTitle('Crimfig Live Stream API')
           .setDescription('WebRTC & RTMP Live Streaming Ingestion Microservice')
           .setVersion('1.0')
           .addBearerAuth()
@@ -52,7 +52,7 @@ async function bootstrap() {
   }
 
   registerApiWelcomeRoute(app, {
-    service: 'CrimFig Live Stream API',
+    service: 'Crimfig Live Stream API',
     code: 'stream-api',
     description: 'WebRTC & RTMP Live Streaming Ingestion Microservice',
     version: '1.0',
@@ -62,7 +62,7 @@ async function bootstrap() {
 
   const port = process.env.PORT || 3008;
   await app.listen(port);
-  logger.log(`🚀 CrimFig Live Stream API running on port ${port}`);
+  logger.log(`🚀 Crimfig Live Stream API running on port ${port}`);
 }
 
 bootstrap().catch((err) => {

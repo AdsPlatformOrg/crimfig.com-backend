@@ -2,7 +2,7 @@
   "name": "@crimfig/notifications-api",
   "version": "0.0.1",
   "private": true,
-  "description": "CrimFig Notifications Microservice — Push, In-App & Event Notifications Dispatch API",
+  "description": "Crimfig Notifications Microservice — Push, In-App & Event Notifications Dispatch API",
   "scripts": {
     "build": "nest build",
     "dev": "nest start --watch",
