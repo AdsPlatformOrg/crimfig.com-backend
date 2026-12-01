@@ -135,14 +135,19 @@ export class PublisherSlotsService {
       )
       .orderBy(desc(adstationSlots.createdAt));
 
-    return slots.map((slot) =>
-      slot.slotType === 'direct'
-        ? {
-            ...slot,
-            adstationReadiness: evaluateDirectSlotReadiness(slot, website, slots),
-          }
-        : slot,
-    );
+    return {
+      slots: slots.map((slot) =>
+        slot.slotType === 'direct'
+          ? { ...slot, adstationReadiness: evaluateDirectSlotReadiness(slot, website, slots) }
+          : slot,
+      ),
+      websiteStatus: {
+        policyStatus: website.policyStatus,
+        verificationStatus: website.verificationStatus,
+        verificationExpiresAt: website.verificationExpiresAt,
+        isSuspended: website.isSuspended,
+      },
+    };
   }
 
   /**

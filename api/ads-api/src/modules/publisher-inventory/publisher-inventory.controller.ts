@@ -94,8 +94,8 @@ export class PublisherInventoryController {
       userId,
       'WEBSITE',
     );
-    const slots = await this.publisherSlots.getSlots(promoter.id, websiteId);
-    return { status: 'success', data: slots, availableAdTypes: availablePublisherAdTypes() };
+    const { slots, websiteStatus } = await this.publisherSlots.getSlots(promoter.id, websiteId);
+    return { status: 'success', data: slots, websiteStatus, availableAdTypes: availablePublisherAdTypes() };
   }
 
   @Post('slots')
