@@ -1,7 +1,9 @@
-import { Body, Controller, Post, Param, Req } from '@nestjs/common';
+import { Body, Controller, Header, Headers, Post, Param, Req } from '@nestjs/common';
+import { Public } from '@crimfig/shared';
 import { ApiTags, ApiOperation, ApiBody } from '@nestjs/swagger';
 import { VerificationService } from './verification.service';
 import { PromotersService } from '../promoters/promoters.service';
+import { requireWordPressToken, WordPressInstallationsService } from '../promoters/wordpress-installations.service';
 
 @ApiTags('Verification')
 @Controller('verification')
@@ -9,6 +11,7 @@ export class VerificationController {
   constructor(
     private readonly verificationService: VerificationService,
     private readonly promotersService: PromotersService,
+    private readonly wordpressInstallations: WordPressInstallationsService,
   ) {}
 
   @Post('website/:websiteId')
@@ -18,6 +21,15 @@ export class VerificationController {
     const userId = req.user.sub;
     const promoter = await this.promotersService.getOrCreatePromoter(userId, 'WEBSITE');
     const result = await this.verificationService.verifyWebsite(promoter.id, websiteId, method);
+    return { status: 'success', data: result };
+  }
+
+  @Public()
+  @Post('wordpress')
+  @Header('Cache-Control', 'no-store')
+  async verifyWordPress(@Headers('authorization') authorization?: string) {
+    const { websiteId, promoterId } = await this.wordpressInstallations.readConnection(requireWordPressToken(authorization));
+    const result = await this.verificationService.verifyWebsite(promoterId, websiteId, 'html_meta');
     return { status: 'success', data: result };
   }
 
