@@ -390,8 +390,7 @@ export class CfigService {
         supply.lifecycle_status,
       ) ||
       supply.verification_status !== "verified" ||
-      !supply.verification_expires_at ||
-      new Date(supply.verification_expires_at) <= new Date()
+      !supply.verification_expires_at
     )
       throw new ConflictException(
         "Supply is not currently verified and active",
@@ -410,7 +409,7 @@ export class CfigService {
       context.ownershipStatus !== "verified" ||
       !context.programAuthorized ||
       !context.policyId ||
-      new Date(context.ownershipExpiresAt) <= new Date(serve.served_at)
+      (context.ownershipValidAtServe !== true && new Date(context.ownershipExpiresAt) <= new Date(serve.served_at))
     )
       throw new ConflictException(
         "Approved ownership/policy evidence at serve time required; TESTING earns zero",

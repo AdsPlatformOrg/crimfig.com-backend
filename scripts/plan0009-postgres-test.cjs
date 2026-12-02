@@ -185,7 +185,7 @@ try {
     ...(process.argv.includes('--plan0122') ? ['--testNamePattern','PLAN0122'] : []),
     ...(process.argv.includes('--plan0131') ? ['--testNamePattern','PLAN0131|PLAN0121 staff meta'] : []),
     ...(process.argv.includes('--plan0172') ? ['--testNamePattern','PLAN0172'] : []),
-    ...(process.argv.includes('--plan0177') ? ['--testNamePattern','PLAN0177 scheduled ownership','--json','--outputFile=../docs/reviews/plan-0177-postgres.json'] : []),
+    ...(process.argv.includes('--plan0177') ? ['--testNamePattern','PLAN0177 request-triggered ownership|PLAN0080 website policy HTTP|PLAN0092 Billing HTTP validates|PLAN0172 Billing HTTP validates','--json','--outputFile=../docs/reviews/plan-0177-on-demand-postgres.json'] : []),
     ...(process.argv.includes('--plan0144') ? ['--testNamePattern','PLAN0144|PLAN0102 daily reports|PLAN0104 signed redirects'] : []),
     ...(process.argv.includes('--plan0121') ? ['--testNamePattern','PLAN0121|PLAN0080 website policy HTTP'] : []),
     ...(process.argv.includes('--plan0116-funding') ? ['--testNamePattern','PLAN0116 funding'] : []),

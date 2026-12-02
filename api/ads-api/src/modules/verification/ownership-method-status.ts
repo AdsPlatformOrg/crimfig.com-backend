@@ -8,7 +8,7 @@ export function ownershipMethodStatuses(website:any,checks:any[],now=Date.now())
     const checkedAt=check?.createdAt??(legacyConfirmed?website.verifiedAt:null);
     const confirmed=check?check.toState==='verified':legacyConfirmed;
     const expiresAt=check&&confirmed?new Date(new Date(check.createdAt).getTime()+30*86400000):legacyConfirmed?website.verificationExpiresAt:null;
-    result[method]={status:confirmed?(expiresAt&&new Date(expiresAt).getTime()>now?'verified':'expired'):'not_verified',checkedAt};
+    result[method]={status:confirmed?(expiresAt&&(legacyConfirmed||new Date(expiresAt).getTime()>now)?'verified':'expired'):'not_verified',checkedAt};
   }
   return result;
 }

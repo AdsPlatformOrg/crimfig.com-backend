@@ -187,7 +187,7 @@ export async function resolveTxtDnsProof(
   }
 
   // If both providers returned valid responses but neither found the token
-  if (cfResult?.ok && gResult?.ok) {
+  if ((cfResult?.ok || cfResult?.status === 3) && (gResult?.ok || gResult?.status === 3)) {
     return {
       isVerified: false,
       provider: 'none',

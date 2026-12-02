@@ -53,7 +53,7 @@ export class AdOpportunityService {
       .where(eq(s.adstationSlots.id,row.slotId)).for('share').limit(1);
     if(!supply||supply.site.id!==row.websiteId||supply.promoter.id!==row.promoterId||supply.site.promoterId!==row.promoterId||supply.promoter.userId===c.advertiserId||
       !supply.slot.isActive||supply.slot.lifecycleStatus!=='active'||supply.slot.installationStatus!=='verified'||!supply.site.isActive||supply.site.isSuspended||supply.site.policyStatus!=='approved'||
-      supply.site.verificationStatus!=='verified'||!supply.site.verificationExpiresAt||supply.site.verificationExpiresAt<=new Date()||!supply.promoter.isActive||supply.promoter.isSuspended||
+      supply.site.verificationStatus!=='verified'||!supply.site.verificationExpiresAt||!supply.promoter.isActive||supply.promoter.isSuspended||
       !await supportsPaidNetworkSupply(tx,supply.slot,supply.site))throw opportunityConflict('BILLING_SUPPLY_INELIGIBLE','Supply is not eligible for paid delivery');
     const controls=await tx.execute(sql`SELECT id FROM ads_traffic_controls WHERE is_active AND (expires_at IS NULL OR expires_at>now()) AND
       ((target_scope='slot' AND target_id=${row.slotId}) OR (target_scope='website' AND target_id=${row.websiteId}) OR (target_scope='promoter' AND target_id=${row.promoterId}) OR (target_scope='campaign' AND target_id=${c.id})) LIMIT 1`);

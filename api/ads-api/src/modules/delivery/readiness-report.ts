@@ -30,9 +30,9 @@ export function websiteReadiness(report: ReturnType<typeof readinessReport>, web
   isActive?: unknown;
 }, now: Date, staff: boolean) {
   const expiry = new Date(String(website.verificationExpiresAt ?? '')).getTime();
-  const ownership = website.verificationStatus === 'verified' && expiry > now.getTime();
+  const ownership = website.verificationStatus === 'verified' && Number.isFinite(expiry);
   report.add('WEBSITE_OWNERSHIP', ownership ? 'eligible' : 'action_required',
-    ownership ? 'Domain ownership proof is current.' : 'Renew or complete domain ownership verification.',
+    ownership ? expiry <= now.getTime() ? 'Ownership was verified. A recheck is due.' : 'Domain ownership is verified.' : 'Verify website ownership.',
     'Promoter', 'Website ownership record');
   const approved = website.policyStatus === 'approved' && website.isSuspended !== true && website.isActive === true;
   report.add('WEBSITE_SUITABILITY', approved ? 'eligible' : website.policyStatus === 'pending_approval' ? 'pending' : 'blocked',

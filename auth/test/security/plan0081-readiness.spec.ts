@@ -14,7 +14,7 @@ test('PLAN0081 old installation evidence is stale without changing active slot e
   ]);
 });
 
-test('PLAN0081 expired ownership stays actionable and staff alone gets the review action', () => {
+test('PLAN0081 overdue ownership stays verified and staff alone gets the review action', () => {
   const website = {
     verificationStatus: 'verified', verificationExpiresAt: evaluatedAt, policyStatus: 'pending_approval', isActive: true,
   };
@@ -22,7 +22,7 @@ test('PLAN0081 expired ownership stays actionable and staff alone gets the revie
   const staff = readinessReport('website', 'fixture', evaluatedAt);
   websiteReadiness(owner, website, evaluatedAt, false);
   websiteReadiness(staff, website, evaluatedAt, true);
-  expect(owner.result().gates[0]).toMatchObject({ gateCode: 'WEBSITE_OWNERSHIP', status: 'action_required' });
+  expect(owner.result().gates[0]).toMatchObject({ gateCode: 'WEBSITE_OWNERSHIP', status: 'eligible', explanation: expect.stringMatching(/recheck is due/) });
   expect(owner.result().gates[1]).toMatchObject({ gateCode: 'WEBSITE_SUITABILITY', status: 'pending', action: undefined });
   expect(staff.result().gates[1]).toMatchObject({ gateCode: 'WEBSITE_SUITABILITY', status: 'pending', action: 'review_website' });
 });

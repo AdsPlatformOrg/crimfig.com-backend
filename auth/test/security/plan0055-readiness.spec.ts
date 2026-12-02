@@ -52,7 +52,7 @@ describe('PLAN-0055 installation requires render evidence', () => {
     (db as any).transaction = (callback: any) => callback(db);
     return new AdstationService(db as any);
   }
-  it.each([{ promoterId: 'another-owner' }, { verificationExpiresAt: new Date(0) }, { isSuspended: true }])('refuses invalid website state without installation writes: %j', async overrides => {
+  it.each([{ promoterId: 'another-owner' }, { verificationStatus: 'failed', verificationExpiresAt: null }, { isSuspended: true }])('refuses invalid website state without installation writes: %j', async overrides => {
     const instance = service(2, 1, overrides);
     await expect(instance.checkSlotInstallation('owner', 'slot')).rejects.toThrow();
     expect((instance as any).db.update).not.toHaveBeenCalled();
