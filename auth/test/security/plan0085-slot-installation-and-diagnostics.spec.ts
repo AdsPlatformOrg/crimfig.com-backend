@@ -99,7 +99,7 @@ describe('PLAN-0085: Slot Installation Verification, Auction Decisions Serializa
   });
 
   describe('Staff Slot Installation Verification Safeguards', () => {
-    it('fails closed when website ownership verification has expired', async () => {
+    it('fails closed when an ownership recheck confirms the proof is missing', async () => {
       const mockTx = {
         execute: jest.fn().mockResolvedValue(undefined),
         select: jest.fn().mockReturnValue({
@@ -116,8 +116,8 @@ describe('PLAN-0085: Slot Installation Verification, Auction Decisions Serializa
                   {
                     id: 'website-uuid',
                     domain: 'jed.com.ng',
-                    verificationStatus: 'verified',
-                    verificationExpiresAt: new Date(Date.now() - 10000), // Expired!
+                    verificationStatus: 'failed',
+                    verificationExpiresAt: null,
                     policyStatus: 'approved',
                     isSuspended: false,
                   },
