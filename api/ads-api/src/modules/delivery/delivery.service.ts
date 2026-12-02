@@ -57,6 +57,7 @@ import { ImpressionTokenService,
   ImpressionTokenPayload,
 } from './impression-token.service';
 import { AuctionEngineService, DeliveryEvaluation, ExcludedCandidateAudit } from './auction-engine.service';
+import { VerificationService } from '../verification/verification.service';
 import { FraudRulesService } from '../verification/fraud-rules.service';
 import { DEFAULT_AUCTION_POLICY_VERSION } from './pricing-contract';
 import { deterministicBonusLedgerUuid } from '../advertiser-milestones/advertiser-milestones.service';
@@ -175,6 +176,7 @@ export class DeliveryService {
     @Optional() private readonly opportunities?: OpportunityClient,
     @Optional() private readonly evidence?: EvidenceService,
     @Optional() private readonly adstation?: AdstationService,
+    @Optional() private readonly verification?: VerificationService,
   ) { }
 
   private publicBaseUrl(): string {
@@ -1648,7 +1650,7 @@ export class DeliveryService {
       if (params.slotId) {
         const [supply] = await tx.select({ slot: adstationSlots, site: adsPromoterWebsites, promoter: adsPromoters }).from(adstationSlots)
           .innerJoin(adsPromoterWebsites, eq(adsPromoterWebsites.id, adstationSlots.websiteId)).innerJoin(adsPromoters, eq(adsPromoters.id, adstationSlots.promoterId)).where(eq(adstationSlots.id, params.slotId)).for('share').limit(1);
-        if (!supply || supply.promoter.id !== params.promoterId || supply.site.id !== params.websiteId || supply.site.promoterId !== params.promoterId || !supply.slot.isActive || !['testing', 'installation_pending', 'active'].includes(supply.slot.lifecycleStatus) || !supply.site.isActive || supply.site.isSuspended || supply.site.verificationStatus !== 'verified' || !supply.site.verificationExpiresAt || supply.site.verificationExpiresAt <= new Date() || !['testing', 'pending_approval', 'approved'].includes(supply.site.policyStatus) || !supply.promoter.isActive || supply.promoter.isSuspended) throw new ForbiddenException('Ad delivery is unavailable');
+        if (!supply || supply.promoter.id !== params.promoterId || supply.site.id !== params.websiteId || supply.site.promoterId !== params.promoterId || !supply.slot.isActive || !['testing', 'installation_pending', 'active'].includes(supply.slot.lifecycleStatus) || !supply.site.isActive || supply.site.isSuspended || supply.site.verificationStatus !== 'verified' || !supply.site.verificationExpiresAt || !['testing', 'pending_approval', 'approved'].includes(supply.site.policyStatus) || !supply.promoter.isActive || supply.promoter.isSuspended) throw new ForbiddenException('Ad delivery is unavailable');
         const [owner] = await tx.select({ status: schema.users.status }).from(schema.users).where(eq(schema.users.id, supply.promoter.userId)).for('share').limit(1);
         if (owner?.status !== 'ACTIVE') throw new ForbiddenException('Ad delivery is unavailable');
         const controls = await tx.execute(sql`SELECT 1 FROM ads_traffic_controls WHERE is_active AND (expires_at IS NULL OR expires_at>now()) AND ((target_scope='slot' AND target_id=${params.slotId}) OR(target_scope='website' AND target_id=${params.websiteId}) OR(target_scope='promoter' AND target_id=${params.promoterId})) LIMIT 1`);
@@ -1665,7 +1667,7 @@ export class DeliveryService {
         }
         houseRewardContext = {
           websitePolicy: supply.site.policyStatus, websitePolicyRevision: supply.site.policyRevision,
-          ownershipStatus: supply.site.verificationStatus, ownershipExpiresAt: supply.site.verificationExpiresAt.toISOString(),
+          ownershipStatus: supply.site.verificationStatus, ownershipValidAtServe: true, ownershipExpiresAt: supply.site.verificationExpiresAt.toISOString(),
           promoterUserId: supply.promoter.userId, slotPolicyRevision: supply.slot.policyRevision,
           programAuthorized: !!rewardPolicy, policyId: rewardPolicy?.id ?? null, policyDigest: rewardPolicy ? adDigest(rewardPolicy.terms) : null
         };
@@ -1875,7 +1877,7 @@ export class DeliveryService {
           canonicalPromoter.isSuspended ||
           !canonicalWebsite.isActive ||
           canonicalWebsite.isSuspended ||
-          canonicalWebsite.verificationStatus !== 'verified' || !canonicalWebsite.verificationExpiresAt || canonicalWebsite.verificationExpiresAt <= new Date() ||
+          canonicalWebsite.verificationStatus !== 'verified' || !canonicalWebsite.verificationExpiresAt ||
           canonicalWebsite.policyStatus === 'unverified' ||
           canonicalWebsite.policyStatus === 'rejected' ||
           canonicalWebsite.policyStatus === 'suspended'
@@ -1928,6 +1930,7 @@ export class DeliveryService {
           );
         }
 
+        this.verification?.requestWebsiteRenewal(canonicalWebsite);
         if (canonicalSlot.slotType === 'direct' && !this.adstation) return null;
 
         // Update website heartbeat timestamp
@@ -2151,6 +2154,7 @@ export class DeliveryService {
             );
           }
 
+          if (headerHost) this.verification?.requestWebsiteRenewal(site);
           await this.db
             .update(adsPromoterWebsites)
             .set({ embedPingLastAt: new Date() })

@@ -106,6 +106,9 @@ export const adsPromoterWebsites = pgTable(
     lastVerificationAttemptAt: timestamp("last_verification_attempt_at", {
       withTimezone: true,
     }),
+    lastAutomaticVerificationAttemptAt: timestamp("last_automatic_verification_attempt_at", {
+      withTimezone: true,
+    }),
     verificationErrorMessage: text("verification_error_message"),
     embedPingLastAt: timestamp("embed_ping_last_at", { withTimezone: true }),
     // Category overrides specific to this website (JSON string, fallback to promoter default)

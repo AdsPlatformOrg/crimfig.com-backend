@@ -106,9 +106,9 @@ export class AdsOperationsService {
         throw new ConflictException('Website policy changed. Reload before saving another decision.');
       }
 
-      if (decision === 'approved' && (existing.verificationStatus !== 'verified' || !existing.verificationExpiresAt || existing.verificationExpiresAt <= new Date())) {
+      if (decision === 'approved' && (existing.verificationStatus !== 'verified' || !existing.verificationExpiresAt)) {
         throw new BadRequestException(
-          'Cannot approve a website for paid ad serving without current, unexpired domain ownership verification.',
+          'Cannot approve a website for paid ads until its ownership is verified.',
         );
       }
 
@@ -300,12 +300,10 @@ export class AdsOperationsService {
     if (!Number.isSafeInteger(page) || page < 1 || page > 100000 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) {
       throw new BadRequestException('Invalid pagination parameters.');
     }
-    const now = new Date();
-    const ownershipExpired = sql<boolean>`${adsPromoterWebsites.verificationExpiresAt} <= ${now.toISOString()}`;
     const eligibility = sql<string>`case
       when ${adsPromoterWebsites.isSuspended} or not ${adsPromoterWebsites.isActive} then 'blocked'
       when ${adsPromoterWebsites.verificationStatus} <> 'verified'
-        or ${adsPromoterWebsites.verificationExpiresAt} is null or ${ownershipExpired} then 'unverified'
+        or ${adsPromoterWebsites.verificationExpiresAt} is null then 'unverified'
       when ${adsPromoterWebsites.policyStatus} in ('pending_approval', 'testing') then 'pending_approval'
       when ${adsPromoterWebsites.policyStatus} <> 'approved' then 'blocked'
       else 'eligible'
@@ -314,7 +312,7 @@ export class AdsOperationsService {
       createdAt: adsPromoterWebsites.createdAt,
       domain: sql`lower(${adsPromoterWebsites.domain})`,
       promoter: sql`lower(nullif(${schema.users.email}, ''))`,
-      verificationStatus: sql`case when ${ownershipExpired} then 'expired' else ${adsPromoterWebsites.verificationStatus}::text end`,
+      verificationStatus: adsPromoterWebsites.verificationStatus,
       policyStatus: sql`${adsPromoterWebsites.policyStatus}::text`,
       paidEligibility: eligibility,
       slots: sql`(select count(*) from ${adstationSlots} where ${adstationSlots.websiteId} = ${adsPromoterWebsites.id})`,
@@ -515,7 +513,7 @@ export class AdsOperationsService {
         throw new NotFoundException('Parent website not found');
       }
 
-      if (website.verificationStatus !== 'verified' || !website.verificationExpiresAt || website.verificationExpiresAt <= new Date()) {
+      if (website.verificationStatus !== 'verified' || !website.verificationExpiresAt) {
         throw new BadRequestException('Parent website domain ownership is not verified or has expired.');
       }
       if (website.isSuspended || website.policyStatus === 'suspended') {
@@ -663,7 +661,7 @@ export class AdsOperationsService {
 
       // If activating, validate all supply prerequisites
       if (targetLifecycle === 'active') {
-        if (website.verificationStatus !== 'verified' || !website.verificationExpiresAt || website.verificationExpiresAt <= new Date()) {
+        if (website.verificationStatus !== 'verified' || !website.verificationExpiresAt) {
           throw new BadRequestException('Cannot activate slot: Parent website domain ownership verification is absent or expired.');
         }
         if (website.policyStatus !== 'approved') {

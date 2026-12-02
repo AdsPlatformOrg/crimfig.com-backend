@@ -149,7 +149,7 @@ export class AdSettlementService {
             !supply.slot.isActive || supply.slot.lifecycleStatus !== 'active' || supply.slot.installationStatus !== 'verified' ||
             !supply.site.isActive || supply.site.isSuspended ||
             supply.site.policyStatus !== 'approved' || supply.site.verificationStatus !== 'verified' ||
-            !supply.site.verificationExpiresAt || supply.site.verificationExpiresAt <= new Date() ||
+            !supply.site.verificationExpiresAt ||
             !await supportsPaidNetworkSupply(tx, supply.slot, supply.site)) continue;
           const [assessment] = await tx.select().from(s.adsEventAssessments)
             .where(eq(s.adsEventAssessments.eventId, event.id))

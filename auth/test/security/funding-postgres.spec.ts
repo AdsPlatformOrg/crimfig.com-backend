@@ -260,8 +260,14 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       });
       await pool.query('update ads_campaigns set cost_per_click_usd_cents=100,cost_per_impression_usd_cents=50 where id=$1',[f.campaign.id]);
       await pool.query("update ads_creatives set ad_format='banner',ad_type='image',image_url='https://billing.example.test/banner.png' where id=$1",[f.creative.id]);
-      const [site] = await db.insert(schema.adsPromoterWebsites).values({promoterId:f.promoter.id,url:'https://billing.example.test',domain:'billing.example.test',verificationToken:randomUUID(),verificationMethod:'dns_txt',verificationStatus:'verified',verificationExpiresAt:new Date(Date.now()+86400000),policyStatus:'approved'}).returning();
-      const [slot] = await db.insert(schema.adstationSlots).values({websiteId:site.id,promoterId:f.promoter.id,name:'Billing fixture',slotTagId:'cf-slot-plan0092-billing',slotType:'network',format:'banner',lifecycleStatus:'active',installationStatus:'verified',allowedAdTypes:'["text"]',isActive:true}).returning();
+      const [site] = await db.insert(schema.adsPromoterWebsites).values({promoterId:f.promoter.id,url:'https://billing.example.test',domain:'billing.example.test',verificationToken:randomUUID(),verificationMethod:'dns_txt',verificationStatus:'verified',verificationExpiresAt:new Date(Date.now()-86400000),policyStatus:'approved'}).returning();
+      const [slot] = await db.insert(schema.adstationSlots).values({websiteId:site.id,promoterId:f.promoter.id,name:'Billing fixture',slotTagId:'cf-slot-plan0092-billing',slotType,format:'banner',lifecycleStatus:'active',installationStatus:'verified',allowedAdTypes:'["text"]',isActive:true,
+        ...(slotType === 'direct' ? { manualReviewStatus: 'approved', approvedRevision: 1, policyRevision: 1, slotDeliveryPreference: 'full' } : {}),
+      }).returning();
+      if (slotType === 'direct') await db.insert(schema.adstationSlots).values({
+        websiteId: site.id, promoterId: f.promoter.id, name: 'Installed Network slot', slotTagId: 'cf-slot-plan0172-network-sibling',
+        slotType: 'network', lifecycleStatus: 'active', installationStatus: 'verified', isActive: true,
+      });
       const opportunityId=randomUUID(), clearingPriceMicros=reservePriceMicrosForModel(model);
       const priceNanos=eventPriceNanos(model,clearingPriceMicros).toString();
       const decision={requestId:opportunityId,winnerCampaignId:f.campaign.id,winnerCreativeId:f.creative.id,clearingPriceMicros,billingPriceNanos:priceNanos,policyVersion:'plan0092-fixture',bidderGroupingMode:'advertiser',tieSeed:'fixture',candidateCount:1,eligibleGroupCount:1,evaluatedCandidates:[],excludedCandidates:[]};
@@ -475,17 +481,17 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect(updated).toMatchObject({ deliveredImpressions: 1, deliveredClicks: 1 });
   });
 
-  test('PLAN0177 scheduled ownership preserves unexpired proof and renews it once across workers', async () => {
+  test('PLAN0177 request-triggered ownership preserves overdue proof until a definitive result', async () => {
     const [promoter] = await db.insert(schema.adsPromoters).values({ userId: owner, type: 'WEBSITE' }).returning();
     const token = randomUUID();
-    const expiry = new Date(Date.now() + 86400000);
+    const expiry = new Date(Date.now() - 86400000);
     const [site] = await db.insert(schema.adsPromoterWebsites).values({
       promoterId: promoter.id, domain: 'publisher.example.test', url: 'https://publisher.example.test',
       verificationToken: token, verificationMethod: 'html_file_and_meta_tag', verificationStatus: 'verified',
       verificationExpiresAt: expiry, policyStatus: 'approved', isActive: true,
     }).returning();
     const proofModule = require('../../../api/ads-api/src/modules/verification/website-proof');
-    const fetchProof = jest.spyOn(proofModule, 'fetchWebsiteProof').mockResolvedValueOnce('<head></head>')
+    const fetchProof = jest.spyOn(proofModule, 'fetchWebsiteProof').mockRejectedValueOnce(new Error('Temporary website outage'))
       .mockResolvedValue('<head><meta name="crimfig-site-verification" content="' + token + '"></head>');
     const read = async () => (await pool.query(
       'select verification_status, verification_expires_at, verified_at, policy_status from ads_promoter_websites where id = $1',
@@ -493,24 +499,29 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     )).rows[0];
     try {
       const worker = new VerificationService(db);
-      await worker.renewWebsiteOwnership();
+      await worker['renewRequestedWebsite'](site);
       expect(await read()).toMatchObject({
         verification_status: 'verified', verification_expires_at: expiry, policy_status: 'approved',
       });
-      await worker.renewWebsiteOwnership();
+      await worker['renewRequestedWebsite'](site);
       expect(fetchProof).toHaveBeenCalledTimes(1);
-      await pool.query("update ads_promoter_websites set last_verification_attempt_at = now() - interval '25 hours' where id = $1", [site.id]);
-      await Promise.all([worker.renewWebsiteOwnership(), new VerificationService(db).renewWebsiteOwnership()]);
+      await pool.query("update ads_promoter_websites set last_automatic_verification_attempt_at = now() - interval '25 hours' where id = $1", [site.id]);
+      await Promise.all([worker['renewRequestedWebsite'](site), new VerificationService(db)['renewRequestedWebsite'](site)]);
       const renewed = await read();
       expect(renewed).toMatchObject({ verification_status: 'verified', policy_status: 'approved' });
       expect(renewed.verification_expires_at.getTime() - renewed.verified_at.getTime()).toBe(30 * 86400000);
+      await pool.query("update ads_promoter_websites set verification_expires_at = now() - interval '1 day', last_automatic_verification_attempt_at = null where id = $1", [site.id]);
+      fetchProof.mockResolvedValueOnce('<head></head>');
+      await worker['renewRequestedWebsite'](site);
+      expect(await read()).toMatchObject({ verification_status: 'failed', verification_expires_at: null, policy_status: 'approved' });
       const events = await pool.query(
         "select reason, actor_role from ads_supply_state_history where entity_id = $1 and dimension = 'ownership_status' order by created_at",
         [site.id],
       );
       expect(events.rows).toEqual([
-        { reason: 'OWNERSHIP_RENEWAL_FAILED', actor_role: 'system' },
+        { reason: 'OWNERSHIP_RENEWAL_INCONCLUSIVE', actor_role: 'system' },
         { reason: 'OWNERSHIP_RENEWED', actor_role: 'system' },
+        { reason: 'OWNERSHIP_PROOF_REMOVED', actor_role: 'system' },
       ]);
     } finally {
       fetchProof.mockRestore();
@@ -553,7 +564,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     }
   });
 
-  test('PLAN0131 failed alternate verification cannot revive expired proof', async () => {
+  test('PLAN0131 failed alternate verification preserves previously verified ownership', async () => {
     const [promoter] = await db.insert(schema.adsPromoters).values({ userId: owner, type: 'WEBSITE' }).returning();
     const [site] = await db.insert(schema.adsPromoterWebsites).values({
       promoterId: promoter.id, domain: 'publisher.example.test', url: 'https://publisher.example.test',
@@ -564,14 +575,14 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const fetchProof = jest.spyOn(proofModule, 'fetchWebsiteProof').mockResolvedValue('<head></head>');
     try {
       await expect(new VerificationService(db).verifyWebsite(promoter.id, site.id, 'html_meta'))
-        .resolves.toMatchObject({ isVerified: false, status: 'failed' });
+        .resolves.toMatchObject({ isVerified: false, status: 'verified' });
       const { rows } = await pool.query(
         'select verification_status, verification_method, verification_expires_at, policy_status from ads_promoter_websites where id = $1',
         [site.id],
       );
       expect(rows).toEqual([{
-        verification_status: 'failed', verification_method: 'dns_txt',
-        verification_expires_at: null, policy_status: 'approved',
+        verification_status: 'verified', verification_method: 'dns_txt',
+        verification_expires_at: site.verificationExpiresAt, policy_status: 'approved',
       }]);
     } finally {
       fetchProof.mockRestore();
@@ -743,10 +754,10 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       .toEqual([{ to_state: 'suspended', actor_id: owner }]);
   });
 
-  test('PLAN0080 website policy HTTP enforces staff, expiry, atomic history and concurrent revisions',async()=>{
+  test('PLAN0080 website policy HTTP enforces staff, ownership, atomic history and concurrent revisions',async()=>{
     const staff=randomUUID();await pool.query("insert into users(id,email,status) values($1,'staff@example.test','ACTIVE')",[staff]);
     const [promoter]=await db.insert(schema.adsPromoters).values({userId:owner,type:'WEBSITE'}).returning();
-    const [site]=await db.insert(schema.adsPromoterWebsites).values({promoterId:promoter.id,url:'https://publisher.example.test',domain:'publisher.example.test',verificationToken:randomUUID(),verificationMethod:'dns_txt',verificationStatus:'verified',verificationExpiresAt:new Date(0),policyStatus:'testing'}).returning();
+    const [site]=await db.insert(schema.adsPromoterWebsites).values({promoterId:promoter.id,url:'https://publisher.example.test',domain:'publisher.example.test',verificationToken:randomUUID(),verificationMethod:'dns_txt',verificationStatus:'verified',verificationExpiresAt:null,policyStatus:'testing'}).returning();
     @Module({controllers:[AdsOperationsController],providers:[{provide:AdsOperationsService,useValue:new AdsOperationsService(db)},{provide:PromotersService,useValue:new PromotersService(db)},{provide:SetupChecksService,useValue:{}}]})class WebsitePolicyModule{}
     const jwt=new JwtService({secret:'plan0080-local-test-key'}),grants={rolesFor:(id:string)=>id===staff?['ads_admin']:[]}as unknown as AdsStaffGrants;
     const app=await NestFactory.create(WebsitePolicyModule,{logger:false});app.setGlobalPrefix('api/v1');app.useGlobalGuards(new AdsAccessGuard(jwt,new Reflector(),db,grants));await app.listen(0,'127.0.0.1');
@@ -754,7 +765,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const read=async()=>({site:(await pool.query('select policy_status,policy_revision from ads_promoter_websites where id=$1',[site.id])).rows[0],history:(await pool.query('select from_state,to_state,actor_id from ads_supply_state_history where entity_id=$1',[site.id])).rows});
     try{
       expect((await post(undefined)).status).toBe(401);expect((await post(owner)).status).toBe(403);expect((await post(staff,'invalid')).status).toBe(400);expect((await post(staff,'approved','invalid-uuid')).status).toBe(400);expect((await post(staff,'approved',site.id,'x'.repeat(1001))).status).toBe(400);expect((await post(staff)).status).toBe(400);expect((await read()).history).toHaveLength(0);
-      await pool.query("update ads_promoter_websites set verification_expires_at=now()+interval '1 day' where id=$1",[site.id]);
+      await pool.query("update ads_promoter_websites set verification_expires_at=now()-interval '1 day' where id=$1",[site.id]);
       await pool.query("create function fail_website_history() returns trigger language plpgsql as $$ begin raise exception 'injected history failure'; end $$");await pool.query('create trigger fail_website_history before insert on ads_supply_state_history for each row execute function fail_website_history()');
       try{expect((await post(staff)).status).toBe(500);const r=await read();expect(r.site.policy_status).toBe('testing');expect(r.site.policy_revision).toBe(1);expect(r.history).toHaveLength(0);}finally{await pool.query('drop trigger fail_website_history on ads_supply_state_history');await pool.query('drop function fail_website_history()');}
       expect((await post(owner,'approved',site.id,'Local fixture suitability review','admin/ads')).status).toBe(403);

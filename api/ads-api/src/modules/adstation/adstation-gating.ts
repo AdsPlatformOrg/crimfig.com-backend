@@ -48,7 +48,7 @@ export interface DirectSlotReadinessEvaluation {
 
 export function isWebsiteEligibleForAdNetwork(
   website: WebsiteGatingInput | null | undefined,
-  now: Date = new Date(),
+  _now: Date = new Date(),
 ): boolean {
   if (!website) return false;
   if (!website.isActive || website.isSuspended) return false;
@@ -58,7 +58,7 @@ export function isWebsiteEligibleForAdNetwork(
     website.verificationExpiresAt instanceof Date
       ? website.verificationExpiresAt
       : new Date(website.verificationExpiresAt);
-  if (Number.isNaN(expiresAt.getTime()) || expiresAt <= now) return false;
+  if (Number.isNaN(expiresAt.getTime())) return false;
   return website.policyStatus === 'approved';
 }
 

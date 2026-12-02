@@ -328,7 +328,7 @@ export class PublisherSlotsService {
 
         if(dto.lifecycleStatus==='active'&&slot.slotType!=='direct'){
           const [website]=await tx.select().from(adsPromoterWebsites).where(eq(adsPromoterWebsites.id,slot.websiteId)).for('share').limit(1);
-          if(!website||!website.isActive||website.isSuspended||website.verificationStatus!=='verified'||!website.verificationExpiresAt||website.verificationExpiresAt<=new Date()||website.policyStatus!=='approved')throw new ForbiddenException('Reverify and obtain website policy approval before resuming this slot.');
+          if(!website||!website.isActive||website.isSuspended||website.verificationStatus!=='verified'||!website.verificationExpiresAt||website.policyStatus!=='approved')throw new ForbiddenException('Reverify and obtain website policy approval before resuming this slot.');
         }
         if (slot.slotType === 'direct') {
           if (dto.lifecycleStatus === 'active') {
@@ -547,7 +547,7 @@ export class PublisherSlotsService {
     }
 
     if (website.promoterId !== promoterId) throw new ForbiddenException('Website ownership changed');
-    if (website.verificationStatus !== 'verified' || !website.verificationExpiresAt || website.verificationExpiresAt <= new Date()) {
+    if (website.verificationStatus !== 'verified' || !website.verificationExpiresAt) {
       throw new BadRequestException('Reverify domain ownership before certifying installation.');
     }
     if (website.isSuspended || website.policyStatus === 'suspended') throw new ForbiddenException('Website is suspended');

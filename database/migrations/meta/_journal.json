@@ -421,6 +421,13 @@
       "idx": 59,
       "tag": "0061_wordpress_installations",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796169600000,
+      "tag": "0062_website_automatic_verification_attempt",
+      "breakpoints": true
     }
   ]
 }

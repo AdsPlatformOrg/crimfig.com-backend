@@ -94,7 +94,17 @@ function database(row: any, lockedRow = row) {
   };
   return {
     select: () => query,
-    update: jest.fn(() => update),
+    update: jest.fn(() => ({
+      set: (value: any) => ({
+        where: () => ({
+          returning: async () => {
+            Object.assign(row, value);
+            Object.assign(lockedRow, value);
+            return [{ id: row.id }];
+          },
+        }),
+      }),
+    })),
     transaction: jest.fn(async (cb: any) => cb(tx)),
     tx,
     saved,
@@ -104,45 +114,70 @@ const site = { id: 'site', promoterId: 'owner', domain: 'example.com', url: targ
 
 const renewalSite = () => ({
   ...site, isActive: true, isSuspended: false, verificationStatus: 'verified',
-  verificationExpiresAt: new Date(Date.now() + 86400000), policyStatus: 'approved',
+  verificationExpiresAt: new Date(Date.now() - 86400000), policyStatus: 'approved',
+  lastAutomaticVerificationAttemptAt: null,
 });
 
-test('failed scheduled proof preserves current ownership and paid ad approval', async () => {
-  (dns.resolveTxt as jest.Mock).mockResolvedValue([]);
-  const row = renewalSite();
+test('an unavailable homepage preserves overdue ownership and paid ad approval', async () => {
+  fixture(503);
+  const row = { ...renewalSite(), verificationMethod: 'html_file_and_meta_tag' };
   const db = database(row);
-  await new VerificationService(db as any).renewWebsiteOwnership();
+  await new VerificationService(db as any)['renewRequestedWebsite'](row);
   expect(db.saved).toMatchObject({
     verificationStatus: 'verified', verificationExpiresAt: row.verificationExpiresAt,
     verifiedAt: row.verifiedAt, policyStatus: 'approved',
   });
 });
 
-test('scheduled verification skips expired and recently checked sites', async () => {
+test('recent checks and sites far from renewal skip even the database claim', async () => {
   for (const row of [
-    { ...renewalSite(), verificationExpiresAt: new Date(Date.now() - 1) },
-    { ...renewalSite(), lastVerificationAttemptAt: new Date() },
+    { ...renewalSite(), verificationExpiresAt: new Date(Date.now() + 8 * 86400000) },
+    { ...renewalSite(), lastAutomaticVerificationAttemptAt: new Date() },
   ]) {
     const db = database(row);
-    await new VerificationService(db as any).renewWebsiteOwnership();
-    expect(db.transaction).not.toHaveBeenCalled();
+    new VerificationService(db as any).requestWebsiteRenewal(row);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(db.update).not.toHaveBeenCalled();
   }
   expect(dns.resolveTxt).not.toHaveBeenCalled();
+});
+
+test('an ad request does not wait for renewal and repeated requests coalesce', async () => {
+  const row = renewalSite();
+  const db = database(row);
+  const service = new VerificationService(db as any);
+  const work = jest.spyOn(service as any, 'renewRequestedWebsite').mockResolvedValue(undefined);
+  service.requestWebsiteRenewal(row);
+  service.requestWebsiteRenewal(row);
+  expect(work).not.toHaveBeenCalled();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(work).toHaveBeenCalledTimes(1);
+});
+
+test('a reachable homepage without the proof tag requires verification again', async () => {
+  fixture(200, '<html><head></head></html>');
+  const row = { ...renewalSite(), verificationMethod: 'html_file_and_meta_tag' };
+  const db = database(row);
+  await new VerificationService(db as any)['renewRequestedWebsite'](row);
+  expect(db.saved).toMatchObject({
+    verificationStatus: 'failed', verificationExpiresAt: null, policyStatus: 'approved',
+  });
 });
 
 test('scheduled verification cannot replace a newer manual check', async () => {
   (dns.resolveTxt as jest.Mock).mockResolvedValue([[`crimfig-site-verification=${token}`]]);
   const row = renewalSite();
   const db = database(row, { ...row, lastVerificationAttemptAt: new Date() });
-  await new VerificationService(db as any).renewWebsiteOwnership();
+  await new VerificationService(db as any)['renewRequestedWebsite'](row).catch(error => expect(error).toMatchObject({ status: 409 }));
   expect(db.tx.update).not.toHaveBeenCalled();
   expect(db.tx.insert).not.toHaveBeenCalled();
 });
 
 test('scheduled DNS proof renews ownership for exactly 30 days', async () => {
   (dns.resolveTxt as jest.Mock).mockResolvedValue([[`crimfig-site-verification=${token}`]]);
-  const db = database(renewalSite());
-  await new VerificationService(db as any).renewWebsiteOwnership();
+  const row = renewalSite();
+  const db = database(row);
+  await new VerificationService(db as any)['renewRequestedWebsite'](row);
   expect(db.saved.verificationStatus).toBe('verified');
   expect(db.saved.verificationExpiresAt.getTime() - db.saved.verifiedAt.getTime()).toBe(30 * 86400000);
   expect(db.saved.policyStatus).toBe('approved');
@@ -150,8 +185,9 @@ test('scheduled DNS proof renews ownership for exactly 30 days', async () => {
 
 test('scheduled HTML proof accepts the tag emitted by the WordPress plugin', async () => {
   fixture(200, `<html><head><meta name="crimfig-site-verification" content="${token}"></head></html>`);
-  const db = database({ ...renewalSite(), verificationMethod: 'html_file_and_meta_tag' });
-  await new VerificationService(db as any).renewWebsiteOwnership();
+  const row = { ...renewalSite(), verificationMethod: 'html_file_and_meta_tag' };
+  const db = database(row);
+  await new VerificationService(db as any)['renewRequestedWebsite'](row);
   expect(db.saved.verificationExpiresAt.getTime() - db.saved.verifiedAt.getTime()).toBe(30 * 86400000);
   expect(requestMock).toHaveBeenCalledTimes(1);
   expect(dns.resolveTxt).not.toHaveBeenCalled();

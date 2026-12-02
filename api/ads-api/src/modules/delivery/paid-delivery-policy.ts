@@ -14,9 +14,9 @@ export function paidDeliveryDiagnostics(env:Record<string,string|undefined>=proc
  const codes={servingRequested:'PAID_SERVING_DISABLED',policyApproved:'POLICY_APPROVAL_REQUIRED',billingAuthorityConfigured:'BILLING_AUTHORITY_CONFIGURATION_REQUIRED',evidenceKeyConfigured:'EVIDENCE_CONFIGURATION_REQUIRED',releaseApproved:'RELEASE_APPROVAL_REQUIRED'};
  const blockers=(Object.keys(checks) as (keyof typeof checks)[]).filter(key=>!checks[key]).map(key=>codes[key]);return {ready:blockers.length===0,checks,blockers};
 }
-export function slotDeliveryDiagnostics(slot:{lifecycleStatus?:string;isActive?:boolean},website:{verificationStatus?:string;verificationExpiresAt?:Date|string|null;policyStatus?:string;isSuspended?:boolean},env:Record<string,string|undefined>=process.env,now=Date.now()){
+export function slotDeliveryDiagnostics(slot:{lifecycleStatus?:string;isActive?:boolean},website:{verificationStatus?:string;verificationExpiresAt?:Date|string|null;policyStatus?:string;isSuspended?:boolean},env:Record<string,string|undefined>=process.env,_now=Date.now()){
  const blockers:string[]=[];const expiry=website.verificationExpiresAt?new Date(website.verificationExpiresAt).getTime():NaN;
- if(website.verificationStatus!=='verified'||!Number.isFinite(expiry)||expiry<=now)blockers.push('WEBSITE_OWNERSHIP_REQUIRED');
+ if(website.verificationStatus!=='verified'||!Number.isFinite(expiry))blockers.push('WEBSITE_OWNERSHIP_REQUIRED');
  if(website.isSuspended||website.policyStatus==='suspended')blockers.push('WEBSITE_SUSPENDED');
  if(website.policyStatus!=='approved')blockers.push('WEBSITE_APPROVAL_REQUIRED');
  if(slot.lifecycleStatus!=='active'||slot.isActive!==true)blockers.push('SLOT_NOT_ACTIVE');
