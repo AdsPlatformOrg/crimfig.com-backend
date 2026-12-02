@@ -475,6 +475,48 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect(updated).toMatchObject({ deliveredImpressions: 1, deliveredClicks: 1 });
   });
 
+  test('PLAN0177 scheduled ownership preserves unexpired proof and renews it once across workers', async () => {
+    const [promoter] = await db.insert(schema.adsPromoters).values({ userId: owner, type: 'WEBSITE' }).returning();
+    const token = randomUUID();
+    const expiry = new Date(Date.now() + 86400000);
+    const [site] = await db.insert(schema.adsPromoterWebsites).values({
+      promoterId: promoter.id, domain: 'publisher.example.test', url: 'https://publisher.example.test',
+      verificationToken: token, verificationMethod: 'html_file_and_meta_tag', verificationStatus: 'verified',
+      verificationExpiresAt: expiry, policyStatus: 'approved', isActive: true,
+    }).returning();
+    const proofModule = require('../../../api/ads-api/src/modules/verification/website-proof');
+    const fetchProof = jest.spyOn(proofModule, 'fetchWebsiteProof').mockResolvedValueOnce('<head></head>')
+      .mockResolvedValue('<head><meta name="crimfig-site-verification" content="' + token + '"></head>');
+    const read = async () => (await pool.query(
+      'select verification_status, verification_expires_at, verified_at, policy_status from ads_promoter_websites where id = $1',
+      [site.id],
+    )).rows[0];
+    try {
+      const worker = new VerificationService(db);
+      await worker.renewWebsiteOwnership();
+      expect(await read()).toMatchObject({
+        verification_status: 'verified', verification_expires_at: expiry, policy_status: 'approved',
+      });
+      await worker.renewWebsiteOwnership();
+      expect(fetchProof).toHaveBeenCalledTimes(1);
+      await pool.query("update ads_promoter_websites set last_verification_attempt_at = now() - interval '25 hours' where id = $1", [site.id]);
+      await Promise.all([worker.renewWebsiteOwnership(), new VerificationService(db).renewWebsiteOwnership()]);
+      const renewed = await read();
+      expect(renewed).toMatchObject({ verification_status: 'verified', policy_status: 'approved' });
+      expect(renewed.verification_expires_at.getTime() - renewed.verified_at.getTime()).toBe(30 * 86400000);
+      const events = await pool.query(
+        "select reason, actor_role from ads_supply_state_history where entity_id = $1 and dimension = 'ownership_status' order by created_at",
+        [site.id],
+      );
+      expect(events.rows).toEqual([
+        { reason: 'OWNERSHIP_RENEWAL_FAILED', actor_role: 'system' },
+        { reason: 'OWNERSHIP_RENEWED', actor_role: 'system' },
+      ]);
+    } finally {
+      fetchProof.mockRestore();
+    }
+  });
+
   test('PLAN0131 owners can switch verification methods without losing good proof on alternate failure', async () => {
     const [promoter] = await db.insert(schema.adsPromoters).values({ userId: owner, type: 'WEBSITE' }).returning();
     const token = randomUUID();

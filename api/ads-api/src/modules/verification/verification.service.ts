@@ -3,7 +3,8 @@ import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
 import { adsPromoterWebsites, adsPromoterApps,adsSupplyStateHistory } from '@crimfig/database/schema';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, lte, or, asc, sql } from 'drizzle-orm';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import * as dns from 'dns/promises';
 import { deadline, fetchWebsiteProof, hasVerificationMeta, websiteTarget } from './website-proof';
 import { resolveTxtDnsProof } from './dns-proof-resolver';
@@ -12,6 +13,36 @@ import {proofTokenHash} from './ownership-method-status';
 @Injectable()
 export class VerificationService {
   private readonly logger = new Logger(VerificationService.name);
+  private renewing = false;
+
+  @Cron(CronExpression.EVERY_MINUTE)
+  async renewWebsiteOwnership() {
+    if (this.renewing) return;
+    this.renewing = true;
+    try {
+      const now = Date.now();
+      const sites = await this.db.select().from(adsPromoterWebsites).where(and(
+        eq(adsPromoterWebsites.verificationStatus, 'verified'),
+        eq(adsPromoterWebsites.isActive, true),
+        eq(adsPromoterWebsites.isSuspended, false),
+        gt(adsPromoterWebsites.verificationExpiresAt, new Date(now)),
+        lte(adsPromoterWebsites.verificationExpiresAt, new Date(now + 7 * 86400000)),
+        or(isNull(adsPromoterWebsites.lastVerificationAttemptAt),
+          lte(adsPromoterWebsites.lastVerificationAttemptAt, new Date(now - 86400000))),
+      )).orderBy(asc(adsPromoterWebsites.verificationExpiresAt)).limit(10);
+      for (const site of sites) {
+        try {
+          await this.checkWebsite(site.promoterId, site.id, undefined, undefined, true);
+        } catch (error) {
+          if (!(error instanceof ConflictException)) this.logger.warn('Scheduled website ownership check could not be saved.');
+        }
+      }
+    } catch {
+      this.logger.error('Could not load scheduled website ownership checks.');
+    } finally {
+      this.renewing = false;
+    }
+  }
 
   constructor(
     @Inject(DATABASE_TOKEN)
@@ -36,7 +67,7 @@ export class VerificationService {
     return this.checkWebsite(row.promoterId, websiteId, { method, actorId });
   }
 
-  private async checkWebsite(promoterId: string, websiteId: string, staff?: { method: 'dns_txt' | 'html_meta'; actorId: string }, ownerMethod?: 'dns_txt' | 'html_meta') {
+  private async checkWebsite(promoterId: string, websiteId: string, staff?: { method: 'dns_txt' | 'html_meta'; actorId: string }, ownerMethod?: 'dns_txt' | 'html_meta', scheduled = false) {
     const [website] = await this.db
       .select()
       .from(adsPromoterWebsites)
@@ -45,6 +76,16 @@ export class VerificationService {
 
     if (!website) {
       throw new NotFoundException('Website not found');
+    }
+
+    if (scheduled) {
+      const now = Date.now();
+      const expires = website.verificationExpiresAt?.getTime() ?? 0;
+      if (!website.isActive || website.isSuspended || website.verificationStatus !== 'verified' ||
+        expires <= now || expires > now + 7 * 86400000 ||
+        (website.lastVerificationAttemptAt && now - website.lastVerificationAttemptAt.getTime() < 86400000)) {
+        throw new ConflictException('Website is no longer due for renewal.');
+      }
     }
 
     // Rate-limiting safeguard: enforce 10-second cooldown between consecutive verification attempts
@@ -85,7 +126,11 @@ export class VerificationService {
           const dohResult = await resolveTxtDnsProof(target.hostname, token);
           isVerified = dohResult.isVerified;
           if (!isVerified) {
-            errorMessage = dohResult.errorMessage || 'Exact DNS TXT verification record was not found.';
+            errorMessage = scheduled
+              ? dohResult.status === 'proof_absent'
+                ? 'We could not find the verification record. Check that it is still in place with your domain provider.'
+                : 'We could not check your domain provider records. You can check again now.'
+              : dohResult.errorMessage || 'Exact DNS TXT verification record was not found.';
           }
         }
       } else if (method === 'html_file_and_meta_tag') {
@@ -96,7 +141,12 @@ export class VerificationService {
       }
     } catch {
       // Do not expose resolver/network internals to dashboard clients.
-      errorMessage = 'Website verification failed. Check the HTTPS domain, public DNS and verification record.';
+      errorMessage = scheduled
+        ? 'We could not reach your website to verify ownership. You can check again now.'
+        : 'Website verification failed. Check the HTTPS domain, public DNS and verification record.';
+    }
+    if (scheduled && errorMessage === 'Exact crimfig-site-verification meta tag was not found.') {
+      errorMessage = 'We could not find the verification tag on your public homepage. Check that the tag is still in place.';
     }
 
     const updated=await this.db.transaction(async tx=>{
@@ -106,10 +156,14 @@ export class VerificationService {
       if (current.lastVerificationAttemptAt?.getTime() !== website.lastVerificationAttemptAt?.getTime()) {
         throw new ConflictException('Another verification attempt finished. Reload and try again.');
       }
-      const preserveProof = Boolean((staff || (ownerMethod && method !== current.verificationMethod)) && !isVerified && current.verificationStatus === 'verified' &&
+      if (scheduled && (!current.isActive || current.isSuspended || current.verificationStatus !== 'verified' ||
+        !current.verificationExpiresAt || current.verificationExpiresAt.getTime() <= Date.now())) {
+        throw new ConflictException('Website is no longer eligible for scheduled renewal.');
+      }
+      const preserveProof = Boolean((scheduled || staff || (ownerMethod && method !== current.verificationMethod)) && !isVerified && current.verificationStatus === 'verified' &&
         current.verificationExpiresAt && current.verificationExpiresAt.getTime() > Date.now());
       // Ownership proof cannot erase a concurrent staff rejection or suspension.
-      const nextPolicyStatus=isVerified&&current.policyStatus==='unverified'?'testing':current.policyStatus;
+      const nextPolicyStatus=!scheduled&&isVerified&&current.policyStatus==='unverified'?'testing':current.policyStatus;
       const now=new Date();
       const proofHash = proofTokenHash(token);
       // Legacy proofs live on the website row until a successful check switches methods.
@@ -144,8 +198,14 @@ export class VerificationService {
         policyStatus:nextPolicyStatus,lastVerificationAttemptAt:now,verificationErrorMessage:errorMessage,
         verificationFailures:isVerified?0:(current.verificationFailures||0)+1,updatedAt:now,
       }).where(eq(adsPromoterWebsites.id,websiteId)).returning();
-      await tx.insert(adsSupplyStateHistory).values({entityType:'website',entityId:websiteId,dimension:'ownership_status',fromState:current.verificationStatus,toState:saved.verificationStatus,actorRole:staff?'ads_staff':'owner',actorId:staff?.actorId,reason:staff ? (isVerified ? 'OWNERSHIP_RETEST_CONFIRMED_' : 'OWNERSHIP_RETEST_FAILED_') + staff.method.toUpperCase() : isVerified?'OWNERSHIP_PROOF_CONFIRMED':'OWNERSHIP_PROOF_FAILED'});
-      await tx.insert(adsSupplyStateHistory).values({entityType:'website',entityId:websiteId,dimension:`ownership_check_${method==='dns_txt'?'dns_txt':'html_meta'}`,toState:isVerified?'verified':'not_verified',actorRole:staff?'ads_staff':'owner',actorId:staff?.actorId,reason:proofHash});
+      const actorRole = scheduled ? 'system' : staff ? 'ads_staff' : 'owner';
+      const reason = scheduled ? (isVerified ? 'OWNERSHIP_RENEWED' : 'OWNERSHIP_RENEWAL_FAILED')
+        : staff ? (isVerified ? 'OWNERSHIP_RETEST_CONFIRMED_' : 'OWNERSHIP_RETEST_FAILED_') + staff.method.toUpperCase()
+        : isVerified ? 'OWNERSHIP_PROOF_CONFIRMED' : 'OWNERSHIP_PROOF_FAILED';
+      await tx.insert(adsSupplyStateHistory).values({entityType:'website',entityId:websiteId,dimension:'ownership_status',fromState:current.verificationStatus,toState:saved.verificationStatus,actorRole,actorId:staff?.actorId,reason});
+      if (!scheduled || isVerified) {
+        await tx.insert(adsSupplyStateHistory).values({entityType:'website',entityId:websiteId,dimension:`ownership_check_${method==='dns_txt'?'dns_txt':'html_meta'}`,toState:isVerified?'verified':'not_verified',actorRole,actorId:staff?.actorId,reason:proofHash});
+      }
       return saved;
     });
 

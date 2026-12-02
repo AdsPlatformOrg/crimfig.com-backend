@@ -77,9 +77,13 @@ test('deadline bounds stalled resolver', async () => {
 });
 
 import { VerificationService } from '../../../api/ads-api/src/modules/verification/verification.service';
-function database(row: any) {
+function database(row: any, lockedRow = row) {
   const saved: any = {};
-  const query: any = { from: () => query, where: () => query, limit: async () => row ? [row] : [], for: () => query };
+  const query: any = {
+    from: () => query, where: () => query, orderBy: () => query,
+    limit: async () => row ? [row] : [],
+    for: () => ({ limit: async () => lockedRow ? [lockedRow] : [] }),
+  };
   const update: any = { set: (value: any) => { Object.assign(saved, value); return update; }, where: () => update, returning: async () => [saved] };
   const insert: any = { values: () => ({ returning: async () => [] }) };
   const tx: any = {
@@ -92,10 +96,66 @@ function database(row: any) {
     select: () => query,
     update: jest.fn(() => update),
     transaction: jest.fn(async (cb: any) => cb(tx)),
+    tx,
     saved,
   };
 }
 const site = { id: 'site', promoterId: 'owner', domain: 'example.com', url: target.href, verificationToken: token, verificationMethod: 'dns_txt', verifiedAt: new Date() };
+
+const renewalSite = () => ({
+  ...site, isActive: true, isSuspended: false, verificationStatus: 'verified',
+  verificationExpiresAt: new Date(Date.now() + 86400000), policyStatus: 'approved',
+});
+
+test('failed scheduled proof preserves current ownership and paid ad approval', async () => {
+  (dns.resolveTxt as jest.Mock).mockResolvedValue([]);
+  const row = renewalSite();
+  const db = database(row);
+  await new VerificationService(db as any).renewWebsiteOwnership();
+  expect(db.saved).toMatchObject({
+    verificationStatus: 'verified', verificationExpiresAt: row.verificationExpiresAt,
+    verifiedAt: row.verifiedAt, policyStatus: 'approved',
+  });
+});
+
+test('scheduled verification skips expired and recently checked sites', async () => {
+  for (const row of [
+    { ...renewalSite(), verificationExpiresAt: new Date(Date.now() - 1) },
+    { ...renewalSite(), lastVerificationAttemptAt: new Date() },
+  ]) {
+    const db = database(row);
+    await new VerificationService(db as any).renewWebsiteOwnership();
+    expect(db.transaction).not.toHaveBeenCalled();
+  }
+  expect(dns.resolveTxt).not.toHaveBeenCalled();
+});
+
+test('scheduled verification cannot replace a newer manual check', async () => {
+  (dns.resolveTxt as jest.Mock).mockResolvedValue([[`crimfig-site-verification=${token}`]]);
+  const row = renewalSite();
+  const db = database(row, { ...row, lastVerificationAttemptAt: new Date() });
+  await new VerificationService(db as any).renewWebsiteOwnership();
+  expect(db.tx.update).not.toHaveBeenCalled();
+  expect(db.tx.insert).not.toHaveBeenCalled();
+});
+
+test('scheduled DNS proof renews ownership for exactly 30 days', async () => {
+  (dns.resolveTxt as jest.Mock).mockResolvedValue([[`crimfig-site-verification=${token}`]]);
+  const db = database(renewalSite());
+  await new VerificationService(db as any).renewWebsiteOwnership();
+  expect(db.saved.verificationStatus).toBe('verified');
+  expect(db.saved.verificationExpiresAt.getTime() - db.saved.verifiedAt.getTime()).toBe(30 * 86400000);
+  expect(db.saved.policyStatus).toBe('approved');
+});
+
+test('scheduled HTML proof accepts the tag emitted by the WordPress plugin', async () => {
+  fixture(200, `<html><head><meta name="crimfig-site-verification" content="${token}"></head></html>`);
+  const db = database({ ...renewalSite(), verificationMethod: 'html_file_and_meta_tag' });
+  await new VerificationService(db as any).renewWebsiteOwnership();
+  expect(db.saved.verificationExpiresAt.getTime() - db.saved.verifiedAt.getTime()).toBe(30 * 86400000);
+  expect(requestMock).toHaveBeenCalledTimes(1);
+  expect(dns.resolveTxt).not.toHaveBeenCalled();
+});
 test('TXT chunks joined within one record and exact proof accepted', async () => {
   (dns.resolveTxt as jest.Mock).mockResolvedValue([['crimfig-site-', `verification=${token}`]]);
   const db = database(site);
