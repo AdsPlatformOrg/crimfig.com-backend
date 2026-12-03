@@ -186,10 +186,10 @@ export class AdvertiserMilestonesService {
           bonusDeliveryEnabled: deliverySwitchOn,
           promotionalReserveAvailableCents: promoRemainingCents,
           reason: !bonusSwitchOn
-            ? 'Advertiser bonus credit claims are currently paused by Platform Admin.'
-            : promoRemainingCents <= 0
-              ? 'Bonus credit claims are active (no expiry). 100% bonus-credit campaign delivery paces automatically once Promotional Ad Reserve funds are available.'
-              : 'Advertiser bonus credit program is active: claim unlocked tiers anytime (no deadline, no expiry) and launch 100% bonus-credit campaigns on unsold inventory.',
+            ? 'Bonus Ad Credit claims are temporarily paused.'
+            : !deliverySwitchOn || promoRemainingCents <= 0
+              ? 'You can still claim earned credit. Bonus campaigns may have to wait to run.'
+              : 'Claim your credit whenever you’re ready. Use it to run bonus campaigns when eligible ad space is available.',
         },
         progress: {
           totalCampaigns: evidence.totalCampaigns,
@@ -201,12 +201,12 @@ export class AdvertiserMilestonesService {
           underInvestigation: evidence.underInvestigation === true,
           evidenceStatus: !evidence.totalCampaigns ? 'no_activity' : !evidence.fundingVerified || pending ? 'pending_verification' : 'verified',
           explanation: !evidence.totalCampaigns
-            ? 'Run an approved cash-funded campaign to begin your post-launch milestone progress.'
+            ? 'Run an eligible campaign paid for with cash to start earning rewards.'
             : !evidence.fundingVerified
-              ? 'Funding history needs verification before campaign spend can qualify.'
+              ? 'We’re checking your campaign payments before we can count that spend toward rewards.'
               : pending
-                ? 'Some campaigns are awaiting settlement clearance or eligibility review.'
-                : 'Progress reflects verified cash funding and post-launch cleared cash spend.',
+                ? 'We’re still checking some campaigns. Eligible spend will count once those checks are complete.'
+                : 'Only verified cash spend on eligible campaigns counts toward rewards.',
         },
         definitions,
         badges: awards.rows.map(award => {
