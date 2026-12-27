@@ -1,7 +1,6 @@
 export type DirectSlotDisplayStatus =
   | 'Draft'
-  | 'Published — Pending Review'
-  | 'Approved — Network Not Active'
+  | 'Website Approval Needed'
   | 'Ready to Go Live'
   | 'Live'
   | 'Paused'
@@ -28,18 +27,10 @@ export interface WebsiteGatingInput {
   policyStatus: string;
 }
 
-export interface NetworkSlotCandidate {
-  id: string;
-  websiteId: string;
-  slotType: string;
-  lifecycleStatus: string;
-  isActive: boolean;
-  installationStatus: string;
-  isConsiderationVerified?: boolean;
-}
-
 export interface DirectSlotReadinessEvaluation {
+  /** Kept for released clients: the website may supply ads. */
   networkActiveOnWebsite: boolean;
+  /** Kept for released clients: staff have not blocked sponsor ads. */
   manualReviewApprovedOnCurrentRevision: boolean;
   liveEligible: boolean;
   displayStatus: DirectSlotDisplayStatus;
@@ -62,90 +53,32 @@ export function isWebsiteEligibleForAdNetwork(
   return website.policyStatus === 'approved';
 }
 
-export function isWebsiteNetworkOperational(
-  website: WebsiteGatingInput | null | undefined,
-  websiteSlots: NetworkSlotCandidate[],
-  now: Date = new Date(),
-): boolean {
-  if (!isWebsiteEligibleForAdNetwork(website, now)) return false;
-  const targetWebsiteId = website!.id;
-  return websiteSlots.some(
-    (candidate) =>
-      candidate.websiteId === targetWebsiteId &&
-      ['network', 'consideration', 'hybrid'].includes(candidate.slotType) &&
-      candidate.isActive === true &&
-      candidate.lifecycleStatus === 'active' &&
-      (candidate.installationStatus === 'verified' || candidate.isConsiderationVerified === true),
-  );
-}
-
-export function isDirectSlotRevisionApproved(
-  slot: Pick<DirectSlotGatingInput, 'manualReviewStatus' | 'approvedRevision' | 'policyRevision'>,
-): boolean {
-  return (
-    slot.manualReviewStatus === 'approved' &&
-    slot.approvedRevision !== null &&
-    slot.approvedRevision !== undefined &&
-    Number(slot.approvedRevision) === Number(slot.policyRevision)
-  );
-}
-
+/** PLAN-0182: website approval covers its slots. A staff rejection still blocks sponsor ads. */
 export function evaluateDirectSlotReadiness(
   slot: DirectSlotGatingInput,
   website: WebsiteGatingInput | null | undefined,
-  websiteSlots: NetworkSlotCandidate[],
   now: Date = new Date(),
 ): DirectSlotReadinessEvaluation {
-  const networkActiveOnWebsite = isWebsiteNetworkOperational(website, websiteSlots, now);
-  const manualReviewApprovedOnCurrentRevision = isDirectSlotRevisionApproved(slot);
-  const liveEligible = networkActiveOnWebsite && manualReviewApprovedOnCurrentRevision;
+  const websiteEligible = isWebsiteEligibleForAdNetwork(website, now);
+  const rejected = slot.manualReviewStatus === 'rejected';
+  const liveEligible = websiteEligible && !rejected;
 
   const blockerReasons: string[] = [];
-  if (!networkActiveOnWebsite) {
-    blockerReasons.push(
-      'Active, verified, and operational CrimFig Ad Network integration is required on this same website.',
-    );
-  }
-  if (!manualReviewApprovedOnCurrentRevision) {
-    if (slot.manualReviewStatus === 'rejected') {
-      blockerReasons.push(
-        slot.reviewReason || 'This direct ad slot revision was rejected during manual review.',
-      );
-    } else if (
-      slot.manualReviewStatus === 'approved' &&
-      slot.approvedRevision !== slot.policyRevision
-    ) {
-      blockerReasons.push(
-        'Material changes were made since last approval; manual re-review is required on the current revision.',
-      );
-    } else {
-      blockerReasons.push('Manual review approval is required on the current revision.');
-    }
-  }
+  if (!websiteEligible) blockerReasons.push('Website ownership and approval are required before sponsor ads can show.');
+  if (rejected) blockerReasons.push(slot.reviewReason || 'Crimfig staff blocked sponsor ads in this slot.');
 
   let displayStatus: DirectSlotDisplayStatus;
-  if (slot.manualReviewStatus === 'rejected') {
-    displayStatus = 'Rejected';
-  } else if (slot.lifecycleStatus === 'draft') {
-    displayStatus = 'Draft';
-  } else if (['paused', 'disabled', 'suspended'].includes(slot.lifecycleStatus)) {
-    displayStatus = 'Paused';
-  } else if (slot.lifecycleStatus === 'active' && liveEligible) {
-    displayStatus = 'Live';
-  } else if (liveEligible) {
-    displayStatus = 'Ready to Go Live';
-  } else if (manualReviewApprovedOnCurrentRevision && !networkActiveOnWebsite) {
-    displayStatus = 'Approved — Network Not Active';
-  } else {
-    displayStatus = 'Published — Pending Review';
-  }
+  if (rejected) displayStatus = 'Rejected';
+  else if (slot.lifecycleStatus === 'draft') displayStatus = 'Draft';
+  else if (['paused', 'disabled', 'suspended'].includes(slot.lifecycleStatus)) displayStatus = 'Paused';
+  else if (!websiteEligible) displayStatus = 'Website Approval Needed';
+  else displayStatus = slot.lifecycleStatus === 'active' ? 'Live' : 'Ready to Go Live';
 
   return {
-    networkActiveOnWebsite,
-    manualReviewApprovedOnCurrentRevision,
+    networkActiveOnWebsite: websiteEligible,
+    manualReviewApprovedOnCurrentRevision: !rejected,
     liveEligible,
     displayStatus,
     blockerReasons,
   };
 }
-

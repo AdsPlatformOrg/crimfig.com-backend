@@ -221,6 +221,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
   test.each([
     ['PLAN0092', 'cpc', 'network'], ['PLAN0092', 'cpm', 'network'],
     ['PLAN0172', 'cpc', 'direct'], ['PLAN0172', 'cpm', 'direct'],
+    ['PLAN0182', 'cpc', 'hybrid'], ['PLAN0182', 'cpm', 'hybrid'],
   ] as const)('%s Billing HTTP validates, issues and settles %s Network events on %s inventory', async (_plan, model, slotType) => {
     const key = 'local-plan0092-authority-key';
     const previousEnv = { ...process.env };
@@ -262,9 +263,9 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       await pool.query("update ads_creatives set ad_format='banner',ad_type='image',image_url='https://billing.example.test/banner.png' where id=$1",[f.creative.id]);
       const [site] = await db.insert(schema.adsPromoterWebsites).values({promoterId:f.promoter.id,url:'https://billing.example.test',domain:'billing.example.test',verificationToken:randomUUID(),verificationMethod:'dns_txt',verificationStatus:'verified',verificationExpiresAt:new Date(Date.now()-86400000),policyStatus:'approved'}).returning();
       const [slot] = await db.insert(schema.adstationSlots).values({websiteId:site.id,promoterId:f.promoter.id,name:'Billing fixture',slotTagId:'cf-slot-plan0092-billing',slotType,format:'banner',lifecycleStatus:'active',installationStatus:'verified',allowedAdTypes:'["text"]',isActive:true,
-        ...(slotType === 'direct' ? { manualReviewStatus: 'approved', approvedRevision: 1, policyRevision: 1, slotDeliveryPreference: 'full' } : {}),
+        ...(slotType !== 'network' ? { manualReviewStatus: 'approved', approvedRevision: 1, policyRevision: 1, slotDeliveryPreference: 'full' } : {}),
       }).returning();
-      if (slotType === 'direct') await db.insert(schema.adstationSlots).values({
+      if (slotType !== 'network') await db.insert(schema.adstationSlots).values({
         websiteId: site.id, promoterId: f.promoter.id, name: 'Installed Network slot', slotTagId: 'cf-slot-plan0172-network-sibling',
         slotType: 'network', lifecycleStatus: 'active', installationStatus: 'verified', isActive: true,
       });
@@ -277,7 +278,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       const paid={...body,ipHash:tokens.hashIp(visitorIp),serveBefore:new Date(Date.now()+9000).toISOString(),opportunityId,campaignId:f.campaign.id,creativeId:f.creative.id,submissionId:f.campaign.currentSubmissionId,contentRevision:f.campaign.contentRevision,promoterId:f.promoter.id,websiteId:site.id,slotId:slot.id,policyVersion:decision.policyVersion,priceNanos,clearingPriceMicros,decision};
       const client = new OpportunityClient(new ConfigService({ BILLING_API_URL:origin, INTERNAL_ECOSYSTEM_KEY:key }));
       const ledgerBefore=(await pool.query('select count(*)::int n from billing_transactions')).rows[0].n;
-      if (slotType === 'direct') {
+      if (slotType !== 'network') {
         await pool.query("update adstation_slots set slot_delivery_preference='off' where id=$1", [slot.id]);
         await expect(client.reserve(paid)).rejects.toMatchObject({ reasonCode: 'BILLING_SUPPLY_INELIGIBLE' });
         await pool.query("update adstation_slots set slot_delivery_preference='full' where id=$1", [slot.id]);
@@ -479,6 +480,180 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     });
     const [updated] = await service.getDirectCampaigns(promoter.id, website.id);
     expect(updated).toMatchObject({ deliveredImpressions: 1, deliveredClicks: 1 });
+  });
+
+  async function plan0182Site(sitePatch: Record<string, unknown> = {}) {
+    const [promoter] = await db.insert(schema.adsPromoters).values({ userId: owner, type: 'WEBSITE', trustScore: 90 }).returning();
+    const [website] = await db.insert(schema.adsPromoterWebsites).values({
+      promoterId: promoter.id, url: 'https://publisher.example.test', domain: 'publisher.example.test',
+      verificationToken: randomUUID(), verificationMethod: 'dns_txt', verificationStatus: 'verified', trustScore: 90,
+      verificationExpiresAt: new Date(Date.now() + 86400000), policyStatus: 'approved', isActive: true, ...sitePatch,
+    }).returning();
+    await db.insert(schema.adsHouseCreatives).values({ title: 'House', headline: 'House', bodyText: 'Local', adType: 'image',
+      format: 'banner', imageUrl: 'https://cdn.example.test/house.webp', targetPreset: 'medium_rectangle', width: 300, height: 250 });
+    await pool.query('create table if not exists program_feature_switches(key text primary key, enabled boolean not null)');
+    await pool.query("insert into program_feature_switches(key, enabled) values('house_cfig_earning', false) on conflict (key) do update set enabled = false");
+    const service = new AdstationService(db);
+    const delivery = new DeliveryService(db, new ImpressionTokenService(), new AuctionEngineService(), new FraudRulesService(),
+      undefined, new EvidenceService(db, {} as any), service);
+    const addSlot = async (name: string, patch: Record<string, unknown>) => (await db.insert(schema.adstationSlots).values({
+      websiteId: website.id, promoterId: promoter.id, name, slotTagId: 'cf-slot-plan0182-' + name, format: 'general',
+      lifecycleStatus: 'active', installationStatus: 'verified', isActive: true, ...patch,
+    }).returning())[0];
+    const readSlot = async (id: string) => (await db.select().from(schema.adstationSlots).where(eq(schema.adstationSlots.id, id)))[0];
+    const visit = (slot: { slotTagId: string }) => delivery.getAdForPlacement(slot.slotTagId, '203.0.113.9',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36', 'publisher.example.test',
+      undefined, undefined, undefined, { containerWidth: 320 }) as Promise<any>;
+    const addDeal = async (slotId: string | null) => {
+      const [asset] = await db.insert(schema.adsMediaAssets).values({
+        ownerId: owner, storageKey: 'plan0182-' + randomUUID(), cdnUrl: 'https://cdn.example.test/sponsor.webp',
+        mimeType: 'image/webp', width: 300, height: 250, bytes: 2000, sha256: randomUUID().replace(/-/g, '').repeat(2), status: 'ready',
+      }).returning();
+      return (await db.insert(schema.adstationDirectCampaigns).values({
+        promoterId: promoter.id, websiteId: website.id, slotId, clientName: 'Sponsor', campaignTitle: 'Sponsor ad',
+        destinationUrl: 'https://sponsor.example.test', mediaAssetId: asset.id, imageUrl: asset.cdnUrl, status: 'active',
+      }).returning())[0];
+    };
+    return { promoter, website, service, delivery, addSlot, readSlot, visit, addDeal };
+  }
+  const plan0182Env = { ADS_IMPRESSION_SIGNING_KEY: 'plan0182-local-impression-secret-32-bytes', ADS_EVIDENCE_HASH_SECRET: 'plan0182-local-evidence-secret-32-bytes' };
+  const approvedDirect = { slotType: 'direct', manualReviewStatus: 'approved', approvedRevision: 1, policyRevision: 1, installationStatus: 'unchecked' };
+
+  test('PLAN0182 a new Direct slot can prove its installation from a Network-side serve', async () => {
+    const prior = { ...process.env }; Object.assign(process.env, plan0182Env);
+    try {
+      const f = await plan0182Site();
+      const network = await f.addSlot('network', { slotType: 'network' });
+      expect(await f.visit(network)).toMatchObject({ isHouseAd: true });
+      const direct = await f.addSlot('direct', approvedDirect);
+      expect(await f.visit(direct)).toMatchObject({ isHouseAd: true });
+      const [serve] = (await pool.query('select id, promoter_id from ads_serves where slot_id=$1', [direct.id])).rows;
+      await db.insert(schema.adsInteractions).values({ type: 'render', slotId: direct.id, serveId: serve.id, promoterId: serve.promoter_id });
+      expect(await f.service.checkSlotInstallation(f.promoter.id, direct.id)).toMatchObject({ isInstalled: true, installationStatus: 'verified', lifecycleStatus: 'active' });
+    } finally { process.env = prior; }
+  }, 30000);
+
+  test('PLAN0182 a shown sponsor ad proves installation and a quiet check never takes the slot offline', async () => {
+    const prior = { ...process.env }; Object.assign(process.env, plan0182Env);
+    try {
+      const f = await plan0182Site();
+      await f.addSlot('network', { slotType: 'network' });
+      const direct = await f.addSlot('direct', approvedDirect);
+      expect(await f.service.checkSlotInstallation(f.promoter.id, direct.id)).toMatchObject({ isInstalled: false, installationStatus: 'missing', lifecycleStatus: 'active' });
+      await f.addDeal(direct.id);
+      const ad = await f.visit(direct);
+      expect(ad.impToken).toMatch(/^direct_/);
+      await f.delivery.logInteraction({ impToken: ad.impToken, type: 'impression', clientIp: '203.0.113.9' } as any);
+      expect(await f.service.checkSlotInstallation(f.promoter.id, direct.id)).toMatchObject({ isInstalled: true, installationStatus: 'verified', lifecycleStatus: 'active' });
+      expect((await pool.query('select count(*)::int n from ads_serves')).rows[0].n).toBe(0);
+    } finally { process.env = prior; }
+  }, 30000);
+
+  test('PLAN0182 owner-reported events are not installation evidence', async () => {
+    const f = await plan0182Site();
+    const direct = await f.addSlot('direct', approvedDirect);
+    const deal = await f.addDeal(direct.id);
+    await f.service.recordDirectEvent({ promoterId: f.promoter.id, directCampaignId: deal.id, websiteId: f.website.id,
+      slotId: direct.id, eventType: 'impression', idempotencyKey: 'owner-claimed' });
+    expect(await f.service.checkSlotInstallation(f.promoter.id, direct.id)).toMatchObject({ isInstalled: false, installationStatus: 'missing' });
+  });
+
+  test('PLAN0182 one slot shows sponsor and Network ads without a new code or staff review', async () => {
+    const prior = { ...process.env }; Object.assign(process.env, plan0182Env);
+    try {
+      const f = await plan0182Site({ deliveryPreference: 'off' });
+      const slot = await f.addSlot('shared', { slotType: 'network' });
+      const waitingDeal = await f.addDeal(null);
+      expect(await f.visit(slot)).toMatchObject({ isHouseAd: true });
+      await expect(f.service.updateSlot(randomUUID(), slot.id, { adstationEnabled: true })).rejects.toThrow('unauthorized');
+      await expect(f.service.updateSlot(f.promoter.id, slot.id, { adstationEnabled: 'yes' as any })).rejects.toThrow('on or off');
+      const enabled = await f.service.updateSlot(f.promoter.id, slot.id, { adstationEnabled: true });
+      // The website default was Off. Switching on must not stop the Network ads already running here.
+      expect(enabled).toMatchObject({ slotType: 'hybrid', slotTagId: slot.slotTagId, slotDeliveryPreference: 'low', lifecycleStatus: 'active', installationStatus: 'verified' });
+      const { slots } = await f.service.getSlots(f.promoter.id, f.website.id);
+      expect((slots[0] as any).adstationReadiness).toMatchObject({ displayStatus: 'Live', liveEligible: true, networkMode: 'low' });
+
+      const sponsor = await f.visit(slot);
+      expect(sponsor).toMatchObject({ isHouseAd: false, imageUrl: 'https://cdn.example.test/sponsor.webp' });
+      await f.delivery.logInteraction({ impToken: sponsor.impToken, type: 'impression', clientIp: '203.0.113.9' } as any);
+      expect((await f.service.getDirectCampaigns(f.promoter.id, f.website.id))[0]).toMatchObject({ deliveredImpressions: 1 });
+      await f.service.updateSlot(f.promoter.id, slot.id, { slotDeliveryPreference: 'full' });
+      expect(await f.visit(slot)).toMatchObject({ isHouseAd: true });
+
+      await expect(f.service.updateSlot(f.promoter.id, slot.id, { adstationEnabled: false })).rejects.toThrow('last AdStation slot');
+      await pool.query("update adstation_direct_campaigns set status='paused' where id=$1", [waitingDeal.id]);
+      await f.service.updateSlot(f.promoter.id, slot.id, { slotDeliveryPreference: 'low' });
+      expect(await f.visit(slot)).toMatchObject({ isHouseAd: true });
+      expect(await f.service.updateSlot(f.promoter.id, slot.id, { adstationEnabled: false })).toMatchObject({ slotType: 'network', lifecycleStatus: 'active' });
+      expect((await pool.query("select to_state from ads_supply_state_history where entity_id=$1 and dimension='slot_type' order by created_at", [slot.id])).rows)
+        .toEqual([{ to_state: 'hybrid' }, { to_state: 'network' }]);
+      expect((await pool.query('select count(*)::int n from billing_transactions')).rows[0].n).toBe(0);
+    } finally { process.env = prior; }
+  }, 30000);
+
+  test('PLAN0182 Off needs another Network slot, and Low applies when that slot stops', async () => {
+    const prior = { ...process.env }; Object.assign(process.env, plan0182Env);
+    try {
+      const f = await plan0182Site();
+      const shared = await f.addSlot('shared', { slotType: 'hybrid' });
+      await expect(f.service.updateSlot(f.promoter.id, shared.id, { slotDeliveryPreference: 'off' })).rejects.toThrow('Choose Low instead');
+      await expect(f.service.updateDeliveryPreference(f.promoter.id, f.website.id, 'off')).rejects.toThrow('Choose Low instead');
+      const network = await f.addSlot('network', { slotType: 'network' });
+      expect(await f.service.updateSlot(f.promoter.id, shared.id, { slotDeliveryPreference: 'off' })).toMatchObject({ slotDeliveryPreference: 'off' });
+      expect(await f.visit(shared)).toBeNull();
+      await f.service.updateSlot(f.promoter.id, network.id, { lifecycleStatus: 'paused' });
+      expect(await f.visit(shared)).toMatchObject({ isHouseAd: true });
+      const { slots } = await f.service.getSlots(f.promoter.id, f.website.id);
+      expect((slots.find(item => item.id === shared.id) as any).adstationReadiness.networkMode).toBe('low');
+      await expect(f.service.updateSlot(f.promoter.id, (await f.addSlot('reserved', { slotType: 'consideration' })).id, { adstationEnabled: true })).rejects.toThrow('reserved');
+    } finally { process.env = prior; }
+  }, 30000);
+
+  test('PLAN0182 a staff block or failed sponsor lookup leaves Network ads running', async () => {
+    const prior = { ...process.env }; Object.assign(process.env, plan0182Env);
+    try {
+      const f = await plan0182Site();
+      const shared = await f.addSlot('shared', { slotType: 'hybrid' });
+      await f.addDeal(shared.id);
+      expect((await f.visit(shared)).impToken).toMatch(/^direct_/);
+      const lookup = jest.spyOn(f.delivery as any, 'serveDirectAd').mockRejectedValueOnce(new Error('lookup failed'));
+      expect(await f.visit(shared)).toMatchObject({ isHouseAd: true });
+      lookup.mockRestore();
+      const staff = new AdsOperationsService(db);
+      expect((await staff.adminReviewDirectSlot(shared.id, 'rejected', 'Prohibited sponsor content')).slot).toMatchObject({ lifecycleStatus: 'active' });
+      expect(await f.visit(shared)).toMatchObject({ isHouseAd: true });
+      await f.service.updateSlot(f.promoter.id, shared.id, { name: 'Renamed' });
+      expect(await f.readSlot(shared.id)).toMatchObject({ manualReviewStatus: 'rejected', lifecycleStatus: 'active' });
+      const direct = await f.addSlot('direct', { ...approvedDirect, manualReviewStatus: 'rejected' });
+      await expect(f.service.submitDirectSlotForReview(f.promoter.id, direct.id)).rejects.toThrow('Contact support');
+      await expect(f.visit(direct)).rejects.toThrow('not eligible');
+    } finally { process.env = prior; }
+  }, 30000);
+
+  test('PLAN0182 a deal and switching AdStation off cannot both win', async () => {
+    const f = await plan0182Site();
+    const terms = await f.service.directTerms(f.promoter.id);
+    await f.service.acceptDirectTerms(f.promoter.id, terms.version);
+    for (let round = 0; round < 5; round++) {
+      const slot = await f.addSlot('race-' + round, { slotType: 'hybrid' });
+      const template = await f.addDeal(slot.id);
+      await pool.query('delete from adstation_direct_campaigns');
+      const results = await Promise.allSettled([
+        f.service.createDirectCampaign(f.promoter.id, { websiteId: f.website.id, slotId: slot.id, clientName: 'Sponsor', campaignTitle: 'Race',
+          destinationUrl: 'https://sponsor.example.test', mediaAssetId: template.mediaAssetId }),
+        f.service.updateSlot(f.promoter.id, slot.id, { adstationEnabled: false }),
+      ]);
+      expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+      const deals = (await pool.query("select id from adstation_direct_campaigns where status='active'")).rows.length;
+      expect({ type: (await f.readSlot(slot.id)).slotType, deals }).toEqual(deals ? { type: 'hybrid', deals: 1 } : { type: 'network', deals: 0 });
+    }
+  }, 30000);
+
+  test('PLAN0182 migration keeps existing hybrid slots on Network ads until the owner opts in', async () => {
+    const f = await plan0182Site();
+    const old = await f.addSlot('old', { slotType: 'hybrid' }), direct = await f.addSlot('direct', approvedDirect);
+    await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0063_hybrid_slots_need_owner_choice.sql'), 'utf8'));
+    expect([(await f.readSlot(old.id)).slotType, (await f.readSlot(direct.id)).slotType]).toEqual(['network', 'direct']);
   });
 
   test('PLAN0177 request-triggered ownership preserves overdue proof until a definitive result', async () => {

@@ -1,10 +1,9 @@
 import { DeliveryService } from '../../../api/ads-api/src/modules/delivery/delivery.service';
-import { effectiveNetworkDeliveryMode, shouldTryNetwork } from '../../../api/ads-api/src/modules/adstation/network-delivery-mode';
+import { effectiveNetworkDeliveryMode, hasNetworkSupply, resolveNetworkDeliveryMode, shouldTryNetwork } from '../../../api/ads-api/src/modules/adstation/network-delivery-mode';
 import { supportsPaidNetworkSupply } from '../../../api/billing-api/src/modules/ecosystem/adstation-supply';
 import { BadRequestException, ForbiddenException, Get } from '@nestjs/common';
 import {
   evaluateDirectSlotReadiness,
-  isWebsiteNetworkOperational,
 } from '../../../api/ads-api/src/modules/adstation/adstation-gating';
 import { PublisherSlotsService } from '../../../api/ads-api/src/modules/publisher-inventory/publisher-slots.service';
 import { AdstationService } from '../../../api/ads-api/src/modules/adstation/adstation.service';
@@ -27,14 +26,17 @@ test('Network allocation respects overrides, availability, ratios, and Low pacin
   expect(shouldTryNetwork('off', false, false, 0)).toBe(false);
 });
 
-test('Billing accepts Direct supply only when the approved revision and Network integration are current', async () => {
+test('Billing accepts Direct supply unless Off applies or staff blocked the slot', async () => {
   const site = makeWebsite({ deliveryPreference: 'medium' });
   const slot = makeDirectSlot({ manualReviewStatus: 'approved', approvedRevision: 1 });
   const select = jest.fn(() => ({ from: () => ({ where: () => ({ for: async () => [makeNetworkSlot()] }) }) }));
   const tx = { select };
   await expect(supportsPaidNetworkSupply(tx, slot as any, site as any)).resolves.toBe(true);
   await expect(supportsPaidNetworkSupply(tx, { ...slot, slotDeliveryPreference: 'off' } as any, site as any)).resolves.toBe(false);
-  await expect(supportsPaidNetworkSupply(tx, { ...slot, approvedRevision: 2 } as any, site as any)).resolves.toBe(false);
+  await expect(supportsPaidNetworkSupply(tx, { ...slot, approvedRevision: 2 } as any, site as any)).resolves.toBe(true);
+  await expect(supportsPaidNetworkSupply(tx, { ...slot, manualReviewStatus: 'rejected' } as any, site as any)).resolves.toBe(false);
+  await expect(supportsPaidNetworkSupply(tx, { ...slot, slotType: 'hybrid', manualReviewStatus: 'rejected' } as any, site as any)).resolves.toBe(true);
+  await expect(supportsPaidNetworkSupply(tx, { ...slot, slotType: 'consideration' } as any, site as any)).resolves.toBe(false);
 });
 
 function makeWebsite(overrides: Record<string, any> = {}) {
@@ -77,81 +79,38 @@ function makeDirectSlot(overrides: Record<string, any> = {}) {
   };
 }
 
-describe('PLAN-0115: AdStation Direct Ad Slot Mandatory Dual LIVE Gating', () => {
+describe('PLAN-0115 / PLAN-0182: AdStation slot eligibility', () => {
   describe('Negative / Rejection Cases First', () => {
-    it('rejects LIVE eligibility when CrimFig Ad Network is not active on the same website even if manually approved', () => {
-      const website = makeWebsite();
-      const slot = makeDirectSlot({
-        manualReviewStatus: 'approved',
-        approvedRevision: 1,
-        policyRevision: 1,
-      });
-
-      const readiness = evaluateDirectSlotReadiness(slot, website, []);
-      expect(readiness.networkActiveOnWebsite).toBe(false);
-      expect(readiness.manualReviewApprovedOnCurrentRevision).toBe(true);
-      expect(readiness.liveEligible).toBe(false);
-      expect(readiness.displayStatus).toBe('Approved — Network Not Active');
-      expect(readiness.blockerReasons.length).toBeGreaterThan(0);
+    it('rejects sponsor ads when the website is not approved or staff blocked the slot', () => {
+      const pendingSite = evaluateDirectSlotReadiness(makeDirectSlot(), makeWebsite({ policyStatus: 'pending_approval' }));
+      expect(pendingSite).toMatchObject({ liveEligible: false, displayStatus: 'Website Approval Needed' });
+      expect(evaluateDirectSlotReadiness(makeDirectSlot(), makeWebsite({ isSuspended: true })).liveEligible).toBe(false);
+      const blocked = evaluateDirectSlotReadiness(
+        makeDirectSlot({ manualReviewStatus: 'rejected', reviewReason: 'Prohibited creative layout' }), makeWebsite());
+      expect(blocked).toMatchObject({ liveEligible: false, displayStatus: 'Rejected' });
+      expect(blocked.blockerReasons.join(' ')).toContain('Prohibited creative layout');
     });
 
-    it('rejects LIVE eligibility when CrimFig Ad Network is active only on a DIFFERENT website', () => {
-      const website = makeWebsite({ id: 'site-1' });
-      const otherSiteNetworkSlot = makeNetworkSlot({ websiteId: 'site-2' });
-      const directSlot = makeDirectSlot({
-        websiteId: 'site-1',
-        manualReviewStatus: 'approved',
-        approvedRevision: 1,
-      });
-
-      expect(isWebsiteNetworkOperational(website, [otherSiteNetworkSlot])).toBe(false);
-      const readiness = evaluateDirectSlotReadiness(directSlot, website, [otherSiteNetworkSlot]);
-      expect(readiness.liveEligible).toBe(false);
-      expect(readiness.displayStatus).toBe('Approved — Network Not Active');
+    it('does not count other websites, inactive, retired, uninstalled or Off slots as Network supply', () => {
+      const website = makeWebsite({ deliveryPreference: 'off' });
+      for (const patch of [{ websiteId: 'site-2' }, { isActive: false }, { retiredAt: new Date() }, { lifecycleStatus: 'testing' },
+        { installationStatus: 'missing' }, { slotType: 'hybrid' }, { slotType: 'hybrid', slotDeliveryPreference: 'off' }]) {
+        expect(hasNetworkSupply(website, [makeNetworkSlot(patch)])).toBe(false);
+      }
+      expect(hasNetworkSupply(website, [makeNetworkSlot()], 'net-slot-1')).toBe(false);
+      expect(hasNetworkSupply(website, [makeNetworkSlot({ slotType: 'hybrid', slotDeliveryPreference: 'low' })])).toBe(true);
     });
 
-    it('rejects LIVE eligibility when manual review is pending or rejected even if Ad Network is active', () => {
-      const website = makeWebsite();
-      const netSlot = makeNetworkSlot();
-
-      const pendingReadiness = evaluateDirectSlotReadiness(
-        makeDirectSlot({ manualReviewStatus: 'pending_review', approvedRevision: null }),
-        website,
-        [netSlot],
-      );
-      expect(pendingReadiness.liveEligible).toBe(false);
-      expect(pendingReadiness.displayStatus).toBe('Published — Pending Review');
-
-      const rejectedReadiness = evaluateDirectSlotReadiness(
-        makeDirectSlot({
-          manualReviewStatus: 'rejected',
-          approvedRevision: null,
-          reviewReason: 'Prohibited creative layout',
-        }),
-        website,
-        [netSlot],
-      );
-      expect(rejectedReadiness.liveEligible).toBe(false);
-      expect(rejectedReadiness.displayStatus).toBe('Rejected');
-      expect(rejectedReadiness.blockerReasons.join(' ')).toContain('Prohibited creative layout');
+    it('applies Low instead of Off when no other slot supplies the Network', () => {
+      const website = makeWebsite({ deliveryPreference: 'off' });
+      const slot = makeDirectSlot({ lifecycleStatus: 'active' });
+      expect(resolveNetworkDeliveryMode(slot, website, [])).toBe('low');
+      expect(resolveNetworkDeliveryMode(slot, website, [makeNetworkSlot()])).toBe('off');
+      expect(resolveNetworkDeliveryMode({ ...slot, slotType: 'hybrid', lifecycleStatus: 'testing' }, website, [makeNetworkSlot()])).toBe('low');
+      expect(resolveNetworkDeliveryMode({ ...slot, slotDeliveryPreference: 'full' }, website, [])).toBe('full');
     });
 
-    it('invalidates prior approval when material revision advances beyond approvedRevision', () => {
-      const website = makeWebsite();
-      const netSlot = makeNetworkSlot();
-      const editedSlot = makeDirectSlot({
-        policyRevision: 2,
-        manualReviewStatus: 'approved',
-        approvedRevision: 1,
-      });
-
-      const readiness = evaluateDirectSlotReadiness(editedSlot, website, [netSlot]);
-      expect(readiness.manualReviewApprovedOnCurrentRevision).toBe(false);
-      expect(readiness.liveEligible).toBe(false);
-      expect(readiness.displayStatus).toBe('Published — Pending Review');
-    });
-
-    it('blocks PublisherSlotsService.updateSlot from transitioning a direct slot to active without dual gating', async () => {
+    it('blocks PublisherSlotsService.updateSlot from transitioning a direct slot to active on an unapproved website', async () => {
       const slotRow = {
         id: 'direct-slot-1',
         promoterId: 'prom-1',
@@ -171,11 +130,10 @@ describe('PLAN-0115: AdStation Direct Ad Slot Mandatory Dual LIVE Gating', () =>
         installationStatus: 'unchecked',
         isConsiderationVerified: false,
       };
-      const websiteRow = makeWebsite();
-      const netSlot = makeNetworkSlot();
+      const websiteRow = makeWebsite({ policyStatus: 'pending_approval' });
 
       let updateCalled = false;
-      const selectQueue: any[] = [[slotRow], [websiteRow], [netSlot]];
+      const selectQueue: any[] = [[slotRow], [websiteRow]];
       const txMock: any = {
         execute: jest.fn().mockResolvedValue(undefined),
         select: jest.fn(() => ({
@@ -211,7 +169,7 @@ describe('PLAN-0115: AdStation Direct Ad Slot Mandatory Dual LIVE Gating', () =>
         lifecycleStatus: 'testing',
         manualReviewStatus: 'pending_review',
       });
-      const websiteRow = makeWebsite();
+      const websiteRow = makeWebsite({ policyStatus: 'pending_approval' });
       const selectQueue: any[] = [[campaignRow], [slotRow], [websiteRow], []];
       let insertCalled = false;
 
@@ -256,22 +214,12 @@ describe('PLAN-0115: AdStation Direct Ad Slot Mandatory Dual LIVE Gating', () =>
   });
 
   describe('Positive Cases', () => {
-    it('allows LIVE eligibility when same-website Ad Network is operational (even with 0 paid impressions) AND current revision is approved', () => {
-      const website = makeWebsite();
-      const netSlot = makeNetworkSlot({ slotType: 'consideration', isConsiderationVerified: true, installationStatus: 'unchecked' });
-      const directSlot = makeDirectSlot({
-        lifecycleStatus: 'active',
-        manualReviewStatus: 'approved',
-        approvedRevision: 3,
-        policyRevision: 3,
-      });
-
-      const readiness = evaluateDirectSlotReadiness(directSlot, website, [netSlot]);
-      expect(readiness.networkActiveOnWebsite).toBe(true);
-      expect(readiness.manualReviewApprovedOnCurrentRevision).toBe(true);
-      expect(readiness.liveEligible).toBe(true);
-      expect(readiness.displayStatus).toBe('Live');
-      expect(readiness.blockerReasons).toEqual([]);
+    it('allows sponsor ads on an approved website without a second slot or a slot review', () => {
+      for (const manualReviewStatus of ['not_submitted', 'pending_review', 'approved']) {
+        expect(evaluateDirectSlotReadiness(makeDirectSlot({ lifecycleStatus: 'active', manualReviewStatus }), makeWebsite()))
+          .toMatchObject({ liveEligible: true, displayStatus: 'Live', blockerReasons: [] });
+      }
+      expect(evaluateDirectSlotReadiness(makeDirectSlot(), makeWebsite()).displayStatus).toBe('Ready to Go Live');
     });
 
     it('AnalyticsService.getDashboardSummary uses authoritative net settled spend and separates validClicks from observed clicks', async () => {
@@ -325,7 +273,7 @@ describe('PLAN-0115: AdStation Direct Ad Slot Mandatory Dual LIVE Gating', () =>
 });
 
 
-test('PLAN0136 a Live Direct slot cannot fall into the Network auction or House fallback', async () => {
+test('PLAN0136 a Direct slot stays empty when the AdStation service is unavailable', async () => {
   const slot = makeDirectSlot({
     lifecycleStatus: 'active', manualReviewStatus: 'approved', approvedRevision: 1,
   });
@@ -335,8 +283,7 @@ test('PLAN0136 a Live Direct slot cannot fall into the Network auction or House 
     select: jest.fn()
       .mockReturnValueOnce({ from: () => ({ innerJoin: () => ({ innerJoin: () => ({
         where: () => ({ limit: async () => rows }),
-      }) }) }) })
-      .mockReturnValueOnce({ from: () => ({ where: async () => [makeNetworkSlot()] }) }),
+      }) }) }) }),
     update: jest.fn(),
     transaction: jest.fn(),
   };
@@ -352,7 +299,7 @@ test('PLAN0136 a Live Direct slot cannot fall into the Network auction or House 
 test.each(['off', 'low', 'full'])('public delivery handles a prepared Direct image in %s mode', async mode => {
   const slot = makeDirectSlot({
     lifecycleStatus: 'active', manualReviewStatus: 'approved', approvedRevision: 1,
-    format: 'general', slotDeliveryPreference: mode,
+    format: 'general', slotDeliveryPreference: mode, installationStatus: 'unchecked',
     allowedPresetIds: '["medium_rectangle"]',
   });
   const website = makeWebsite({ domain: 'publisher.example.test' });
@@ -376,10 +323,12 @@ test.each(['off', 'low', 'full'])('public delivery handles a prepared Direct ima
   const tokens = { assertConfigured: jest.fn(), generateDirectToken: jest.fn(() => 'direct_signed'), hashIp: () => 'unknown' };
   const risk = { assessSupplyRequestRisk: () => ({ trafficRiskStatus: 'normal' }) };
   const delivery = new DeliveryService(db as any, tokens as any, auction as any, risk as any, undefined, undefined, {} as any);
+  const house = jest.spyOn(delivery as any, 'serveHouseOrShadowAd').mockResolvedValue({ isHouseAd: true });
   const ad = await delivery.getAdForPlacement('cf-slot-direct-fixture', undefined, undefined, 'publisher.example.test',
     undefined, undefined, undefined, { containerWidth: 320 });
   if (mode === 'full') {
-    expect(ad).toBeNull();
+    expect(ad).toEqual({ isHouseAd: true });
+    expect(house).toHaveBeenCalledWith(expect.objectContaining({ fallbackReasonCode: 'SLOT_INSTALLATION_PENDING' }));
     expect(tokens.generateDirectToken).not.toHaveBeenCalled();
   } else {
     expect(ad).toMatchObject({ adType: 'image', imageUrl: asset.cdnUrl, width: 300, height: 250, ratingEligible: false });
