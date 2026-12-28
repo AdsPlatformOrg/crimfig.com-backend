@@ -1,4 +1,4 @@
-/* global require, process, console, __dirname, module */
+/* global require, process, console, __dirname, module, Buffer */
 /**
  * PLAN-0187/0188 operator command. It sets up who a person is, and which computer a reviewer signs with.
  * No running service uses it. Input JSON arrives on stdin; ids, keys and database addresses are never logged.

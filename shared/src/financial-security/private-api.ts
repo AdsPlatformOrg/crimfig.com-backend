@@ -1,7 +1,7 @@
 import { createPrivateKey, randomUUID, sign } from 'crypto';
 import { ChallengeItem, ChallengeProposal, challengeLifetime, proposalMessage } from './challenge-proposal';
 import { FinancialProof, PayoutTerms, verifyFinancialProof, WithdrawalBinding, withdrawalBatchDigest, withdrawalDigest } from './authorization';
-import { ExecutionRecord, IndependentWithdrawalExecutor, reviewState } from './executor';
+import { ExecutionRecord, IndependentWithdrawalExecutor, ReviewState, reviewState } from './executor';
 import { PostgresFinancialAuthority } from './postgres-authority';
 import { PrivateRequest, signPrivateResponse, verifyPrivateRequest } from './private-transport';
 import { FINANCIAL_SECURITY_POLICY as policy, withdrawalReleased } from './policy.config';
@@ -139,11 +139,11 @@ export class FinancialPrivateApi {
     if (!personId) throw new Error('Reviewer access required');
     const open = await this.quotes.waiting(), waiting = new Set(open);
     const { rows, total } = await this.store.transaction(async tx => {
-      const references = await tx.waiting(open, false), rows = [];
+      const references = await tx.waiting(open, false), rows: { record: ExecutionRecord; state: ReviewState }[] = [];
       for (const reference of references.slice(0, QUEUE_PAGE)) { const record = (await tx.load(reference))!; rows.push({ record, state: await reviewState(tx, record, Date.now()) }); }
       return { rows, total: references.length };
     });
-    const items = [];
+    const items: object[] = [];
     for (const { record, state } of rows) {
       const { binding } = record;
       let details: WithdrawalReviewDetails | null = null, reason = state.reason;
