@@ -446,8 +446,15 @@
     {
       "idx": 63,
       "version": "7",
-      "when": 1798450200000,
-      "tag": "0066_click_holds_and_visitor_limits",
+      "when": 1798453800000,
+      "tag": "0067_direct_deal_slots",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1798457400000,
+      "tag": "0068_click_holds_and_visitor_limits",
       "breakpoints": true
     }
   ]

@@ -2,10 +2,11 @@ import { Injectable, Inject, NotFoundException, BadRequestException, ConflictExc
 import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
-import { adstationSlots, adstationDirectCampaigns, adstationTermsAcceptances, adsMediaAssets, adsPromoters, adsPromoterWebsites } from '@crimfig/database/schema';
-import { and, eq, desc, or, sql } from 'drizzle-orm';
+import { adstationSlots, adstationDirectCampaigns, adstationDirectCampaignSlots, adstationTermsAcceptances, adsMediaAssets, adsPromoters, adsPromoterWebsites } from '@crimfig/database/schema';
+import { and, eq, desc, inArray, or, sql } from 'drizzle-orm';
 
 import { PublisherSlotsService } from '../publisher-inventory/publisher-slots.service';
+import { chosenSlotIds } from './deal-slots';
 import { evaluateDirectSlotReadiness } from './adstation-gating';
 import { canShowDirectAds, hasNetworkSupply, isNetworkDeliveryMode, type NetworkDeliveryMode } from './network-delivery-mode';
 import { eligibleImageSizes, type selectGeneralSlotImage } from '../uploads/image-ad-presets';
@@ -14,6 +15,8 @@ export type { CreateAdstationSlotDto, UpdateAdstationSlotDto } from '../publishe
 export interface CreateDirectCampaignDto {
   websiteId: string;
   slotId?: string;
+  /** Takes precedence over slotId. Neither means every AdStation slot. */
+  slotIds?: string[];
   clientName: string;
   campaignTitle: string;
   destinationUrl: string;
@@ -121,13 +124,16 @@ export class AdstationService extends PublisherSlotsService {
    */
   async getDirectCampaigns(promoterId: string, websiteId?: string) {
     const rows = await this.db
-      .select({ deal: adstationDirectCampaigns, asset: adsMediaAssets })
+      .select({ deal: adstationDirectCampaigns, asset: adsMediaAssets,
+        extraSlots: sql<string[]>`ARRAY(SELECT ${adstationDirectCampaignSlots.slotId} FROM ${adstationDirectCampaignSlots}
+          WHERE ${adstationDirectCampaignSlots.directCampaignId} = ${adstationDirectCampaigns.id})` })
       .from(adstationDirectCampaigns)
       .leftJoin(adsMediaAssets, eq(adsMediaAssets.id, adstationDirectCampaigns.mediaAssetId))
       .where(and(eq(adstationDirectCampaigns.promoterId, promoterId),
         websiteId ? eq(adstationDirectCampaigns.websiteId, websiteId) : undefined))
       .orderBy(desc(adstationDirectCampaigns.createdAt));
-    return rows.map(({ deal, asset }) => {
+    return rows.map(({ deal: row, asset, extraSlots }) => {
+      const deal = { ...row, slotIds: chosenSlotIds(row.slotId, extraSlots) };
       if (!asset || asset.status !== 'ready') return { ...deal, eligibleSizes: [] };
       const images = (asset.preparation as { renditions?: Parameters<typeof selectGeneralSlotImage>[0] } | null)?.renditions ??
         [{ url: asset.cdnUrl, width: asset.width ?? 0, height: asset.height ?? 0, bytes: asset.bytes }];
@@ -179,26 +185,28 @@ export class AdstationService extends PublisherSlotsService {
     const startsAt = dto.startsAt ?? previous?.startsAt ?? new Date();
     if (dto.endsAt && dto.endsAt <= startsAt) throw new BadRequestException('End date must be after the start date.');
 
-    if (dto.slotId) {
-      const [slot] = await tx
+    const slotIds = dto.slotIds ? [...new Set(dto.slotIds)] : dto.slotId ? [dto.slotId] : null;
+    if (slotIds) {
+      if (!slotIds.length) throw new BadRequestException('Choose at least one slot, or all AdStation slots.');
+      const slots = await tx
         .select()
         .from(adstationSlots)
         .where(
           and(
-            eq(adstationSlots.id, dto.slotId),
+            inArray(adstationSlots.id, slotIds),
             eq(adstationSlots.promoterId, promoterId),
             eq(adstationSlots.websiteId, dto.websiteId),
           ),
         )
-        .for('share').limit(1);
+        .orderBy(adstationSlots.id).for('share');
 
-      if (!slot) {
+      if (slots.length !== slotIds.length) {
         throw new NotFoundException('AdStation slot not found or unauthorized');
       }
 
-      if (slot.retiredAt) throw new ForbiddenException('Retired slots cannot accept direct deals.');
+      if (slots.some(slot => slot.retiredAt)) throw new ForbiddenException('Retired slots cannot accept direct deals.');
 
-      if (slot.isConsiderationSlot || slot.slotType === 'consideration') {
+      if (slots.some(slot => slot.isConsiderationSlot || slot.slotType === 'consideration')) {
         throw new BadRequestException(
           'Direct deals cannot be assigned to a Consideration Slot. Consideration slots serve exclusively CrimFig network ads.',
         );
@@ -211,7 +219,7 @@ export class AdstationService extends PublisherSlotsService {
       const websiteSlots = await tx.select().from(adstationSlots)
         .where(and(eq(adstationSlots.websiteId, website.id), eq(adstationSlots.promoterId, promoterId)))
         .for('share');
-      const liveDirectSlot = websiteSlots.some(slot => (!dto.slotId || slot.id === dto.slotId) &&
+      const liveDirectSlot = websiteSlots.some(slot => (!slotIds || slotIds.includes(slot.id)) &&
         canShowDirectAds(slot.slotType) && slot.isActive && !slot.retiredAt &&
         evaluateDirectSlotReadiness(slot, website).displayStatus === 'Live');
       if (!liveDirectSlot) throw new ForbiddenException('Turn on AdStation for a live slot to publish this ad.');
@@ -240,7 +248,7 @@ export class AdstationService extends PublisherSlotsService {
     const values = {
         promoterId,
         websiteId: dto.websiteId,
-        slotId: dto.slotId || null,
+        slotId: slotIds?.[0] ?? null,
         clientName: dto.clientName,
         campaignTitle: dto.campaignTitle,
         destinationUrl: dto.destinationUrl,
@@ -260,8 +268,14 @@ export class AdstationService extends PublisherSlotsService {
       ? await tx.update(adstationDirectCampaigns).set({ ...values, updatedAt: new Date() })
         .where(eq(adstationDirectCampaigns.id, previous.id)).returning()
       : await tx.insert(adstationDirectCampaigns).values(values).returning();
+    if (previous) {
+      await tx.delete(adstationDirectCampaignSlots).where(eq(adstationDirectCampaignSlots.directCampaignId, previous.id));
+    }
+    if (slotIds && slotIds.length > 1) {
+      await tx.insert(adstationDirectCampaignSlots).values(slotIds.map(slotId => ({ directCampaignId: campaign.id, slotId })));
+    }
 
-    return campaign;
+    return { ...campaign, slotIds };
     });
   }
 

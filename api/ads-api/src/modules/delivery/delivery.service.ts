@@ -17,6 +17,7 @@ import { paidDeliveryReadiness } from './paid-delivery-policy';
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
 import { AdstationService } from '../adstation/adstation.service';
 import { canShowDirectAds, resolveNetworkDeliveryMode, shouldTryNetwork } from '../adstation/network-delivery-mode';
+import { dealRunsInSlot } from '../adstation/deal-slots';
 import { selectImageRendition } from '../uploads/prepared-image';
 import { resolvedSchedule, scheduleMatches } from '../campaigns/daily-schedule';
 import {
@@ -221,7 +222,7 @@ export class DeliveryService {
       .where(and(
         eq(adstationDirectCampaigns.websiteId, slot.websiteId),
         eq(adstationDirectCampaigns.promoterId, promoter.id),
-        or(eq(adstationDirectCampaigns.slotId, slot.id), isNull(adstationDirectCampaigns.slotId)),
+        dealRunsInSlot(slot.id),
         eq(adstationDirectCampaigns.status, 'active'),
         lte(adstationDirectCampaigns.startsAt, now),
         or(isNull(adstationDirectCampaigns.endsAt), gt(adstationDirectCampaigns.endsAt, now)),
@@ -277,7 +278,7 @@ export class DeliveryService {
         eq(adstationDirectCampaigns.promoterId, payload.promoterId),
         eq(adstationDirectCampaigns.mediaAssetId, payload.creativeId),
         eq(adstationDirectCampaigns.status, 'active'),
-        or(eq(adstationDirectCampaigns.slotId, payload.placementId), isNull(adstationDirectCampaigns.slotId)),
+        dealRunsInSlot(payload.placementId),
       )).limit(1);
     const deal = campaign?.adstation_direct_campaigns;
     const destination = deal && this.directDestination(deal.destinationUrl);

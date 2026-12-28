@@ -10,6 +10,7 @@ import { and, eq, desc, gte, sql, or } from 'drizzle-orm';
 import * as crypto from 'crypto';
 import { normalizeSlotPresetPolicy, CURRENT_IMAGE_PRESETS_POLICY_VERSION } from '../uploads/image-ad-presets';
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
+import { dealRunsInSlot } from '../adstation/deal-slots';
 import { countDirectRenders, lifecycleAfterInstallationCheck } from './installation-evidence';
 import { canShowDirectAds, effectiveNetworkDeliveryMode, hasNetworkSupply, isNetworkDeliveryMode, resolveNetworkDeliveryMode } from '../adstation/network-delivery-mode';
 
@@ -49,12 +50,12 @@ function validateDirectDeliveryMode(mode: unknown) {
 
 /** Website-wide deals run in every AdStation slot, so the last such slot cannot be removed under them. */
 async function assertNoDirectCommitments(tx: any, slot: typeof adstationSlots.$inferSelect) {
-  const deals = await tx.select({ slotId: schema.adstationDirectCampaigns.slotId }).from(schema.adstationDirectCampaigns)
-    .where(and(eq(schema.adstationDirectCampaigns.websiteId, slot.websiteId), eq(schema.adstationDirectCampaigns.status, 'active')));
-  if (deals.some((deal: { slotId: string | null }) => deal.slotId === slot.id)) {
+  const deals: { slotId: string | null }[] = await tx.select({ slotId: schema.adstationDirectCampaigns.slotId }).from(schema.adstationDirectCampaigns)
+    .where(and(eq(schema.adstationDirectCampaigns.websiteId, slot.websiteId), eq(schema.adstationDirectCampaigns.status, 'active'), dealRunsInSlot(slot.id)));
+  if (deals.some(deal => deal.slotId !== null)) {
     throw new ConflictException('Pause or move the active sponsor deals in this slot first.');
   }
-  if (!canShowDirectAds(slot.slotType) || !deals.some((deal: { slotId: string | null }) => deal.slotId === null)) return;
+  if (!canShowDirectAds(slot.slotType) || !deals.length) return;
   const siblings: (typeof adstationSlots.$inferSelect)[] = await tx.select().from(adstationSlots).where(eq(adstationSlots.websiteId, slot.websiteId));
   if (!siblings.some(item => item.id !== slot.id && !item.retiredAt && item.isActive && item.lifecycleStatus === 'active' && canShowDirectAds(item.slotType))) {
     throw new ConflictException('Pause the sponsor deals that run in all slots first. This is the last AdStation slot on the website.');
