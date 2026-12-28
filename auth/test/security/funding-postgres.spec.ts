@@ -47,6 +47,7 @@ import { Module, ValidationPipe } from '@nestjs/common';
 import { NestFactory, Reflector } from '@nestjs/core';
 import { AdstationController } from '../../../api/ads-api/src/modules/adstation/adstation.controller';
 import { AdstationService } from '../../../api/ads-api/src/modules/adstation/adstation.service';
+import { UploadsService } from '../../../api/ads-api/src/modules/uploads/uploads.service';
 import { SetupChecksService } from '../../../api/ads-api/src/modules/adstation/setup-checks.service';
 import { AdsAccessGuard } from '../../../api/ads-api/src/modules/security/ads-access.guard';
 import { AdsStaffGrants } from '../../../api/ads-api/src/modules/security/ads-staff-grants';
@@ -696,6 +697,51 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       expect(after['On schedule']).toBeGreaterThan(0);
     } finally { process.env = prior; }
   }, 60000);
+
+  test('PLAN0183 a visitor can load a sponsor image only while its deal is running', async () => {
+    const f = await plan0182Site();
+    const slot = await f.addSlot('shared', { slotType: 'hybrid' });
+    const deal = await f.addDeal(slot.id);
+    const [main] = await db.select().from(schema.adsMediaAssets).where(eq(schema.adsMediaAssets.id, deal.mediaAssetId!));
+    const preparation = { renditions: [{ assetId: main.id, url: '/api/v1/uploads/media/' + main.storageKey }] };
+    await db.update(schema.adsMediaAssets).set({ preparation }).where(eq(schema.adsMediaAssets.id, main.id));
+    const addAsset = async (patch: Record<string, unknown>) => (await db.insert(schema.adsMediaAssets).values({
+      ownerId: owner, storageKey: 'plan0183-' + randomUUID(), cdnUrl: 'https://cdn.example.test/' + randomUUID(), mimeType: 'image/webp', width: 300, height: 250, bytes: 2000,
+      sha256: randomUUID().replace(/-/g, '').repeat(2), status: 'ready', ...patch,
+    } as any).returning())[0];
+    const compact = await addAsset({ preparation });
+    const unused = await addAsset({});
+    const stranger = (await pool.query("insert into users(id,email,status) values($1,$2,'ACTIVE') returning id", [randomUUID(), randomUUID() + '@example.test'])).rows[0];
+    const foreign = await addAsset({ ownerId: stranger.id, preparation });
+    const storage = { isConfigured: () => true, statObject: async () => ({ bytes: 2000 }),
+      getObjectStream: async () => ({ stream: null, contentType: 'image/webp', contentLength: 2000, totalSize: 2000 }) };
+    const uploads = new UploadsService(db, {} as any, {} as any, storage as any);
+    const visible = (asset: { storageKey: string }) => uploads.getMediaStream(asset.storageKey).then(() => true, (error: any) => {
+      if (error?.getStatus?.() !== 404) throw error;
+      return false;
+    });
+    const both = async () => [await visible(main), await visible(compact)];
+    const update = (patch: Record<string, unknown>) => db.update(schema.adstationDirectCampaigns).set(patch)
+      .where(eq(schema.adstationDirectCampaigns.id, deal.id));
+    const day = 86400000;
+
+    expect(await both()).toEqual([true, true]);
+    expect([await visible(unused), await visible(foreign)]).toEqual([false, false]);
+    // An ad served just before its target was met still needs its image.
+    await update({ targetImpressions: 10, deliveredImpressions: 10 });
+    expect(await both()).toEqual([true, true]);
+    for (const status of ['paused', 'archived', 'completed'].filter(value =>
+      (schema.adstationDirectCampaignStatusEnum.enumValues as readonly string[]).includes(value))) {
+      await update({ status });
+      expect([status, ...await both()]).toEqual([status, false, false]);
+    }
+    await update({ status: 'active', startsAt: new Date(Date.now() - 2 * day), endsAt: new Date(Date.now() - day) });
+    expect(await both()).toEqual([false, false]);
+    await update({ startsAt: new Date(Date.now() + day), endsAt: null });
+    expect(await both()).toEqual([false, false]);
+    await update({ startsAt: new Date(Date.now() - day) });
+    expect(await both()).toEqual([true, true]);
+  }, 30000);
 
   test('PLAN0183 many older ads that do not fit cannot hide a newer one that does', async () => {
     const prior = { ...process.env }; Object.assign(process.env, plan0182Env);
