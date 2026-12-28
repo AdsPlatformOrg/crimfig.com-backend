@@ -176,6 +176,7 @@ describe('AuthService', () => {
     it('rejects profile lookups and avatar updates when user does not exist', async () => {
       mockDb.select = jest.fn().mockReturnValue({
         from: jest.fn().mockReturnValue({
+          leftJoin: jest.fn().mockReturnThis(),
           where: jest.fn().mockReturnValue({
             limit: jest.fn().mockResolvedValue([]),
           }),
@@ -200,6 +201,7 @@ describe('AuthService', () => {
 
       mockDb.select = jest.fn().mockReturnValue({
         from: jest.fn().mockReturnValue({
+          leftJoin: jest.fn().mockReturnThis(),
           where: jest.fn().mockReturnValue({
             limit: jest.fn().mockResolvedValue([{
               id: 'usr_new',
@@ -222,6 +224,7 @@ describe('AuthService', () => {
     it('preserves saved retired ninja selections in getProfile while blocking re-selection', async () => {
       mockDb.select = jest.fn().mockReturnValue({
         from: jest.fn().mockReturnValue({
+          leftJoin: jest.fn().mockReturnThis(),
           where: jest.fn().mockReturnValue({
             limit: jest.fn().mockResolvedValue([{
               id: 'usr_legacy',
