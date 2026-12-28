@@ -70,6 +70,10 @@ describe('AdStation Security & Zero Commission Invariants (PLAN-0018)', () => {
 
   test('website mode supports both endpoints of the range and rejects invalid values', async () => {
     await expect(adstationService.updateDeliveryPreference('promoter-1', 'web-1', 'off'))
+      .rejects.toThrow('Choose Low instead');
+    expect(mockDb.update).not.toHaveBeenCalled();
+    savedRows = [{ id: 'network-1', websiteId: 'web-1', slotType: 'network', lifecycleStatus: 'active', isActive: true, installationStatus: 'verified' }];
+    await expect(adstationService.updateDeliveryPreference('promoter-1', 'web-1', 'off'))
       .resolves.toMatchObject({ deliveryPreference: 'off' });
     await expect(adstationService.updateDeliveryPreference('promoter-1', 'web-1', 'full'))
       .resolves.toMatchObject({ deliveryPreference: 'full' });
@@ -79,18 +83,26 @@ describe('AdStation Security & Zero Commission Invariants (PLAN-0018)', () => {
   });
 
   test('Direct slot mode changes and inheritance preserve current approval', async () => {
-    savedRows = [{
-      id: 'slot-1', slotType: 'direct', slotDeliveryPreference: 'low',
+    // The mock answers every select with these rows, so slot-1 also stands in for its website.
+    const slot = {
+      id: 'slot-1', websiteId: 'slot-1', slotType: 'direct', slotDeliveryPreference: 'low',
       lifecycleStatus: 'active', isActive: true, manualReviewStatus: 'approved',
       approvedRevision: 4, policyRevision: 4, updatedAt: new Date(),
-    }];
+    };
+    savedRows = [slot];
     const slots = new PublisherSlotsService(mockDb);
+    await expect(slots.updateSlot('promoter-1', 'slot-1', { slotDeliveryPreference: 'off' }))
+      .rejects.toThrow('Choose Low instead');
+    expect(mockDb.update).not.toHaveBeenCalled();
+    savedRows = [slot, { id: 'network-1', websiteId: 'slot-1', slotType: 'network', lifecycleStatus: 'active', isActive: true, installationStatus: 'verified' }];
     for (const mode of ['off', 'full', null]) {
-      await expect(slots.updateSlot('promoter-1', 'slot-1', { slotDeliveryPreference: mode }))
-        .resolves.toMatchObject({
-          slotDeliveryPreference: mode, lifecycleStatus: 'active', isActive: true,
-          manualReviewStatus: 'approved', approvedRevision: 4, policyRevision: 4,
-        });
+      // The mock returns only the written values. An owner edit must not write the staff decision.
+      const written = await slots.updateSlot('promoter-1', 'slot-1', { slotDeliveryPreference: mode });
+      expect(written).toMatchObject({
+        slotDeliveryPreference: mode, lifecycleStatus: 'active', isActive: true, policyRevision: 4,
+      });
+      expect(written).not.toHaveProperty('manualReviewStatus');
+      expect(written).not.toHaveProperty('approvedRevision');
     }
     await expect(slots.updateSlot('promoter-1', 'slot-1', { slotDeliveryPreference: 'invalid' }))
       .rejects.toThrow('Choose Inherit');

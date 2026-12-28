@@ -7,7 +7,7 @@ import { and, eq, desc, or, sql } from 'drizzle-orm';
 
 import { PublisherSlotsService } from '../publisher-inventory/publisher-slots.service';
 import { evaluateDirectSlotReadiness } from './adstation-gating';
-import { isNetworkDeliveryMode, type NetworkDeliveryMode } from './network-delivery-mode';
+import { canShowDirectAds, hasNetworkSupply, isNetworkDeliveryMode, type NetworkDeliveryMode } from './network-delivery-mode';
 import { APPROVED_IMAGE_AD_PRESETS, selectGeneralSlotImage } from '../uploads/image-ad-presets';
 export type { CreateAdstationSlotDto, UpdateAdstationSlotDto } from '../publisher-inventory/publisher-slots.service';
 
@@ -84,6 +84,13 @@ export class AdstationService extends PublisherSlotsService {
   ) {
     if (!isNetworkDeliveryMode(preference)) {
       throw new BadRequestException('Choose Off, Low, Medium, High, or Full.');
+    }
+    if (preference === 'off') {
+      const slots = await this.db.select().from(adstationSlots)
+        .where(and(eq(adstationSlots.websiteId, websiteId), eq(adstationSlots.promoterId, promoterId)));
+      if (!hasNetworkSupply({ id: websiteId, deliveryPreference: 'off' }, slots)) {
+        throw new ConflictException('Network ads can be turned off only when another active slot on this website shows them. Choose Low instead.');
+      }
     }
     const [updated] = await this.db
       .update(adsPromoterWebsites)
@@ -208,9 +215,9 @@ export class AdstationService extends PublisherSlotsService {
         .where(and(eq(adstationSlots.websiteId, website.id), eq(adstationSlots.promoterId, promoterId)))
         .for('share');
       const liveDirectSlot = websiteSlots.some(slot => (!dto.slotId || slot.id === dto.slotId) &&
-        slot.slotType === 'direct' && slot.isActive && !slot.retiredAt &&
-        evaluateDirectSlotReadiness(slot, website, websiteSlots).displayStatus === 'Live');
-      if (!liveDirectSlot) throw new ForbiddenException('A live Direct slot is required to publish this ad.');
+        canShowDirectAds(slot.slotType) && slot.isActive && !slot.retiredAt &&
+        evaluateDirectSlotReadiness(slot, website).displayStatus === 'Live');
+      if (!liveDirectSlot) throw new ForbiddenException('Turn on AdStation for a live slot to publish this ad.');
       try {
         const destination = new URL(dto.destinationUrl);
         if (!['http:', 'https:'].includes(destination.protocol) || destination.username || destination.password) {
@@ -392,19 +399,15 @@ export class AdstationService extends PublisherSlotsService {
         .where(eq(adsPromoterWebsites.id, slot.websiteId))
         .for('share')
         .limit(1);
-      const websiteSlots = await tx
-        .select()
-        .from(adstationSlots)
-        .where(eq(adstationSlots.websiteId, slot.websiteId));
+      if (slot.manualReviewStatus === 'rejected') {
+        throw new ForbiddenException('Crimfig staff blocked sponsor ads in this slot. Contact support to request a review.');
+      }
 
       const nextLifecycle = slot.lifecycleStatus === 'draft' ? 'testing' : slot.lifecycleStatus;
       const [updated] = await tx
         .update(adstationSlots)
         .set({
           lifecycleStatus: nextLifecycle,
-          manualReviewStatus: 'pending_review',
-          approvedRevision: null,
-          reviewReason: null,
           isActive: nextLifecycle !== 'paused' && nextLifecycle !== 'disabled',
           updatedAt: new Date(),
         })
@@ -413,7 +416,7 @@ export class AdstationService extends PublisherSlotsService {
 
       return {
         ...updated,
-        adstationReadiness: evaluateDirectSlotReadiness(updated, website, websiteSlots),
+        adstationReadiness: evaluateDirectSlotReadiness(updated, website),
       };
     });
   }
@@ -465,17 +468,13 @@ export class AdstationService extends PublisherSlotsService {
       if (!slot) {
         throw new NotFoundException('AdStation slot not found for website');
       }
-      if (slot.slotType === 'direct') {
+      if (canShowDirectAds(slot.slotType)) {
         const [website] = await this.db
           .select()
           .from(adsPromoterWebsites)
           .where(eq(adsPromoterWebsites.id, dto.websiteId))
           .limit(1);
-        const websiteSlots = await this.db
-          .select()
-          .from(adstationSlots)
-          .where(eq(adstationSlots.websiteId, dto.websiteId));
-        const readiness = evaluateDirectSlotReadiness(slot, website, websiteSlots);
+        const readiness = evaluateDirectSlotReadiness(slot, website);
         if (slot.lifecycleStatus !== 'active' || !readiness.liveEligible) {
           throw new ForbiddenException(
             `Direct Ad Slot is not eligible for live delivery: ${readiness.blockerReasons.join(' ')}`,

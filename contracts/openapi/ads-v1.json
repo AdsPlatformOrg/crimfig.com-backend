@@ -10307,6 +10307,10 @@
       },
       "ManagedUpdateSlotDto": {
         "properties": {
+          "adstationEnabled": {
+            "nullable": true,
+            "type": "boolean"
+          },
           "allowedPresetIds": {
             "items": {
               "type": "string"
@@ -10342,6 +10346,17 @@
           },
           "requestId": {
             "format": "uuid",
+            "type": "string"
+          },
+          "slotDeliveryPreference": {
+            "enum": [
+              "off",
+              "low",
+              "medium",
+              "high",
+              "full"
+            ],
+            "nullable": true,
             "type": "string"
           },
           "width": {

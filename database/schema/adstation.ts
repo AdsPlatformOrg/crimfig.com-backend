@@ -9,7 +9,7 @@ import { adsMediaAssets } from './ads_serves_and_assets';
  *   consideration -> Dedicated 100% to CrimFig network ads (Mandatory for AdStation access). NEVER serves direct deals.
  *   direct        -> Website owner's direct client ads (100% revenue to site owner; 0% CrimFig commission).
  *   network       -> Extra monetized website ad slots on the domain (55% publisher / 30% CF / 15% dynamic pool).
- *   hybrid        -> Co-existence slot allocated via account delivery preference (High/Medium/Low).
+ *   hybrid        -> Network slot whose owner turned AdStation on: sponsor and Network ads share it (PLAN-0182).
  */
 export const adstationSlotTypeEnum = pgEnum('adstation_slot_type', [
   'consideration',

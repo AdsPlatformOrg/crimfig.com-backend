@@ -6,6 +6,8 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
 import { adstationSlots, adsPromoterWebsites, adsServes, adsInteractions, adsAuctionDecisions, adsSupplyStateHistory } from '@crimfig/database/schema';
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
+import { canShowDirectAds } from '../adstation/network-delivery-mode';
+import { countDirectRenders, lifecycleAfterInstallationCheck } from '../publisher-inventory/installation-evidence';
 import { and, eq, asc, desc, gte, sql, or, ilike, inArray } from 'drizzle-orm';
 
 
@@ -550,22 +552,15 @@ export class AdsOperationsService {
       const totalRenders =
         (interactionStats?.renderCount || 0) +
         (interactionStats?.impressionCount || 0);
-      const isInstalled = totalServes > 0 && totalRenders > 0;
+      const directRenders = canShowDirectAds(slot.slotType)
+      ? await countDirectRenders(tx, slot.id, new Date(Date.now() - 24 * 60 * 60 * 1000)) : 0;
+    const isInstalled = (totalServes > 0 && totalRenders > 0) || directRenders > 0;
 
       const nextInstallationStatus = isInstalled ? 'verified' : 'missing';
-      const nextLifecycleStatus =
-        slot.lifecycleStatus === 'suspended' ||
-        slot.lifecycleStatus === 'paused' ||
-        slot.lifecycleStatus === 'disabled'
-          ? slot.lifecycleStatus
-          : isInstalled
-            ? website.policyStatus === 'approved'
-              ? 'active'
-              : 'testing'
-            : 'testing';
+      const nextLifecycleStatus = lifecycleAfterInstallationCheck(slot, website.policyStatus, isInstalled);
 
       const diagnostic = isInstalled
-        ? `Verified embed activity on ${website.domain}: ${totalServes} ad serve(s), ${totalRenders} render/impression beacon(s).`
+        ? `Verified embed activity on ${website.domain}: ${totalServes + directRenders} ad serve(s), ${totalRenders + directRenders} render/impression beacon(s).`
         : totalServes > 0
           ? `Ad requests detected on ${website.domain}, but no render receipt has been received. Check delivery errors and load the publisher page again.`
           : `No ad requests received yet for slot tag "${slot.slotTagId}" on https://${website.domain}. Ensure the slot snippet is embedded and traffic is loading the page.`;
@@ -671,11 +666,7 @@ export class AdsOperationsService {
           throw new ForbiddenException('Cannot activate slot: Parent website is suspended.');
         }
         if (slot.slotType === 'direct') {
-          const websiteSlots = await tx
-            .select()
-            .from(adstationSlots)
-            .where(eq(adstationSlots.websiteId, slot.websiteId));
-          const readiness = evaluateDirectSlotReadiness(slot, website, websiteSlots);
+          const readiness = evaluateDirectSlotReadiness(slot, website);
           if (!readiness.liveEligible) {
             throw new BadRequestException(
               `Cannot activate direct ad slot: ${readiness.blockerReasons.join(' ')}`,
@@ -746,8 +737,8 @@ export class AdsOperationsService {
         throw new NotFoundException('AdStation slot not found');
       }
 
-      if (slot.slotType !== 'direct') {
-        throw new BadRequestException('Direct slot review applies only to slots with slotType "direct".');
+      if (!canShowDirectAds(slot.slotType)) {
+        throw new BadRequestException('This decision applies only to slots that can show sponsor ads.');
       }
       if(slot.retiredAt)throw new BadRequestException('Retired slots cannot be reviewed or resumed.');
 
@@ -759,7 +750,8 @@ export class AdsOperationsService {
         .limit(1);
 
       const nextLifecycle =
-        decision === 'rejected' && slot.lifecycleStatus === 'active'
+        // A shared slot keeps showing Network ads when its sponsor ads are blocked.
+        decision === 'rejected' && slot.slotType === 'direct' && slot.lifecycleStatus === 'active'
           ? 'testing'
           : slot.lifecycleStatus;
 
@@ -788,15 +780,10 @@ export class AdsOperationsService {
         reason: `Revision ${slot.policyRevision} ${decision}: ${reason.trim()}`,
       });
 
-      const websiteSlots = await tx
-        .select()
-        .from(adstationSlots)
-        .where(eq(adstationSlots.websiteId, slot.websiteId));
-
       return {
         message: `Direct ad slot revision ${slot.policyRevision} marked as ${decision}.`,
         slot: updatedSlot,
-        adstationReadiness: evaluateDirectSlotReadiness(updatedSlot, website, websiteSlots),
+        adstationReadiness: evaluateDirectSlotReadiness(updatedSlot, website),
       };
     });
   }

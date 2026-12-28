@@ -24,7 +24,7 @@ export const milestoneDefinitions: MilestoneDefinition[] = [
     requiresTenureMonths: 0,
     requiresCleanCompliance: false,
     isPrestige: false,
-    requirement: 'Reach $5.00 in post-launch cumulative cleared cash advertising spend across eligible approved campaigns.',
+    requirement: 'Reach $5.00 in verified cash spend on eligible campaigns since launch.',
   },
   {
     tier: 'A2_CONSISTENT',
@@ -35,7 +35,7 @@ export const milestoneDefinitions: MilestoneDefinition[] = [
     requiresTenureMonths: 0,
     requiresCleanCompliance: false,
     isPrestige: false,
-    requirement: 'Reach $100.00 in post-launch cumulative cleared cash advertising spend across eligible approved campaigns.',
+    requirement: 'Reach $100.00 in verified cash spend on eligible campaigns since launch.',
   },
   {
     tier: 'A3_GROWTH',
@@ -46,7 +46,7 @@ export const milestoneDefinitions: MilestoneDefinition[] = [
     requiresTenureMonths: 0,
     requiresCleanCompliance: false,
     isPrestige: false,
-    requirement: 'Reach $500.00 in post-launch cumulative cleared cash advertising spend across eligible approved campaigns.',
+    requirement: 'Reach $500.00 in verified cash spend on eligible campaigns since launch.',
   },
   {
     tier: 'A4_TRUSTED',
@@ -57,7 +57,7 @@ export const milestoneDefinitions: MilestoneDefinition[] = [
     requiresTenureMonths: 12,
     requiresCleanCompliance: true,
     isPrestige: false,
-    requirement: 'Reach $2,500.00 in post-launch cumulative cleared cash spend with at least 12 calendar months account tenure and a clean compliance record.',
+    requirement: 'Reach $2,500.00 in verified cash spend since launch. Your account must be at least 12 months old and have a clean compliance record.',
   },
   {
     tier: 'PRESTIGE_100',
@@ -68,7 +68,7 @@ export const milestoneDefinitions: MilestoneDefinition[] = [
     requiresTenureMonths: 0,
     requiresCleanCompliance: true,
     isPrestige: true,
-    requirement: 'Reach $10,000.00 in post-launch cumulative cleared cash spend with a clean compliance record. Permanent badge, once per lifetime.',
+    requirement: 'Reach $10,000.00 in verified cash spend since launch and keep a clean compliance record.',
   },
   {
     tier: 'PRESTIGE_1000',
@@ -79,7 +79,7 @@ export const milestoneDefinitions: MilestoneDefinition[] = [
     requiresTenureMonths: 0,
     requiresCleanCompliance: true,
     isPrestige: true,
-    requirement: 'Reach $100,000.00 in post-launch cumulative cleared cash spend with a clean compliance record. Permanent badge, once per lifetime.',
+    requirement: 'Reach $100,000.00 in verified cash spend since launch and keep a clean compliance record.',
   },
   {
     tier: 'PRESTIGE_10000',
@@ -90,7 +90,7 @@ export const milestoneDefinitions: MilestoneDefinition[] = [
     requiresTenureMonths: 0,
     requiresCleanCompliance: true,
     isPrestige: true,
-    requirement: 'Reach $1,000,000.00 in post-launch cumulative cleared cash spend with a clean compliance record. Permanent badge, once per lifetime.',
+    requirement: 'Reach $1,000,000.00 in verified cash spend since launch and keep a clean compliance record.',
   },
 ];
 

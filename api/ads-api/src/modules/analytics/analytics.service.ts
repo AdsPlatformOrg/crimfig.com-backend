@@ -328,7 +328,7 @@ export class AnalyticsService {
         activeSlotsCount: slots.filter(
           (s) => s.slotType !== 'direct' && s.isActive && s.lifecycleStatus === 'active',
         ).length,
-        directSlotsCount: slots.filter((s) => s.slotType === 'direct').length,
+        directSlotsCount: slots.filter((s) => s.slotType === 'direct' || s.slotType === 'hybrid').length,
       },
       timeseries,
     };

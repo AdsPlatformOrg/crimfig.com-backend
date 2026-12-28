@@ -16,7 +16,7 @@ import { currentApproval } from '../campaigns/campaign-workflow';
 import { paidDeliveryReadiness } from './paid-delivery-policy';
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
 import { AdstationService } from '../adstation/adstation.service';
-import { effectiveNetworkDeliveryMode, shouldTryNetwork } from '../adstation/network-delivery-mode';
+import { canShowDirectAds, resolveNetworkDeliveryMode, shouldTryNetwork } from '../adstation/network-delivery-mode';
 import { selectImageRendition } from '../uploads/prepared-image';
 import { resolvedSchedule, scheduleMatches } from '../campaigns/daily-schedule';
 import {
@@ -263,7 +263,7 @@ export class DeliveryService {
         eq(adstationSlots.id, payload.placementId),
         eq(adstationSlots.websiteId, adstationDirectCampaigns.websiteId),
         eq(adstationSlots.promoterId, payload.promoterId),
-        eq(adstationSlots.slotType, 'direct'),
+        inArray(adstationSlots.slotType, ['direct', 'hybrid']),
         eq(adstationSlots.isActive, true),
         eq(adstationSlots.lifecycleStatus, 'active'),
         isNull(adstationSlots.retiredAt),
@@ -1898,17 +1898,11 @@ export class DeliveryService {
           );
         }
 
+        const directCapable = canShowDirectAds(canonicalSlot.slotType);
+        const directReadiness = directCapable ? evaluateDirectSlotReadiness(canonicalSlot, canonicalWebsite) : null;
         if (canonicalSlot.slotType === 'direct') {
-          const websiteSlots = await this.db
-            .select()
-            .from(adstationSlots)
-            .where(eq(adstationSlots.websiteId, canonicalWebsite.id));
-          const readiness = evaluateDirectSlotReadiness(
-            canonicalSlot,
-            canonicalWebsite,
-            websiteSlots,
-          );
-          if (canonicalSlot.lifecycleStatus !== 'active' || canonicalSlot.retiredAt || !readiness.liveEligible) {
+          const readiness = directReadiness!;
+          if (canonicalSlot.retiredAt || !readiness.liveEligible) {
             throw new ForbiddenException(
               `Direct Ad Slot "${canonicalSlot.slotTagId}" is not eligible for live delivery: ${readiness.blockerReasons.join(' ')}`,
             );
@@ -1955,20 +1949,26 @@ export class DeliveryService {
           ),
         });
 
-        if (canonicalSlot.slotType === 'direct') {
-          const mode = effectiveNetworkDeliveryMode(canonicalSlot.slotDeliveryPreference, canonicalWebsite.deliveryPreference);
-          if (restricted || riskAssessment.trafficRiskStatus !== 'normal') return null;
-          const direct = mode === 'full' ? null : await withinDeliveryBudget(
+        const trafficBlocked = restricted || riskAssessment.trafficRiskStatus !== 'normal';
+        if (canonicalSlot.slotType === 'direct' && trafficBlocked) return null;
+        if (directCapable && !trafficBlocked) {
+          const websiteSlots = await this.db.select().from(adstationSlots)
+            .where(eq(adstationSlots.websiteId, canonicalWebsite.id));
+          const mode = resolveNetworkDeliveryMode(canonicalSlot, canonicalWebsite, websiteSlots);
+          const directAllowed = Boolean(this.adstation) && mode !== 'full' && canonicalSlot.lifecycleStatus === 'active' &&
+            !canonicalSlot.retiredAt && directReadiness!.liveEligible;
+          // A failed sponsor lookup must not stop Network ads.
+          const direct = !directAllowed ? null : await withinDeliveryBudget(
             this.serveDirectAd(canonicalSlot, canonicalPromoter, containerWidth, clientIp),
             Math.min(serverDeadline, Date.now() + DELIVERY_RUNTIME.candidateMs),
             'direct_candidate_fetch',
-          );
+          ).catch((error: unknown) => {
+            this.logger.warn(`Sponsor ad lookup failed for slot ${canonicalSlot!.id}: ${error instanceof Error ? error.name : 'UNKNOWN'}`);
+            return null;
+          });
           directFallback = direct?.ad;
           const bucket = Math.floor(parseInt(requestId.slice(0, 8), 16) / 0x100000000 * 100);
-          if (canonicalSlot.installationStatus !== 'verified' ||
-              !shouldTryNetwork(mode, Boolean(direct), direct?.behindPace ?? false, bucket)) {
-            return directFallback ?? null;
-          }
+          if (!shouldTryNetwork(mode, Boolean(direct), direct?.behindPace ?? false, bucket)) return directFallback ?? null;
         }
 
         // Evaluate pre-auction gates explicitly (PLAN-0087)
@@ -1979,6 +1979,9 @@ export class DeliveryService {
         if (canonicalSlot.lifecycleStatus === 'testing') {
           earlyFallbackReason = 'SLOT_TESTING_MODE';
         } else if (canonicalSlot.lifecycleStatus === 'installation_pending') {
+          earlyFallbackReason = 'SLOT_INSTALLATION_PENDING';
+        } else if (directCapable && canonicalSlot.installationStatus !== 'verified') {
+          // Billing refuses unverified supply. A House ad lets the owner prove the installation.
           earlyFallbackReason = 'SLOT_INSTALLATION_PENDING';
         } else if (canonicalWebsite.policyStatus === 'testing' || canonicalWebsite.policyStatus === 'pending_approval') {
           earlyFallbackReason = 'WEBSITE_POLICY_NOT_APPROVED';
@@ -2641,7 +2644,6 @@ export class DeliveryService {
       };
     } catch (error) {
       if (this.evidence) await this.evidence.append(requestId, { version: 1, stage: 'no_fill', reasonCode: 'REQUEST_NOT_SERVED', errorCategory: error instanceof Error ? error.name : 'UNKNOWN', runtimeVersion: DELIVERY_RUNTIME.version, elapsedMs: DELIVERY_RUNTIME.serverMs - (serverDeadline - Date.now()), slotHandleHash: adDigest(token), consentState: requestHeaders?.consentState ?? 'unknown', serverReceivedAt: new Date() });
-      if (error instanceof DeliveryDeadlineError && error.stage === 'direct_candidate_fetch') return null;
       if (error instanceof DeliveryDeadlineError && ['candidate_fetch', 'candidate_targeting', 'auction'].includes(error.stage) && canonicalSlot && Date.now() < serverDeadline) {
         if (directFallback) return directFallback;
         return this.serveHouseOrShadowAd({
