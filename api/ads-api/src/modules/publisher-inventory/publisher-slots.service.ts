@@ -10,7 +10,8 @@ import { and, eq, desc, gte, sql, or } from 'drizzle-orm';
 import * as crypto from 'crypto';
 import { normalizeSlotPresetPolicy, CURRENT_IMAGE_PRESETS_POLICY_VERSION } from '../uploads/image-ad-presets';
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
-import { isNetworkDeliveryMode } from '../adstation/network-delivery-mode';
+import { countDirectRenders, lifecycleAfterInstallationCheck } from './installation-evidence';
+import { canShowDirectAds, effectiveNetworkDeliveryMode, hasNetworkSupply, isNetworkDeliveryMode, resolveNetworkDeliveryMode } from '../adstation/network-delivery-mode';
 
 export interface CreateAdstationSlotDto {
   websiteId: string;
@@ -30,6 +31,8 @@ export interface UpdateAdstationSlotDto {
   name?: string;
   format?: string;
   slotDeliveryPreference?: string | null;
+  /** Turns the owner's sponsor ads on or off for a Network slot. */
+  adstationEnabled?: boolean;
   lifecycleStatus?: 'draft' | 'testing' | 'active' | 'paused' | 'disabled';
   width?: number|null;
   height?: number|null;
@@ -41,6 +44,20 @@ export interface UpdateAdstationSlotDto {
 function validateDirectDeliveryMode(mode: unknown) {
   if (mode != null && !isNetworkDeliveryMode(mode)) {
     throw new BadRequestException('Choose Inherit, Off, Low, Medium, High, or Full.');
+  }
+}
+
+/** Website-wide deals run in every AdStation slot, so the last such slot cannot be removed under them. */
+async function assertNoDirectCommitments(tx: any, slot: typeof adstationSlots.$inferSelect) {
+  const deals = await tx.select({ slotId: schema.adstationDirectCampaigns.slotId }).from(schema.adstationDirectCampaigns)
+    .where(and(eq(schema.adstationDirectCampaigns.websiteId, slot.websiteId), eq(schema.adstationDirectCampaigns.status, 'active')));
+  if (deals.some((deal: { slotId: string | null }) => deal.slotId === slot.id)) {
+    throw new ConflictException('Pause or move the active sponsor deals in this slot first.');
+  }
+  if (!canShowDirectAds(slot.slotType) || !deals.some((deal: { slotId: string | null }) => deal.slotId === null)) return;
+  const siblings: (typeof adstationSlots.$inferSelect)[] = await tx.select().from(adstationSlots).where(eq(adstationSlots.websiteId, slot.websiteId));
+  if (!siblings.some(item => item.id !== slot.id && !item.retiredAt && item.isActive && item.lifecycleStatus === 'active' && canShowDirectAds(item.slotType))) {
+    throw new ConflictException('Pause the sponsor deals that run in all slots first. This is the last AdStation slot on the website.');
   }
 }
 
@@ -90,13 +107,7 @@ export class PublisherSlotsService {
         if(slot.retiredAt)throw new ConflictException('Retired slots cannot be changed or resumed.');
         if(!expectedUpdatedAt||!Number.isFinite(Date.parse(expectedUpdatedAt))||new Date(slot.updatedAt).getTime()!==Date.parse(expectedUpdatedAt))throw new ConflictException('This slot changed. Reload before saving.');
         if(operation==='retire'){
-          const commitments=await tx.select({id:schema.adstationDirectCampaigns.id}).from(schema.adstationDirectCampaigns).where(and(eq(schema.adstationDirectCampaigns.slotId,slot.id),eq(schema.adstationDirectCampaigns.status,'active'))).limit(1);
-          if(commitments.length)throw new ConflictException('Close active direct commitments before retiring this slot.');
-          if(['network','consideration','hybrid'].includes(slot.slotType)){
-            const dependencies=await tx.select({id:schema.adstationDirectCampaigns.id}).from(schema.adstationDirectCampaigns).where(and(eq(schema.adstationDirectCampaigns.websiteId,slot.websiteId),eq(schema.adstationDirectCampaigns.status,'active'))).limit(1);
-            const siblings=await tx.select().from(adstationSlots).where(eq(adstationSlots.websiteId,slot.websiteId));
-            if(dependencies.length&&!siblings.some(item=>item.id!==slot.id&&!item.retiredAt&&item.isActive&&item.lifecycleStatus==='active'&&['network','consideration','hybrid'].includes(item.slotType)&&(item.installationStatus==='verified'||item.isConsiderationVerified)))throw new ConflictException('Keep an eligible network slot while direct commitments are active.');
-          }
+          await assertNoDirectCommitments(tx,slot);
           result=await service.updateSlot(promoterId,slot.id,{lifecycleStatus:'disabled'});
           const [retired]=await tx.update(adstationSlots).set({retiredAt:new Date()}).where(eq(adstationSlots.id,slot.id)).returning();result=retired;
         }else result=await service.updateSlot(promoterId,slot.id,payload);
@@ -137,8 +148,8 @@ export class PublisherSlotsService {
 
     return {
       slots: slots.map((slot) =>
-        slot.slotType === 'direct'
-          ? { ...slot, adstationReadiness: evaluateDirectSlotReadiness(slot, website, slots) }
+        canShowDirectAds(slot.slotType)
+          ? { ...slot, adstationReadiness: { ...evaluateDirectSlotReadiness(slot, website), networkMode: resolveNetworkDeliveryMode(slot, website, slots) } }
           : slot,
       ),
       websiteStatus: {
@@ -155,7 +166,7 @@ export class PublisherSlotsService {
    * Requires a verified promoter website owned by this promoter.
    */
   async createSlot(promoterId: string, dto: CreateAdstationSlotDto) {
-    if (dto.slotType === 'direct') validateDirectDeliveryMode(dto.slotDeliveryPreference);
+    if (canShowDirectAds(dto.slotType)) validateDirectDeliveryMode(dto.slotDeliveryPreference);
     const [website] = await this.db
       .select()
       .from(adsPromoterWebsites)
@@ -193,8 +204,6 @@ export class PublisherSlotsService {
         : website.policyStatus === 'approved'
           ? 'testing'
           : 'testing';
-    const initialManualReviewStatus =
-      isDirect && initialLifecycle !== 'draft' ? 'pending_review' : 'not_submitted';
 
     const normalizedPolicy = slotPresetPolicy(dto.allowedPresetIds);
 
@@ -223,7 +232,7 @@ export class PublisherSlotsService {
         presetPolicyVersion: CURRENT_IMAGE_PRESETS_POLICY_VERSION,
         installationStatus: 'unchecked',
         policyRevision: 1,
-        manualReviewStatus: initialManualReviewStatus,
+        manualReviewStatus: 'not_submitted',
         approvedRevision: null,
         isActive: true,
       })
@@ -290,12 +299,37 @@ export class PublisherSlotsService {
 
       const deliveryModeChanged = dto.slotDeliveryPreference !== undefined &&
         dto.slotDeliveryPreference !== slot.slotDeliveryPreference;
-      if (slot.slotType === 'direct') validateDirectDeliveryMode(dto.slotDeliveryPreference);
+      if (dto.adstationEnabled !== undefined && typeof dto.adstationEnabled !== 'boolean') {
+        throw new BadRequestException('Choose whether AdStation is on or off for this slot.');
+      }
+      let nextSlotType = slot.slotType;
+      let nextDeliveryPreference = dto.slotDeliveryPreference === undefined ? slot.slotDeliveryPreference : dto.slotDeliveryPreference;
+      if (dto.adstationEnabled === true && !canShowDirectAds(slot.slotType)) {
+        if (slot.slotType !== 'network') throw new BadRequestException('This slot is reserved for CrimFig Network ads.');
+        nextSlotType = 'hybrid';
+      } else if (dto.adstationEnabled === false && canShowDirectAds(slot.slotType)) {
+        if (slot.slotType === 'direct') throw new BadRequestException('This slot was created for sponsor ads only. Choose Full to show only Network ads.');
+        await assertNoDirectCommitments(tx, slot);
+        nextSlotType = 'network';
+      }
+      if (canShowDirectAds(nextSlotType)) validateDirectDeliveryMode(dto.slotDeliveryPreference);
+      if (canShowDirectAds(nextSlotType) && (dto.slotDeliveryPreference !== undefined || nextSlotType !== slot.slotType)) {
+        const [website] = await tx.select().from(adsPromoterWebsites).where(eq(adsPromoterWebsites.id, slot.websiteId)).for('share').limit(1);
+        if (effectiveNetworkDeliveryMode(nextDeliveryPreference, website?.deliveryPreference) === 'off') {
+          if (dto.slotDeliveryPreference === undefined) nextDeliveryPreference = 'low'; // Switching AdStation on never stops Network ads.
+          else {
+            const siblings = await tx.select().from(adstationSlots).where(eq(adstationSlots.websiteId, slot.websiteId));
+            if (!website || !hasNetworkSupply(website, siblings, slot.id)) {
+              throw new ConflictException('Network ads can be turned off only when another active slot on this website shows them. Choose Low instead.');
+            }
+          }
+        }
+      }
 
       const hasMaterialEdit =
         (dto.name !== undefined && dto.name.trim() !== slot.name) ||
         (dto.format !== undefined && dto.format !== slot.format) ||
-        (slot.slotType !== 'direct' && deliveryModeChanged) ||
+        (!canShowDirectAds(nextSlotType) && deliveryModeChanged) ||
         (dto.width !== undefined && dto.width !== slot.width) ||
         (dto.height !== undefined && dto.height !== slot.height) ||
         (dto.responsive !== undefined && dto.responsive !== slot.responsive) ||
@@ -304,18 +338,6 @@ export class PublisherSlotsService {
 
       let nextLifecycle = slot.lifecycleStatus;
       let nextIsActive = slot.isActive;
-      let nextManualReviewStatus = slot.manualReviewStatus;
-      let nextApprovedRevision = slot.approvedRevision;
-
-      if (slot.slotType === 'direct' && hasMaterialEdit) {
-        nextApprovedRevision = null;
-        if (slot.manualReviewStatus === 'approved' || slot.manualReviewStatus === 'rejected') {
-          nextManualReviewStatus = 'pending_review';
-        }
-        if (slot.lifecycleStatus === 'active' && dto.lifecycleStatus !== 'paused' && dto.lifecycleStatus !== 'disabled') {
-          nextLifecycle = 'testing';
-        }
-      }
 
       if (dto.lifecycleStatus) {
         if (
@@ -332,22 +354,13 @@ export class PublisherSlotsService {
         }
         if (slot.slotType === 'direct') {
           if (dto.lifecycleStatus === 'active') {
-            if (hasMaterialEdit) {
-              throw new ForbiddenException(
-                'Material changes invalidate prior approval. Submit the updated revision for manual review before going live.',
-              );
-            }
             const [website] = await tx
               .select()
               .from(adsPromoterWebsites)
               .where(eq(adsPromoterWebsites.id, slot.websiteId))
               .for('share')
               .limit(1);
-            const websiteSlots = await tx
-              .select()
-              .from(adstationSlots)
-              .where(eq(adstationSlots.websiteId, slot.websiteId));
-            const evaluation = evaluateDirectSlotReadiness(slot, website, websiteSlots);
+            const evaluation = evaluateDirectSlotReadiness(slot, website);
             if (!evaluation.liveEligible) {
               throw new ForbiddenException(
                 `Direct Ad Slot cannot go live: ${evaluation.blockerReasons.join(' ')}`,
@@ -356,9 +369,6 @@ export class PublisherSlotsService {
             nextLifecycle = 'active';
           } else {
             nextLifecycle = dto.lifecycleStatus;
-            if (nextLifecycle === 'testing' && nextManualReviewStatus === 'not_submitted') {
-              nextManualReviewStatus = 'pending_review';
-            }
           }
         } else if (
           dto.lifecycleStatus === 'active' &&
@@ -392,9 +402,8 @@ export class PublisherSlotsService {
         .set({
           ...(dto.name ? { name: dto.name.trim() } : {}),
           ...(dto.format ? { format: dto.format } : {}),
-          ...(dto.slotDeliveryPreference !== undefined
-            ? { slotDeliveryPreference: dto.slotDeliveryPreference }
-            : {}),
+          slotType: nextSlotType,
+          slotDeliveryPreference: nextDeliveryPreference,
           ...(dto.width !== undefined ? { width: dto.width } : {}),
           ...(dto.height !== undefined ? { height: dto.height } : {}),
           ...(dto.responsive !== undefined ? { responsive: dto.responsive } : {}),
@@ -404,14 +413,18 @@ export class PublisherSlotsService {
           ...presetUpdates,
           lifecycleStatus: nextLifecycle,
           isActive: nextIsActive,
-          manualReviewStatus: nextManualReviewStatus,
-          approvedRevision: nextApprovedRevision,
           policyRevision: (slot.policyRevision || 1) + (hasMaterialEdit ? 1 : 0),
           updatedAt: new Date(Math.max(Date.now(),new Date(slot.updatedAt).getTime()+1)),
         })
         .where(eq(adstationSlots.id, slotId))
         .returning();
 
+      if (nextSlotType !== slot.slotType) {
+        await tx.insert(adsSupplyStateHistory).values({
+          entityType: 'slot', entityId: slot.id, dimension: 'slot_type', fromState: slot.slotType, toState: nextSlotType,
+          actorRole: 'promoter', reason: `Promoter turned AdStation ${nextSlotType === 'hybrid' ? 'on' : 'off'}`,
+        });
+      }
       if (nextLifecycle !== slot.lifecycleStatus) {
         await tx.insert(adsSupplyStateHistory).values({
           entityType: 'slot',
@@ -572,22 +585,15 @@ export class PublisherSlotsService {
     const totalRenders =
       (interactionStats?.renderCount || 0) +
       (interactionStats?.impressionCount || 0);
-    const isInstalled = totalServes > 0 && totalRenders > 0;
+    const directRenders = canShowDirectAds(slot.slotType)
+      ? await countDirectRenders(tx, slot.id, new Date(Date.now() - 24 * 60 * 60 * 1000)) : 0;
+    const isInstalled = (totalServes > 0 && totalRenders > 0) || directRenders > 0;
 
     const nextInstallationStatus = isInstalled ? 'verified' : 'missing';
-    const nextLifecycleStatus =
-      slot.lifecycleStatus === 'suspended' ||
-      slot.lifecycleStatus === 'paused' ||
-      slot.lifecycleStatus === 'disabled'
-        ? slot.lifecycleStatus
-        : isInstalled
-          ? website.policyStatus === 'approved'
-            ? 'active'
-            : 'testing'
-          : 'testing';
+    const nextLifecycleStatus = lifecycleAfterInstallationCheck(slot, website.policyStatus, isInstalled);
 
     const diagnostic = isInstalled
-      ? `Verified embed activity on ${website.domain}: ${totalServes} ad serve(s), ${totalRenders} render/impression beacon(s).`
+      ? `Verified embed activity on ${website.domain}: ${totalServes + directRenders} ad serve(s), ${totalRenders + directRenders} render/impression beacon(s).`
       : totalServes > 0
         ? `Ad requests detected on ${website.domain}, but no render receipt has been received. Check delivery errors and load the publisher page again.`
         : `No ad requests received yet for slot tag "${slot.slotTagId}" on https://${website.domain}. Install the snippet and load the page once, then re-run this check.`;

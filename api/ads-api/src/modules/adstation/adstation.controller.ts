@@ -263,7 +263,7 @@ export class AdstationController extends PublisherInventoryController {
   }
 
   @Post('slots/:slotId/submit-review')
-  @ApiOperation({ summary: 'Submit a Direct Ad Slot revision for manual review' })
+  @ApiOperation({ summary: 'Publish a draft Direct slot. Slots no longer need staff review (kept for released clients)' })
   async submitDirectSlotForReview(@Req() req: any, @Param('slotId') slotId: string) {
     const userId = req.user.sub;
     const promoter = await this.promotersService.getOrCreatePromoter(

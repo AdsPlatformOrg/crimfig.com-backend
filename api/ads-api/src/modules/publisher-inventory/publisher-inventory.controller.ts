@@ -56,6 +56,7 @@ export class ManagedSlotControlDto {
   @IsISO8601() expectedUpdatedAt!:string;
 }
 export class ManagedUpdateSlotDto extends ManagedSlotControlDto {
+  @IsOptional() @IsBoolean() adstationEnabled?: boolean;
   @IsOptional() @IsIn(['off', 'low', 'medium', 'high', 'full']) slotDeliveryPreference?: string | null;
   @IsOptional() @IsInt() @Min(50) @Max(3840) width?:number|null;
   @IsOptional() @IsInt() @Min(50) @Max(2160) height?:number|null;
