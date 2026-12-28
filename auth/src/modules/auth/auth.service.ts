@@ -76,7 +76,6 @@ export class AuthService {
 
     await this.db.insert(schema.individualProfiles).values({
       userId: user.id,
-      timezone: config.DEFAULTS.TIMEZONE,
       country: config.DEFAULTS.COUNTRY,
     });
 
@@ -248,8 +247,10 @@ export class AuthService {
         preferredLocale: schema.users.preferredLocale,
         avatarPresetId: schema.users.avatarPresetId,
         avatarVersion: schema.users.avatarVersion,
+        timeZone: schema.individualProfiles.timezone,
       })
       .from(schema.users)
+      .leftJoin(schema.individualProfiles, eq(schema.individualProfiles.userId, schema.users.id))
       .where(eq(schema.users.id, userId))
       .limit(1);
     if (!user) throw new UnauthorizedException('Account is not available');
@@ -260,6 +261,7 @@ export class AuthService {
       userId: user.id,
       email: user.email,
       preferredLocale: user.preferredLocale,
+      timeZone: user.timeZone ?? null,
       avatar: {
         kind: stored ? 'preset' : 'default',
         presetId: preset.id,
@@ -278,6 +280,14 @@ export class AuthService {
       .where(eq(schema.users.id,userId)).returning({id:schema.users.id});
     if(!updated)throw new UnauthorizedException('Account is not available');
     return {preferredLocale};
+  }
+
+  async updateTimeZone(userId: string, timeZone: string | null) {
+    const [user] = await this.db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.id, userId)).limit(1);
+    if (!user) throw new UnauthorizedException('Account is not available');
+    await this.db.insert(schema.individualProfiles).values({ userId, timezone: timeZone, country: null })
+      .onConflictDoUpdate({ target: schema.individualProfiles.userId, set: { timezone: timeZone, updatedAt: new Date() } });
+    return { timeZone };
   }
 
   async updateAvatarPreset(userId: string, presetId: string | null) {

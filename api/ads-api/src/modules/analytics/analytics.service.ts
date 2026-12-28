@@ -22,6 +22,12 @@ import {
 } from '@crimfig/database/schema';
 import { eq, sql, desc, and, gte, lte } from 'drizzle-orm';
 
+/** Every UTC date the period touches, including a partial first day, so daily rows add up to period totals. */
+function utcDays(from: Date, to: Date) {
+  const day = 86_400_000, first = Math.floor(from.getTime() / day), last = Math.floor(to.getTime() / day);
+  return Array.from({ length: last - first + 1 }, (_, index) => new Date((first + index) * day).toISOString().slice(0, 10));
+}
+
 @Injectable()
 export class AnalyticsService {
   constructor(
@@ -238,7 +244,7 @@ export class AnalyticsService {
 
     const dailyInteractions = await this.db
       .select({
-        day: sql<string>`TO_CHAR(${adsInteractions.createdAt}, 'YYYY-MM-DD')`,
+        day: sql<string>`TO_CHAR(${adsInteractions.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
         type: adsInteractions.type,
         count: sql<number>`count(*)`,
       })
@@ -251,11 +257,11 @@ export class AnalyticsService {
           lte(adsInteractions.createdAt, now),
         ),
       )
-      .groupBy(sql`TO_CHAR(${adsInteractions.createdAt}, 'YYYY-MM-DD')`, adsInteractions.type);
+      .groupBy(sql`TO_CHAR(${adsInteractions.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`, adsInteractions.type);
 
     const dailyEarnings = await this.db
       .select({
-        day: sql<string>`TO_CHAR(${adsPromoterSettlementItems.createdAt}, 'YYYY-MM-DD')`,
+        day: sql<string>`TO_CHAR(${adsPromoterSettlementItems.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
         cents: sql<number>`COALESCE(SUM(CASE WHEN ${adsPromoterSettlementItems.clearanceStatus} IN ('cleared', 'pending') THEN ${adsPromoterSettlementItems.earnedUsdCents} ELSE 0 END), 0)`,
       })
       .from(adsPromoterSettlementItems)
@@ -266,7 +272,7 @@ export class AnalyticsService {
           lte(adsPromoterSettlementItems.createdAt, now),
         ),
       )
-      .groupBy(sql`TO_CHAR(${adsPromoterSettlementItems.createdAt}, 'YYYY-MM-DD')`);
+      .groupBy(sql`TO_CHAR(${adsPromoterSettlementItems.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`);
 
     const dailyMap = new Map<string, { impressions: number; clicks: number; earningsUsd: number }>();
     for (const row of dailyInteractions) {
@@ -282,10 +288,7 @@ export class AnalyticsService {
     }
 
     const timeseries: Array<{ date: string; impressions: number; clicks: number; earningsUsd: number }> = [];
-    for (let i = days - 1; i >= 0; i--) {
-      const d = new Date(now);
-      d.setDate(now.getDate() - i);
-      const dateStr = d.toISOString().split('T')[0];
+    for (const dateStr of utcDays(startDate, now)) {
       const item = dailyMap.get(dateStr) ?? { impressions: 0, clicks: 0, earningsUsd: 0 };
       timeseries.push({
         date: dateStr,
@@ -552,13 +555,11 @@ export class AnalyticsService {
       spendUsd: number;
     }> = [];
 
-    // Pre-populate daily slots
-    for (let i = days - 1; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(now.getDate() - i);
-      const dateStr = d.toISOString().split('T')[0];
+    const startDate = new Date(now);
+    startDate.setDate(now.getDate() - days);
+    for (const date of utcDays(startDate, now)) {
       result.push({
-        date: dateStr,
+        date,
         impressions: 0,
         clicks: 0,
         hovers: 0,
@@ -577,13 +578,11 @@ export class AnalyticsService {
     }
 
     const campaignIds = campaigns.map((c) => c.id);
-    const startDate = new Date();
-    startDate.setDate(now.getDate() - days);
 
-    // Group interactions by day & type
+    // Group interactions by UTC day & type, matching the click counts
     const dailyInteractions = await this.db
       .select({
-        day: sql<string>`TO_CHAR(${adsInteractions.createdAt}, 'YYYY-MM-DD')`,
+        day: sql<string>`TO_CHAR(${adsInteractions.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
         type: adsInteractions.type,
         count: sql<number>`count(*)`,
       })
@@ -598,7 +597,7 @@ export class AnalyticsService {
           lte(adsInteractions.createdAt, now),
         ),
       )
-      .groupBy(sql`TO_CHAR(${adsInteractions.createdAt}, 'YYYY-MM-DD')`, adsInteractions.type);
+      .groupBy(sql`TO_CHAR(${adsInteractions.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`, adsInteractions.type);
 
     const lookupMap = new Map<string, { impressions: number; clicks: number; hovers: number; touches: number; spend: number }>();
     for (const row of dailyInteractions) {
@@ -624,14 +623,14 @@ export class AnalyticsService {
     }
 
     const dailySpend = await this.db.select({
-      day: sql<string>`TO_CHAR(${billingTransactions.createdAt}, 'YYYY-MM-DD')`,
+      day: sql<string>`TO_CHAR(${billingTransactions.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`,
       cents: sql<number>`COALESCE(SUM(${billingTransactions.amountUsdCents}), 0)`,
     }).from(billingTransactions).where(and(
       eq(billingTransactions.userId, advertiserId), eq(billingTransactions.type, 'ads_spend'),
       eq(billingTransactions.status, 'completed'), eq(billingTransactions.provider, 'internal'),
       gte(billingTransactions.createdAt, startDate), lte(billingTransactions.createdAt, now),
       sql`(${billingTransactions.metadata}::jsonb)->>'campaignId' IN (${sql.join(campaignIds.map(id => sql`${id}`), sql`, `)})`,
-    )).groupBy(sql`TO_CHAR(${billingTransactions.createdAt}, 'YYYY-MM-DD')`);
+    )).groupBy(sql`TO_CHAR(${billingTransactions.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`);
     for (const row of dailySpend) {
       const item = lookupMap.get(row.day) ?? { impressions: 0, clicks: 0, hovers: 0, touches: 0, spend: 0 };
       item.spend = Number(row.cents) / 100;
@@ -656,6 +655,7 @@ export class AnalyticsService {
 
   /**
    * Channel Distribution Breakdown (Websites, Mobile Apps, Social Reels)
+   * `validClicks` uses the summary's filter, so channels add up to its `validClicks`; `clicks` counts every recorded click.
    */
   async getDashboardChannelBreakdown(advertiserId: string, period = '30d') {
     const campaigns = await this.db
@@ -665,9 +665,9 @@ export class AnalyticsService {
 
     if (campaigns.length === 0) {
       return [
-        { channel: 'Websites', impressions: 0, clicks: 0, percentage: 0 },
-        { channel: 'Mobile Apps', impressions: 0, clicks: 0, percentage: 0 },
-        { channel: 'Reels & Social Links', impressions: 0, clicks: 0, percentage: 0 },
+        { channel: 'Websites', impressions: 0, clicks: 0, validClicks: 0, percentage: 0 },
+        { channel: 'Mobile Apps', impressions: 0, clicks: 0, validClicks: 0, percentage: 0 },
+        { channel: 'Reels & Social Links', impressions: 0, clicks: 0, validClicks: 0, percentage: 0 },
       ];
     }
 
@@ -696,15 +696,21 @@ export class AnalyticsService {
     let appClk = 0;
     let socialImp = 0;
     let socialClk = 0;
+    let webValid = 0;
+    let appValid = 0;
+    let socialValid = 0;
 
     for (const row of sourceStats) {
       const c = Number(row.count || 0);
       if (row.source === 'embed_website' || row.source === 'embed') {
         if (row.type === 'impression') webImp += c;
+        else if (row.type === 'click') webValid += c;
       } else if (row.source === 'mobile_sdk' || row.source === 'app') {
         if (row.type === 'impression') appImp += c;
+        else if (row.type === 'click') appValid += c;
       } else {
         if (row.type === 'impression') socialImp += c;
+        else if (row.type === 'click') socialValid += c;
       }
     }
 
@@ -720,18 +726,21 @@ export class AnalyticsService {
         channel: 'Websites',
         impressions: webImp,
         clicks: webClk,
+        validClicks: webValid,
         percentage: totalImp > 0 ? parseFloat(((webImp / totalImp) * 100).toFixed(1)) : 0,
       },
       {
         channel: 'Mobile Apps',
         impressions: appImp,
         clicks: appClk,
+        validClicks: appValid,
         percentage: totalImp > 0 ? parseFloat(((appImp / totalImp) * 100).toFixed(1)) : 0,
       },
       {
         channel: 'Reels & Social Links',
         impressions: socialImp,
         clicks: socialClk,
+        validClicks: socialValid,
         percentage: totalImp > 0 ? parseFloat(((socialImp / totalImp) * 100).toFixed(1)) : 0,
       },
     ];

@@ -2,8 +2,8 @@ import {
   Controller, Post, Get, Patch, Body, Query, Req, Res, HttpCode, HttpStatus,
   UseGuards, UnauthorizedException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength, IsIn } from 'class-validator';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiProperty } from '@nestjs/swagger';
+import { IsOptional, IsString, MaxLength, IsIn, Validate, ValidateIf, ValidatorConstraint, type ValidatorConstraintInterface } from 'class-validator';
 import { SUPPORTED_LOCALES } from '../../../../shared/src/config/supported-locales';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
@@ -22,6 +22,28 @@ export class UpdateLocaleDto {
   @IsString()
   @IsIn(SUPPORTED_LOCALES)
   preferredLocale!: string;
+}
+
+@ValidatorConstraint({ name: 'timeZone' })
+class TimeZoneName implements ValidatorConstraintInterface {
+  validate(value: unknown) {
+    if (typeof value !== 'string' || value.length > 64 || !/^(UTC|[A-Z][A-Za-z_]*(\/[A-Za-z0-9_+-]+){1,2})$/.test(value)) return false;
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: value });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  defaultMessage() { return 'Choose a valid time zone.'; }
+}
+
+export class UpdateTimeZoneDto {
+  /** Null means automatic. A missing value is refused, so it cannot clear a saved choice. */
+  @ApiProperty({ type: String, nullable: true, example: 'Africa/Lagos' })
+  @ValidateIf(dto => dto.timeZone !== null)
+  @Validate(TimeZoneName)
+  timeZone!: string | null;
 }
 
 export class UpdateAvatarDto {
@@ -163,6 +185,14 @@ export class AuthController {
   @ApiOperation({ summary: 'Save the authenticated account language preference' })
   updateLocale(@CurrentUser() user: JwtPayload, @Body() dto: UpdateLocaleDto) {
     return this.authService.updatePreferredLocale(user.sub,dto.preferredLocale);
+  }
+
+  @Patch('profile/time-zone')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Save the authenticated account time zone, or null for automatic' })
+  updateTimeZone(@CurrentUser() user: JwtPayload, @Body() dto: UpdateTimeZoneDto) {
+    return this.authService.updateTimeZone(user.sub, dto.timeZone);
   }
 
   @Patch('profile/avatar')
