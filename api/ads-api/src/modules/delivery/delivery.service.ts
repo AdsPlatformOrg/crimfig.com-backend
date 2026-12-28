@@ -209,7 +209,11 @@ export class DeliveryService {
     const allowedTypes = slot.format === 'general' ? resolveGeneralSlotCreativeTypes : resolveSlotCreativeTypes;
     if (!allowedTypes(slot.allowedAdTypes).types.includes('image')) return null;
     const now = new Date();
-    const deals = await this.db.select({ campaign: adstationDirectCampaigns, asset: adsMediaAssets })
+    const behindPace = sql<boolean>`coalesce(${adstationDirectCampaigns.targetImpressions} > 0
+      AND ${adstationDirectCampaigns.deliveredImpressions} < ${adstationDirectCampaigns.targetImpressions} *
+        extract(epoch FROM ${now.toISOString()}::timestamptz - ${adstationDirectCampaigns.startsAt}) /
+        nullif(extract(epoch FROM ${adstationDirectCampaigns.endsAt} - ${adstationDirectCampaigns.startsAt}), 0), false)`;
+    const deals = await this.db.select({ campaign: adstationDirectCampaigns, asset: adsMediaAssets, behindPace })
       .from(adstationDirectCampaigns)
       .innerJoin(adsMediaAssets, eq(adsMediaAssets.id, adstationDirectCampaigns.mediaAssetId))
       .where(and(
@@ -224,11 +228,12 @@ export class DeliveryService {
         eq(adsMediaAssets.status, 'ready'),
         inArray(adsMediaAssets.mimeType, ['image/jpeg', 'image/png', 'image/webp']),
       ))
-      .orderBy(adstationDirectCampaigns.startsAt, adstationDirectCampaigns.id)
-      .limit(50);
+      // The first ad that fits is shown: ads behind schedule go first, and the rest have an equal chance.
+      .orderBy(desc(behindPace), sql`random()`)
+      .limit(500);
 
     const sizing = { ...slot, width: containerWidth === undefined ? slot.width : Math.min(slot.width ?? containerWidth, containerWidth) };
-    for (const { campaign, asset } of deals) {
+    for (const { campaign, asset, behindPace } of deals) {
       if (!this.directDestination(campaign.destinationUrl)) continue;
       const rendition = selectGeneralSlotImage(
         (asset.preparation as { renditions?: Parameters<typeof selectGeneralSlotImage>[0] } | null)?.renditions ??
@@ -241,9 +246,6 @@ export class DeliveryService {
         servedId: crypto.randomUUID(), placementId: slot.id, campaignId: campaign.id,
         creativeId: asset.id, promoterId: promoter.id, ipHash: this.tokenService.hashIp(clientIp),
       });
-      const behindPace = campaign.endsAt != null && campaign.targetImpressions > 0 &&
-        campaign.deliveredImpressions < campaign.targetImpressions *
-          (now.getTime() - campaign.startsAt.getTime()) / (campaign.endsAt.getTime() - campaign.startsAt.getTime());
       return { behindPace, ad: {
         adType: 'image' as const, format: rendition.presetId, imageUrl,
         width: rendition.width, height: rendition.height, headline: campaign.headline || campaign.campaignTitle,

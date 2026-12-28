@@ -8,7 +8,7 @@ import { and, eq, desc, or, sql } from 'drizzle-orm';
 import { PublisherSlotsService } from '../publisher-inventory/publisher-slots.service';
 import { evaluateDirectSlotReadiness } from './adstation-gating';
 import { canShowDirectAds, hasNetworkSupply, isNetworkDeliveryMode, type NetworkDeliveryMode } from './network-delivery-mode';
-import { APPROVED_IMAGE_AD_PRESETS, selectGeneralSlotImage } from '../uploads/image-ad-presets';
+import { eligibleImageSizes, type selectGeneralSlotImage } from '../uploads/image-ad-presets';
 export type { CreateAdstationSlotDto, UpdateAdstationSlotDto } from '../publisher-inventory/publisher-slots.service';
 
 export interface CreateDirectCampaignDto {
@@ -131,10 +131,7 @@ export class AdstationService extends PublisherSlotsService {
       if (!asset || asset.status !== 'ready') return { ...deal, eligibleSizes: [] };
       const images = (asset.preparation as { renditions?: Parameters<typeof selectGeneralSlotImage>[0] } | null)?.renditions ??
         [{ url: asset.cdnUrl, width: asset.width ?? 0, height: asset.height ?? 0, bytes: asset.bytes }];
-      const eligibleSizes = APPROVED_IMAGE_AD_PRESETS
-        .filter(preset => selectGeneralSlotImage(images, { allowedPresetIds: JSON.stringify([preset.id]) }))
-        .map(({ id, width, height }) => ({ id, width, height }));
-      return { ...deal, eligibleSizes };
+      return { ...deal, eligibleSizes: eligibleImageSizes(images) };
     });
   }
 
