@@ -1,5 +1,6 @@
 import { AdsOperationsModule } from './modules/ads-operations/ads-operations.module';
 import { APP_GUARD, APP_INTERCEPTOR, Reflector } from '@nestjs/core';
+import { PrivateRiskInterceptor } from './modules/security/private-risk.interceptor';
 import { DashboardAuthModule, ErrorMonitorCaptureInterceptor, DurableErrorMonitorSink, ErrorMonitorMetadataGuard } from '@crimfig/shared';
 import { AdsAccessGuard } from './modules/security/ads-access.guard';
 import { Module } from '@nestjs/common';
@@ -57,6 +58,7 @@ import { ReportAuditInterceptor } from './modules/report-access/report-audit.int
     {provide:APP_GUARD,useClass:ErrorMonitorMetadataGuard},
     { provide: APP_GUARD, useClass: AdsAccessGuard },
     { provide: APP_INTERCEPTOR, useClass: ReportAuditInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: PrivateRiskInterceptor },
     {
       provide: APP_INTERCEPTOR,
       useFactory: (reflector: Reflector, sink:DurableErrorMonitorSink) => new ErrorMonitorCaptureInterceptor('ads-api', reflector, sink),

@@ -442,6 +442,13 @@
       "when": 1798443000000,
       "tag": "0064_account_time_zone_choice",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798450200000,
+      "tag": "0066_click_holds_and_visitor_limits",
+      "breakpoints": true
     }
   ]
 }

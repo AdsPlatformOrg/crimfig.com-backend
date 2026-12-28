@@ -59,6 +59,8 @@ import { ImpressionTokenService,
 import { AuctionEngineService, DeliveryEvaluation, ExcludedCandidateAudit } from './auction-engine.service';
 import { VerificationService } from '../verification/verification.service';
 import { FraudRulesService } from '../verification/fraud-rules.service';
+import { recentVisitorViews, visitorLimitReason } from '../verification/visitor-limits';
+import { buildThreeReferrerSignals } from './traffic-quality-policy';
 import { DEFAULT_AUCTION_POLICY_VERSION } from './pricing-contract';
 import { deterministicBonusLedgerUuid } from '../advertiser-milestones/advertiser-milestones.service';
 
@@ -362,6 +364,9 @@ export class DeliveryService {
   // PLAN-0066 F4: runtime and pageview identities exist only for the first (owning) runtime; duplicate includes return earlier.
   var SDK_VERSION = 'cf-sdk/2';
   var sdkInitializationId = eventIdentity(), pageViewId = eventIdentity();
+  // Only the site the visitor came from, never the full address.
+  var pageReferrerOrigin = '';
+  try { pageReferrerOrigin = document.referrer ? new URL(document.referrer).origin.slice(0, 255) : ''; } catch (e) {}
   function instanceIdentity(element) { if (!element.__cfInstanceId) element.__cfInstanceId = eventIdentity(); return element.__cfInstanceId; }
   function claimsFor(element, token, opportunityId) {
     var detected = 0, index = 0;
@@ -375,6 +380,7 @@ export class DeliveryService {
     return { pageViewId: pageViewId, slotInstanceId: instanceIdentity(element), opportunityId: opportunityId, sdkInitializationId: sdkInitializationId, instanceIndex: index, instancesDetected: detected };
   }
   function withClaims(ad, body) {
+    if (pageReferrerOrigin) body.pageReferrerOrigin = pageReferrerOrigin;
     var c = ad && ad.__cf;
     if (c) { for (var k in c) { if (c[k] !== undefined && c[k] !== null) body[k] = c[k]; } }
     return body;
@@ -1793,7 +1799,8 @@ export class DeliveryService {
       width: activeHouseCreative.width,
       height: activeHouseCreative.height,
       durationSeconds: null,
-      isHouseAd: params.inventoryClass === 'house',
+      // A shadow serve shows a House ad and must look like any other House ad.
+      isHouseAd: true,
       ratingEligible: true,
       impToken,
       clickUrl,
@@ -1939,6 +1946,9 @@ export class DeliveryService {
         ((target_scope='slot' AND target_id=${canonicalSlot.id}) OR(target_scope='website' AND target_id=${canonicalWebsite.id}) OR(target_scope='promoter' AND target_id=${canonicalPromoter.id}))`);
         const restricted = controls.rows.length > 0;
         // Evaluate supply-time traffic risk for shadow-serving protection
+        const recentViews = clientIp
+          ? await recentVisitorViews(this.db, this.fraudRules.computeKeyedIpHash(clientIp).keyedIpHash, canonicalWebsite.id)
+          : 0;
         const riskAssessment = this.fraudRules.assessSupplyRequestRisk({
           slotTagId: canonicalSlot.slotTagId,
           clientIp,
@@ -1949,9 +1959,12 @@ export class DeliveryService {
             canonicalPromoter.trustScore ?? 70,
             canonicalWebsite.trustScore ?? 70,
           ),
+          recentViews,
         });
 
-        const trafficBlocked = restricted || riskAssessment.trafficRiskStatus !== 'normal';
+        // A busy shared IP address stops paid Network ads, not a sponsor's own ad.
+        const trafficBlocked = restricted ||
+          (riskAssessment.trafficRiskStatus !== 'normal' && riskAssessment.reasonCode !== 'IP_RATE_IMP');
         if (canonicalSlot.slotType === 'direct' && trafficBlocked) return null;
         if (directCapable && !trafficBlocked) {
           const websiteSlots = await this.db.select().from(adstationSlots)
@@ -2970,6 +2983,8 @@ export class DeliveryService {
     claims?: { pageViewId?: string; slotInstanceId?: string; opportunityId?: string; sdkInitId?: string; instanceIndex?: number; instancesDetected?: number };
     userAgent?: string;
     referrer?: string;
+    /** Site the visitor came from, as reported by the ad script. Never proof of anything on its own. */
+    pageReferrerOrigin?: string;
     visibleRatio?: number;
     durationSeconds?: number;
     eventId?: string; occurredAt?: string;
@@ -3192,9 +3207,26 @@ export class DeliveryService {
           financialEligibility = 'invalid';
         }
       }
+      const occurredAt = recovery ? new Date(recovery.receivedAt) : new Date();
+      if (isValid && !isHouseOrShadowServe && ['click', 'render', 'impression', 'viewable_impression'].includes(params.type)) {
+        const limitReason = await visitorLimitReason(tx, {
+          type: params.type as 'click' | 'render' | 'impression' | 'viewable_impression',
+          keyedIpHash, websiteId, occurredAt,
+          placementId: placementId === HOUSE_PLACEMENT_UUID ? null : placementId!,
+          paidClickCampaignId: bonusServeRecord?.pricingModel === 'cpc' ? bonusServeRecord.campaignId : null,
+        });
+        if (limitReason) {
+          isValid = false;
+          invalidReason = limitReason;
+          ivtCategory = limitReason === 'DUP_CLICK' ? 'GIVT' : 'SIVT';
+          assessmentStatus = 'invalidated';
+          financialEligibility = 'invalid';
+        }
+      }
       const claims = params.claims ?? {};
+      const source = params.pageReferrerOrigin === undefined ? null : buildThreeReferrerSignals({ initialPageReferrer: params.pageReferrerOrigin });
       const [event] = await tx.insert(adsInteractions).values({
-        id: rawId, eventId: clientEventId, createdAt: recovery ? new Date(recovery.receivedAt) : new Date(),
+        id: rawId, eventId: clientEventId, createdAt: occurredAt,
         placementId: placementId === HOUSE_PLACEMENT_UUID ? null : placementId,
         promoterId: promoterId || placementId,
         serveId,
@@ -3207,6 +3239,8 @@ export class DeliveryService {
         sdkInitId: claims.sdkInitId ?? null, instanceIndex: claims.instanceIndex ?? null, instancesDetected: claims.instancesDetected ?? null,
         userAgent: params.userAgent?.slice(0, 512),
         referrer: safeReferrer,
+        initialPageReferrerOrigin: source?.initialPageReferrerOrigin ?? null,
+        acquisitionSourceClass: source?.acquisitionSourceClass ?? null,
         visibleRatio: visibleRatioStr,
         durationMs,
         measurable: true,

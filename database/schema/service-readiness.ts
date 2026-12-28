@@ -10,6 +10,7 @@ const tableNames: Record<ReleaseService, string[]> = {
     'ads_promoters', 'ads_promoter_websites', 'ads_placements', 'adstation_slots',
     'ads_serves', 'ads_interactions', 'ads_clicks', 'ads_opportunity_reservations',
     'ads_auction_decisions', 'ads_event_assessments', 'ads_evidence_records',
+    'ads_publisher_traffic_assessments', 'ads_click_quarantine_cohorts', 'ads_click_hold_events',
     'advertiser_achievements', 'advertiser_recognition_awards', 'advertiser_recognition_evaluations',
     'billing_wallets', 'billing_transactions', 'billing_provider_events', 'ads_campaign_escrows',
     'ads_settlement_claims', 'ads_settlement_batches', 'ads_promoter_settlement_items',
@@ -24,6 +25,7 @@ const tableNames: Record<ReleaseService, string[]> = {
     'billing_withdrawal_requests', 'ads_campaigns', 'ads_campaign_escrows',
     'ads_opportunity_reservations', 'ads_settlement_claims', 'ads_settlement_batches',
     'ads_settlement_carries', 'ads_promoter_settlement_items',
+    'ads_click_quarantine_cohorts', 'ads_click_hold_events',
   ],
   auth: [
     'users', 'platform_roles', 'platform_user_role_grants', 'platform_role_change_requests', 'platform_role_audit', 'individual_profiles', 'organizations', 'organization_members',

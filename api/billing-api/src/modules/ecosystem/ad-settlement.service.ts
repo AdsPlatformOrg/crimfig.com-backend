@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { supportsPaidNetworkSupply } from './adstation-supply';
+import { notHeldForReview } from './click-hold';
 import { and, asc, desc, eq, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from '@crimfig/database/schema';
@@ -112,7 +113,7 @@ export class AdSettlementService {
             and(eq(s.adsServes.pricingModel, 'cpc'), eq(s.adsInteractions.type, 'click'))),
           sql`${s.adsInteractions.createdAt} >= ${s.adsServes.servedAt} and ${s.adsInteractions.createdAt} <= ${s.adsServes.servedAt} + interval '15 minutes'`,
           sql`${s.adsServes.servedAt} >= ${reservation.createdAt} and ${s.adsServes.billingPriceNanos} > 0`,
-          lt(s.adsInteractions.createdAt, periodEnd), isNull(s.adsSettlementClaims.id),
+          lt(s.adsInteractions.createdAt, periodEnd), isNull(s.adsSettlementClaims.id), notHeldForReview(sql`${s.adsInteractions.id}`),
           eventId ? and(eq(s.adsInteractions.id, eventId), eq(opportunity.claimEventId, eventId)) : undefined))
         .orderBy(asc(s.adsInteractions.createdAt), asc(s.adsInteractions.id)).limit(100);
       const now = new Date(), batchId = randomUUID();

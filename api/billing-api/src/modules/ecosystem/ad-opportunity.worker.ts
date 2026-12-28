@@ -4,6 +4,7 @@ import {createHash} from 'crypto';
 import {AdOpportunityService} from './ad-opportunity.service';
 import {AdSettlementService} from './ad-settlement.service';
 import {CampaignEscrowService} from './campaign-escrow.service';
+import {notHeldForReview} from './click-hold';
 @Injectable()
 export class AdOpportunityWorker implements OnModuleInit,OnModuleDestroy {
   private timer?:ReturnType<typeof setInterval>;private busy=false;private readonly logger=new Logger('AdOpportunityReconciler');
@@ -29,7 +30,7 @@ export class AdOpportunityWorker implements OnModuleInit,OnModuleDestroy {
       ${scope ? sql`AND r.campaign_id IN (${campaigns}) AND r.pricing_model = 'cpc' AND e.created_at >= ${scope.start}::timestamptz` : sql``} AND e.type=(CASE WHEN r.pricing_model='cpc' THEN 'click' ELSE 'viewable_impression' END)::ads_interaction_type LIMIT 100`);
     for(const r of rejected.rows)if(hasTime())try{await this.authority.reject(r.id,r.event_id);}catch{/* Preserve funded exposure on ambiguous rejection. */}
     const periodEnd = new Date();
-    const claims=await this.db.execute(sql`SELECT r.campaign_id, e.id AS event_id, e.created_at::text AS event_at FROM ads_opportunity_reservations r JOIN ads_interactions e ON e.id=r.claim_event_id WHERE e.created_at < ${periodEnd.toISOString()}::timestamptz AND state='CLAIMED' AND settled_at IS NULL AND NOT is_simulated AND (SELECT a.outcome FROM ads_event_assessments a WHERE a.event_id=r.claim_event_id ORDER BY a.created_at DESC,a.id DESC LIMIT 1)='eligible'
+    const claims=await this.db.execute(sql`SELECT r.campaign_id, e.id AS event_id, e.created_at::text AS event_at FROM ads_opportunity_reservations r JOIN ads_interactions e ON e.id=r.claim_event_id WHERE e.created_at < ${periodEnd.toISOString()}::timestamptz AND state='CLAIMED' AND settled_at IS NULL AND NOT is_simulated AND (SELECT a.outcome FROM ads_event_assessments a WHERE a.event_id=r.claim_event_id ORDER BY a.created_at DESC,a.id DESC LIMIT 1)='eligible' AND ${notHeldForReview(sql`e.id`)}
       ${scope ? sql`AND r.campaign_id IN (${campaigns}) AND r.pricing_model = 'cpc'
         AND e.created_at >= ${scope.start}::timestamptz` : sql``}
       ORDER BY e.created_at, e.id LIMIT 100`);

@@ -8,7 +8,7 @@ import { HealthController as AuthHealth } from '../../src/modules/health/health.
 function fixture() {
   const columns: any[] = [], enums: any[] = [], indexes: any[] = [];
   const types: Record<string, string> = { integer: 'int4', bigint: 'int8', smallint: 'int2',
-    boolean: 'bool', bigserial: 'int8', serial: 'int4', 'timestamp with time zone': 'timestamptz' };
+    boolean: 'bool', bigserial: 'int8', serial: 'int4', 'timestamp with time zone': 'timestamptz', 'double precision': 'float8' };
   for (const value of Object.values(schema)) {
     let table;
     try { table = getTableConfig(value as any); } catch { continue; }
