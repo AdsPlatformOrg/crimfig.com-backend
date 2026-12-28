@@ -19,6 +19,14 @@ export interface TokenPair {
   expiresIn: number; // seconds
 }
 
+/** Durations in milliseconds only. Never add tokens, user IDs or emails. */
+export interface RotationTiming {
+  connect: number; // waiting for a pooled connection, plus BEGIN
+  lock: number;    // waiting for the family lock
+  queries: number; // everything else, including COMMIT
+  total: number;
+}
+
 @Injectable()
 export class TokensService {
   constructor(
@@ -67,16 +75,18 @@ export class TokensService {
       throw new UnauthorizedException(`Application client '${appClientId}' not recognized.`);
     }
 
-    return this.createPair(this.db, user, app.id, randomUUID(), deviceFingerprint);
+    const { tokens, row } = this.preparePair(user, app.id, randomUUID(), deviceFingerprint);
+    await this.db.insert(schema.refreshTokens).values(row);
+    return tokens;
   }
 
-  private async createPair(
-    writer: Pick<NodePgDatabase<typeof schema>, 'insert'>,
+  /** Signs a pair and returns the row to store. The caller saves it. */
+  private preparePair(
     user: { id: string; email: string },
     appId: string,
     familyId: string,
     deviceFingerprint?: string,
-  ): Promise<TokenPair> {
+  ) {
     const accessToken = this.jwtService.sign(
       { sub: user.id, email: user.email, type: 'access' } satisfies JwtPayload,
       { secret: config.JWT.ACCESS_SECRET, expiresIn: config.JWT.ACCESS_EXPIRES_IN },
@@ -85,36 +95,51 @@ export class TokensService {
     const expiresIn = decoded?.exp === undefined ? 0 : decoded.exp - Math.floor(Date.now() / 1000);
     if (!Number.isFinite(expiresIn) || expiresIn <= 0) throw new Error('Access token expiry is invalid');
     const refreshToken = randomUUID() + '-' + randomUUID();
-    await writer.insert(schema.refreshTokens).values({
+    const row = {
       userId: user.id,
       appId,
       familyId,
       tokenHash: createHash('sha256').update(refreshToken).digest('hex'),
       deviceFingerprint: deviceFingerprint ?? null,
       expiresAt: new Date(Date.now() + config.JWT.REFRESH_EXPIRES_DAYS * 86_400_000),
-    });
-    return { accessToken, refreshToken, expiresIn };
+    };
+    const tokens: TokenPair = { accessToken, refreshToken, expiresIn };
+    return { tokens, row };
   }
 
-  async rotateRefreshToken(rawToken: string, deviceFingerprint?: string): Promise<TokenPair> {
+  async rotateRefreshToken(
+    rawToken: string,
+    deviceFingerprint?: string,
+    onTiming?: (timing: RotationTiming) => void,
+  ): Promise<TokenPair> {
     if (typeof rawToken !== 'string' || !rawToken || rawToken.length > 1024) {
       throw new UnauthorizedException('Invalid refresh token');
     }
     const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+    const started = performance.now();
+    let connected = started, lockAsked = started, locked = started;
     const result = await this.db.transaction(async tx => {
-      await tx.execute(sql`set local lock_timeout = '5s'`);
-      await tx.execute(sql`set local statement_timeout = '8s'`);
-      const candidate = await tx.query.refreshTokens.findFirst({
-        where: eq(schema.refreshTokens.tokenHash, tokenHash),
-      });
-      if (!candidate) return { error: 'Invalid refresh token' };
+      connected = performance.now();
+      // Each statement is a network round trip, so these are combined where that is safe.
+      const { rows: [candidate] } = await tx.execute<{ familyId: string | null }>(sql`
+        select set_config('lock_timeout', '5s', true), set_config('statement_timeout', '8s', true),
+          (select ${schema.refreshTokens.familyId} from ${schema.refreshTokens}
+            where ${schema.refreshTokens.tokenHash} = ${tokenHash}) as "familyId"`);
+      if (!candidate?.familyId) return { error: 'Invalid refresh token' };
       // Serialize rotation AND logout for every generation of this family, across
-      // processes/subdomains. READ COMMITTED re-read below sees the lock winner.
+      // processes/subdomains. READ COMMITTED re-read below sees the lock winner,
+      // so the lock and the re-read must stay separate statements.
+      lockAsked = performance.now();
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'crimfig-refresh:' + candidate.familyId}, 0))`);
-      const stored = await tx.query.refreshTokens.findFirst({
-        where: eq(schema.refreshTokens.tokenHash, tokenHash),
-      });
-      if (!stored) return { error: 'Invalid refresh token' };
+      locked = performance.now();
+      const [current] = await tx.select({
+        stored: schema.refreshTokens,
+        user: { id: schema.users.id, email: schema.users.email, status: schema.users.status },
+      }).from(schema.refreshTokens)
+        .leftJoin(schema.users, eq(schema.users.id, schema.refreshTokens.userId))
+        .where(eq(schema.refreshTokens.tokenHash, tokenHash));
+      if (!current) return { error: 'Invalid refresh token' };
+      const { stored, user } = current;
       const now = new Date();
       if (stored.revokedAt) {
         const successor = await tx.query.refreshTokens.findFirst({
@@ -129,21 +154,34 @@ export class TokensService {
         );
         return { error: 'Refresh token reuse detected' };
       }
-      const user = await tx.query.users.findFirst({
-        where: eq(schema.users.id, stored.userId),
-        columns: { id: true, email: true, status: true },
-      });
       if (stored.expiresAt <= now || !user || user.status === 'SUSPENDED' || user.status === 'DELETED') {
         await tx.update(schema.refreshTokens).set({ revokedAt: now }).where(
           and(eq(schema.refreshTokens.familyId, stored.familyId), isNull(schema.refreshTokens.revokedAt)),
         );
         return { error: 'Session expired or account unavailable' };
       }
-      await tx.update(schema.refreshTokens).set({ revokedAt: now }).where(eq(schema.refreshTokens.id, stored.id));
-      const tokens = await this.createPair(tx, user, stored.appId, stored.familyId,
+      const { tokens, row } = this.preparePair(user, stored.appId, stored.familyId,
         deviceFingerprint ?? stored.deviceFingerprint ?? undefined);
+      // The successor is selected FROM the retired row: if the old token is no longer
+      // live, for example after a password reset, nothing is saved.
+      const saved = await tx.execute(sql`
+        with retired as (
+          update refresh_tokens set revoked_at = ${now.toISOString()}::timestamptz
+          where id = ${stored.id}::uuid and revoked_at is null
+          returning id
+        )
+        insert into refresh_tokens (user_id, app_id, family_id, token_hash, device_fingerprint, expires_at)
+        select ${row.userId}::uuid, ${row.appId}::uuid, ${row.familyId}::uuid, ${row.tokenHash}::text,
+          ${row.deviceFingerprint}::varchar, ${row.expiresAt.toISOString()}::timestamptz
+        from retired`);
+      if (saved.rowCount !== 1) return { error: 'Session is no longer active' };
       return { tokens };
     }, { isolationLevel: 'read committed' });
+    const finished = performance.now();
+    onTiming?.({
+      connect: connected - started, lock: locked - lockAsked,
+      queries: (lockAsked - connected) + (finished - locked), total: finished - started,
+    });
     // Throw AFTER commit so replay/expiry revocation is not rolled back.
     if (result.conflict) throw new ConflictException({
       code: 'REFRESH_CONFLICT', message: 'Session refresh already completed in another request. Retry explicitly.',

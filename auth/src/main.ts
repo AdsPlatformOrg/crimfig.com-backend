@@ -49,6 +49,7 @@ async function bootstrap() {
   app.enableCors({
     origin: dashboardOrigins(config.IS_PRODUCTION),
     credentials: true,
+    maxAge: 600, // Browsers may reuse the preflight answer for 10 minutes.
     exposedHeaders:['X-Request-Id','X-Correlation-Id'],
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'],
     allowedHeaders: [

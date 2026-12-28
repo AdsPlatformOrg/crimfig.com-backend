@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Post, Req, UploadedFiles, UseInt
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { PromotersService } from '../promoters/promoters.service';
 import { UploadsService } from '../uploads/uploads.service';
+import { eligibleImageSizes } from '../uploads/image-ad-presets';
 import { AdstationService } from './adstation.service';
 
 @Controller('adstation/direct-creatives')
@@ -26,6 +27,7 @@ export class AdstationUploadController {
     } catch {
       throw new BadRequestException('Invalid image manifest.');
     }
-    return { status: 'success', data: await this.uploads.uploadPrepared(userId, files, manifest) };
+    const image = await this.uploads.uploadPrepared(userId, files, manifest);
+    return { status: 'success', data: { ...image, eligibleSizes: eligibleImageSizes(image.preparation.renditions) } };
   }
 }

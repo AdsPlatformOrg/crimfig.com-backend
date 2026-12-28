@@ -111,7 +111,7 @@ describe('AdStation Security & Zero Commission Invariants (PLAN-0018)', () => {
   });
 
   test('Direct upload rejects missing terms before media storage is called', async () => {
-    const uploadPrepared = jest.fn();
+    const uploadPrepared = jest.fn().mockResolvedValue({ assetId: 'image-1', preparation: { renditions: [{ url: 'https://cdn.example.test/a.webp', width: 300, height: 250, bytes: 2000 }] } });
     const controller = new AdstationUploadController(
       adstationService,
       { getOrCreatePromoter: async () => ({ id: 'promoter-1' }) } as any,
@@ -126,7 +126,9 @@ describe('AdStation Security & Zero Commission Invariants (PLAN-0018)', () => {
     savedRows = [{ acceptedAt: new Date() }];
     await expect(adstationService.directTerms('promoter-1'))
       .resolves.toMatchObject({ version: ADSTATION_TERMS_VERSION, acceptedAt: savedRows[0].acceptedAt });
-    await controller.upload({ user: { sub: 'owner' } }, [], '{}');
+    const uploaded = await controller.upload({ user: { sub: 'owner' } }, [], '{}');
+    expect(uploaded.data.eligibleSizes).toContainEqual({ id: 'medium_rectangle', width: 300, height: 250 });
+    expect(uploaded.data.eligibleSizes).not.toContainEqual(expect.objectContaining({ id: 'leaderboard' }));
     expect(uploadPrepared).toHaveBeenCalledWith('owner', [], {});
   });
 
