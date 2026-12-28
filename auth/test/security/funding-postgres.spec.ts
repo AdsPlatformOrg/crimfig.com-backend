@@ -47,6 +47,7 @@ import { Module, ValidationPipe } from '@nestjs/common';
 import { NestFactory, Reflector } from '@nestjs/core';
 import { AdstationController } from '../../../api/ads-api/src/modules/adstation/adstation.controller';
 import { AdstationService } from '../../../api/ads-api/src/modules/adstation/adstation.service';
+import { UploadsService } from '../../../api/ads-api/src/modules/uploads/uploads.service';
 import { SetupChecksService } from '../../../api/ads-api/src/modules/adstation/setup-checks.service';
 import { AdsAccessGuard } from '../../../api/ads-api/src/modules/security/ads-access.guard';
 import { AdsStaffGrants } from '../../../api/ads-api/src/modules/security/ads-staff-grants';
@@ -129,6 +130,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0049_campaign_report_pseudonyms.sql'), 'utf8'));
     await pool.query('ALTER TABLE adstation_direct_campaigns DROP COLUMN media_asset_id, DROP COLUMN ad_format, DROP COLUMN width, DROP COLUMN height, DROP COLUMN preset_id');
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0059_adstation_direct_creatives_and_network_modes.sql'), 'utf8'));
+    await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0067_direct_deal_slots.sql'), 'utf8'));
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0055_ads_serve_ratings.sql'), 'utf8'));
     // Withdrawal requests email the administrators who can approve them.
     await pool.query("create table platform_roles(key text primary key,scopes text[]);create table platform_user_role_grants(user_id uuid,role_key text,scope text,state text default 'active',valid_from timestamptz default now(),expires_at timestamptz,version integer default 1)");
@@ -698,6 +700,120 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       expect(after['On schedule']).toBeGreaterThan(0);
     } finally { process.env = prior; }
   }, 60000);
+
+  test('PLAN0183 a visitor can load a sponsor image only while its deal is running', async () => {
+    const f = await plan0182Site();
+    const slot = await f.addSlot('shared', { slotType: 'hybrid' });
+    const deal = await f.addDeal(slot.id);
+    const [main] = await db.select().from(schema.adsMediaAssets).where(eq(schema.adsMediaAssets.id, deal.mediaAssetId!));
+    const preparation = { renditions: [{ assetId: main.id, url: '/api/v1/uploads/media/' + main.storageKey }] };
+    await db.update(schema.adsMediaAssets).set({ preparation }).where(eq(schema.adsMediaAssets.id, main.id));
+    const addAsset = async (patch: Record<string, unknown>) => (await db.insert(schema.adsMediaAssets).values({
+      ownerId: owner, storageKey: 'plan0183-' + randomUUID(), cdnUrl: 'https://cdn.example.test/' + randomUUID(), mimeType: 'image/webp', width: 300, height: 250, bytes: 2000,
+      sha256: randomUUID().replace(/-/g, '').repeat(2), status: 'ready', ...patch,
+    } as any).returning())[0];
+    const compact = await addAsset({ preparation });
+    const unused = await addAsset({});
+    const stranger = (await pool.query("insert into users(id,email,status) values($1,$2,'ACTIVE') returning id", [randomUUID(), randomUUID() + '@example.test'])).rows[0];
+    const foreign = await addAsset({ ownerId: stranger.id, preparation });
+    const storage = { isConfigured: () => true, statObject: async () => ({ bytes: 2000 }),
+      getObjectStream: async () => ({ stream: null, contentType: 'image/webp', contentLength: 2000, totalSize: 2000 }) };
+    const uploads = new UploadsService(db, {} as any, {} as any, storage as any);
+    const visible = (asset: { storageKey: string }) => uploads.getMediaStream(asset.storageKey).then(() => true, (error: any) => {
+      if (error?.getStatus?.() !== 404) throw error;
+      return false;
+    });
+    const both = async () => [await visible(main), await visible(compact)];
+    const update = (patch: Record<string, unknown>) => db.update(schema.adstationDirectCampaigns).set(patch)
+      .where(eq(schema.adstationDirectCampaigns.id, deal.id));
+    const day = 86400000;
+
+    expect(await both()).toEqual([true, true]);
+    expect([await visible(unused), await visible(foreign)]).toEqual([false, false]);
+    // An ad served just before its target was met still needs its image.
+    await update({ targetImpressions: 10, deliveredImpressions: 10 });
+    expect(await both()).toEqual([true, true]);
+    for (const status of ['paused', 'archived', 'completed'].filter(value =>
+      (schema.adstationDirectCampaignStatusEnum.enumValues as readonly string[]).includes(value))) {
+      await update({ status });
+      expect([status, ...await both()]).toEqual([status, false, false]);
+    }
+    await update({ status: 'active', startsAt: new Date(Date.now() - 2 * day), endsAt: new Date(Date.now() - day) });
+    expect(await both()).toEqual([false, false]);
+    await update({ startsAt: new Date(Date.now() + day), endsAt: null });
+    expect(await both()).toEqual([false, false]);
+    await update({ startsAt: new Date(Date.now() - day) });
+    expect(await both()).toEqual([true, true]);
+  }, 30000);
+
+  test('PLAN0183 a deal in chosen slots shows and counts only there', async () => {
+    const prior = { ...process.env }; Object.assign(process.env, plan0182Env);
+    try {
+      const f = await plan0182Site();
+      await f.service.acceptDirectTerms(f.promoter.id, '1.0.0');
+      await f.addSlot('network', { slotType: 'network' });
+      const [a, b, c] = [await f.addSlot('a', { slotType: 'hybrid', slotDeliveryPreference: 'off' }),
+        await f.addSlot('b', { slotType: 'hybrid', slotDeliveryPreference: 'off' }), await f.addSlot('c', { slotType: 'hybrid', slotDeliveryPreference: 'off' })];
+      const { mediaAssetId } = await f.addDeal(a.id, { status: 'paused' });
+      const input = { websiteId: f.website.id, clientName: 'Sponsor', campaignTitle: 'Chosen', destinationUrl: 'https://sponsor.example.test', mediaAssetId: mediaAssetId! };
+      const shows = async () => Promise.all([a, b, c].map(async slot => /^direct_/.test((await f.visit(slot).catch(error => {
+        if (!/currently paused/.test(error.message)) throw error;
+        return null;
+      }))?.impToken ?? '')));
+      const listed = async (id: string) => (await f.service.getDirectCampaigns(f.promoter.id, f.website.id)).find(item => item.id === id)!.slotIds;
+
+      const deal = await f.service.createDirectCampaign(f.promoter.id, { ...input, slotIds: [a.id, b.id] });
+      expect([a.id, b.id]).toContain(deal.slotId);
+      expect((await listed(deal.id))!.sort()).toEqual([a.id, b.id].sort());
+      expect(await shows()).toEqual([true, true, false]);
+
+      // Views count in a chosen slot and are refused for one that was not chosen, even with a valid signature.
+      const event = (slotId: string) => ({ impToken: new ImpressionTokenService().generateDirectToken({ servedId: randomUUID(), placementId: slotId,
+        campaignId: deal.id, creativeId: mediaAssetId!, promoterId: f.promoter.id, ipHash: new ImpressionTokenService().hashIp('203.0.113.9') }), type: 'impression', clientIp: '203.0.113.9' }) as any;
+      await f.delivery.logInteraction(event(b.id));
+      await f.delivery.logInteraction(event(c.id)).catch(() => undefined);
+      expect((await pool.query('select slot_id from adstation_ad_events where direct_campaign_id=$1', [deal.id])).rows).toEqual([{ slot_id: b.id }]);
+
+      // A chosen slot in use cannot be switched off, and pausing or losing one never moves the ad elsewhere.
+      await expect(f.service.updateSlot(f.promoter.id, b.id, { adstationEnabled: false })).rejects.toThrow(/Pause or move/);
+      await db.update(schema.adstationSlots).set({ lifecycleStatus: 'paused', isActive: false }).where(eq(schema.adstationSlots.id, a.id));
+      expect(await shows()).toEqual([false, true, false]);
+      await expect(pool.query('delete from adstation_slots where id=$1', [deal.slotId])).rejects.toThrow(/foreign key/);
+      await db.update(schema.adstationSlots).set({ lifecycleStatus: 'active', isActive: true }).where(eq(schema.adstationSlots.id, a.id));
+
+      await f.service.updateDirectCampaign(f.promoter.id, deal.id, { ...input, slotIds: [c.id] });
+      expect([await listed(deal.id), await shows()]).toEqual([[c.id], [false, false, true]]);
+      await f.service.updateDirectCampaign(f.promoter.id, deal.id, { ...input, slotIds: [b.id, c.id] });
+      expect(await shows()).toEqual([false, true, true]);
+      await f.service.updateDirectCampaign(f.promoter.id, deal.id, input);
+      expect([await listed(deal.id), await shows()]).toEqual([null, [true, true, true]]);
+      // Released screens still send one slot.
+      await f.service.updateDirectCampaign(f.promoter.id, deal.id, { ...input, slotId: a.id });
+      expect([await listed(deal.id), await shows()]).toEqual([[a.id], [true, false, false]]);
+    } finally { process.env = prior; }
+  }, 30000);
+
+  test('PLAN0183 a deal cannot choose another website slot, no slots, or a retired one, and a refusal changes nothing', async () => {
+    const f = await plan0182Site();
+    await f.service.acceptDirectTerms(f.promoter.id, '1.0.0');
+    const [a, b] = [await f.addSlot('a', { slotType: 'hybrid' }), await f.addSlot('b', { slotType: 'hybrid' })];
+    const retired = await f.addSlot('retired', { slotType: 'hybrid', retiredAt: new Date() });
+    const [other] = await db.insert(schema.adsPromoterWebsites).values({ promoterId: f.promoter.id, url: 'https://other.example.test',
+      domain: 'other.example.test', verificationToken: randomUUID(), verificationMethod: 'dns_txt' }).returning();
+    const foreign = await f.addSlot('foreign', { slotType: 'hybrid', websiteId: other.id });
+    const { mediaAssetId } = await f.addDeal(a.id, { status: 'paused' });
+    const input = { websiteId: f.website.id, clientName: 'Sponsor', campaignTitle: 'Chosen', destinationUrl: 'https://sponsor.example.test', mediaAssetId: mediaAssetId! };
+    const deal = await f.service.createDirectCampaign(f.promoter.id, { ...input, slotIds: [a.id, b.id] });
+    for (const slotIds of [[a.id, foreign.id], [a.id, randomUUID()], [], [a.id, retired.id]]) {
+      await expect(f.service.createDirectCampaign(f.promoter.id, { ...input, slotIds })).rejects.toThrow();
+      await expect(f.service.updateDirectCampaign(f.promoter.id, deal.id, { ...input, slotIds })).rejects.toThrow();
+    }
+    const deals = await f.service.getDirectCampaigns(f.promoter.id, f.website.id);
+    expect(deals).toHaveLength(2);
+    expect(deals.find(item => item.id === deal.id)!.slotIds!.sort()).toEqual([a.id, b.id].sort());
+    await pool.query('delete from adstation_direct_campaigns');
+    expect((await pool.query('select count(*)::int n from adstation_direct_campaign_slots')).rows[0].n).toBe(0);
+  }, 30000);
 
   test('PLAN0183 many older ads that do not fit cannot hide a newer one that does', async () => {
     const prior = { ...process.env }; Object.assign(process.env, plan0182Env);

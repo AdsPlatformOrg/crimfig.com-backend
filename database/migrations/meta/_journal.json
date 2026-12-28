@@ -446,12 +446,19 @@
     {
       "idx": 63,
       "version": "7",
+      "when": 1798453800000,
+      "tag": "0067_direct_deal_slots",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
       "when": 1798461000000,
       "tag": "0069_mfa_confirmation_and_reset",
       "breakpoints": true
     },
     {
-      "idx": 64,
+      "idx": 65,
       "version": "7",
       "when": 1798464600000,
       "tag": "0070_withdrawal_requests",

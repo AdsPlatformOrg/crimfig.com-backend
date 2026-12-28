@@ -20,6 +20,10 @@ export { CreateSlotDto } from '../publisher-inventory/publisher-inventory.contro
 import { PromotersService } from '../promoters/promoters.service';
 import { SetupChecksService } from './setup-checks.service';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
   IsString,
   IsIn,
   IsOptional,
@@ -43,6 +47,15 @@ export class CreateDirectDealDto {
   @IsOptional()
   @IsString()
   slotId?: string;
+
+  /** The slots to run in. Leave out both this and slotId to run in every AdStation slot. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  slotIds?: string[];
 
   @IsString()
   @MaxLength(150)
