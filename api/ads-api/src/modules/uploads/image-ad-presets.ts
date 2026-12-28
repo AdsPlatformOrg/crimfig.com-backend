@@ -275,3 +275,10 @@ export function selectGeneralSlotImage(
   }
   return null;
 }
+
+/** Approved sizes these images can fill. A slot can show them when it allows one of these sizes. */
+export function eligibleImageSizes(renditions: readonly SlotRendition[]) {
+  return APPROVED_IMAGE_AD_PRESETS
+    .filter(preset => selectGeneralSlotImage(renditions, { allowedPresetIds: JSON.stringify([preset.id]) }))
+    .map(({ id, width, height }) => ({ id, width, height }));
+}

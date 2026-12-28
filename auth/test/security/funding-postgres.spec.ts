@@ -504,14 +504,14 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const visit = (slot: { slotTagId: string }) => delivery.getAdForPlacement(slot.slotTagId, '203.0.113.9',
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36', 'publisher.example.test',
       undefined, undefined, undefined, { containerWidth: 320 }) as Promise<any>;
-    const addDeal = async (slotId: string | null) => {
+    const addDeal = async (slotId: string | null, patch: Record<string, unknown> = {}, size = { width: 300, height: 250 }) => {
       const [asset] = await db.insert(schema.adsMediaAssets).values({
         ownerId: owner, storageKey: 'plan0182-' + randomUUID(), cdnUrl: 'https://cdn.example.test/sponsor.webp',
-        mimeType: 'image/webp', width: 300, height: 250, bytes: 2000, sha256: randomUUID().replace(/-/g, '').repeat(2), status: 'ready',
+        mimeType: 'image/webp', ...size, bytes: 2000, sha256: randomUUID().replace(/-/g, '').repeat(2), status: 'ready',
       }).returning();
       return (await db.insert(schema.adstationDirectCampaigns).values({
         promoterId: promoter.id, websiteId: website.id, slotId, clientName: 'Sponsor', campaignTitle: 'Sponsor ad',
-        destinationUrl: 'https://sponsor.example.test', mediaAssetId: asset.id, imageUrl: asset.cdnUrl, status: 'active',
+        destinationUrl: 'https://sponsor.example.test', mediaAssetId: asset.id, imageUrl: asset.cdnUrl, status: 'active', ...patch,
       }).returning())[0];
     };
     return { promoter, website, service, delivery, addSlot, readSlot, visit, addDeal };
@@ -648,6 +648,64 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       expect({ type: (await f.readSlot(slot.id)).slotType, deals }).toEqual(deals ? { type: 'hybrid', deals: 1 } : { type: 'network', deals: 0 });
     }
   }, 30000);
+
+  async function plan0183Slot() {
+    const f = await plan0182Site();
+    await f.addSlot('supply', { slotType: 'network' });
+    const slot = await f.addSlot('sponsors', { slotType: 'hybrid', slotDeliveryPreference: 'off' });
+    const views = async (count: number) => {
+      const shown: Record<string, number> = {};
+      for (let i = 0; i < count; i++) {
+        const ad = await f.visit(slot);
+        const name = ad?.isHouseAd ? 'network' : ad?.headline ?? 'none';
+        shown[name] = (shown[name] ?? 0) + 1;
+      }
+      return shown;
+    };
+    return { ...f, slot, views };
+  }
+  const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3600000);
+
+  test('PLAN0183 sponsors sharing a slot take turns, even beside an older ad with no end or target', async () => {
+    const prior = { ...process.env }; Object.assign(process.env, plan0182Env);
+    try {
+      const f = await plan0183Slot();
+      await f.addDeal(null, { campaignTitle: 'Older open-ended', startsAt: hoursFromNow(-72) });
+      await f.addDeal(f.slot.id, { campaignTitle: 'Newer', startsAt: hoursFromNow(-1) });
+      await f.addDeal(f.slot.id, { campaignTitle: 'Does not fit', startsAt: hoursFromNow(-90) }, { width: 40, height: 40 });
+      const shown = await f.views(80);
+      expect(Object.keys(shown).sort()).toEqual(['Newer', 'Older open-ended']);
+      // An even split of 80 falls outside 15-65 less than once in ten million runs.
+      expect(shown.Newer).toBeGreaterThanOrEqual(15);
+      expect(shown.Newer).toBeLessThanOrEqual(65);
+    } finally { process.env = prior; }
+  }, 60000);
+
+  test('PLAN0183 an ad behind schedule goes first, whichever started first, and keeps its Low catch-up', async () => {
+    const prior = { ...process.env }; Object.assign(process.env, plan0182Env);
+    try {
+      const f = await plan0183Slot();
+      await f.addDeal(null, { campaignTitle: 'On schedule', startsAt: hoursFromNow(-72), endsAt: hoursFromNow(72), targetImpressions: 100, deliveredImpressions: 90 });
+      const late = await f.addDeal(null, { campaignTitle: 'Behind', startsAt: hoursFromNow(-24), endsAt: hoursFromNow(24), targetImpressions: 1000, deliveredImpressions: 5 });
+      expect(await f.views(15)).toEqual({ Behind: 15 });
+      await f.service.updateSlot(f.promoter.id, f.slot.id, { slotDeliveryPreference: 'low' });
+      expect(await f.views(40)).toEqual({ Behind: 40 });
+      await pool.query('update adstation_direct_campaigns set delivered_impressions=1000 where id=$1', [late.id]);
+      const after = await f.views(20);
+      expect(after.Behind).toBeUndefined();
+      expect(after['On schedule']).toBeGreaterThan(0);
+    } finally { process.env = prior; }
+  }, 60000);
+
+  test('PLAN0183 many older ads that do not fit cannot hide a newer one that does', async () => {
+    const prior = { ...process.env }; Object.assign(process.env, plan0182Env);
+    try {
+      const f = await plan0183Slot();
+      for (let i = 0; i < 55; i++) await f.addDeal(null, { campaignTitle: 'Small ' + i, startsAt: hoursFromNow(-48) }, { width: 40, height: 40 });
+      await f.addDeal(null, { campaignTitle: 'Fits', startsAt: hoursFromNow(-1) });
+      expect(await f.views(5)).toEqual({ Fits: 5 });
+    } finally { process.env = prior; }
+  }, 60000);
 
   test('PLAN0182 migration keeps existing hybrid slots on Network ads until the owner opts in', async () => {
     const f = await plan0182Site();
