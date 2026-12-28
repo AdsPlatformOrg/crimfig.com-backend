@@ -3,7 +3,6 @@ import { JwtService } from '@nestjs/jwt';
 import { createHash } from 'crypto';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { TokensService } from './tokens.service';
-import * as schema from '@crimfig/database/schema';
 
 jest.mock('../../config/config', () => ({ config: { JWT: {
   ACCESS_SECRET: 'rotation-test-signing-secret', ACCESS_EXPIRES_IN: '2m',
@@ -24,6 +23,7 @@ function database() {
     deviceFingerprint: 'device', expiresAt: new Date(Date.now() + 86_400_000) }];
   let tail = Promise.resolve();
   let failInsert = false;
+  let revokedElsewhere = false;
   let account: any = { ...user };
   const matches = (where: any, row: any) => {
     const query = dialect.sqlToQuery(where);
@@ -40,8 +40,22 @@ function database() {
       let before: any[] | undefined;
       const tx = {
         execute: async (statement: any) => {
-          if (!dialect.sqlToQuery(statement).sql.includes('pg_advisory_xact_lock')) return;
-          locks.push(dialect.sqlToQuery(statement).sql);
+          const { sql, params } = dialect.sqlToQuery(statement);
+          if (sql.includes('set_config')) {
+            return { rows: [{ familyId: rows.find(row => row.tokenHash === params[0])?.familyId ?? null }] };
+          }
+          if (sql.includes('with retired')) {
+            if (failInsert) throw new Error('storage failure');
+            const [revokedAt, id, userId, appId, familyId, tokenHash, deviceFingerprint, expiresAt] = params as any[];
+            const old = rows.find(row => row.id === id && row.revokedAt === null);
+            if (!old || revokedElsewhere) return { rowCount: 0 };
+            old.revokedAt = new Date(revokedAt);
+            rows.push({ id: `row-${rows.length}`, userId, appId, familyId, tokenHash, deviceFingerprint,
+              expiresAt: new Date(expiresAt), revokedAt: null });
+            return { rowCount: 1 };
+          }
+          if (!sql.includes('pg_advisory_xact_lock')) return;
+          locks.push(sql);
           const previous = tail;
           tail = new Promise<void>(resolve => { release = resolve; });
           await previous;
@@ -49,16 +63,12 @@ function database() {
         },
         query: {
           refreshTokens: { findFirst: async ({ where }: any) => structuredClone(rows.find(row => matches(where, row))) },
-          users: { findFirst: async () => account },
         },
+        select: () => ({ from: () => ({ leftJoin: () => ({ where: async (where: any) => rows
+          .filter(row => matches(where, row)).map(row => ({ stored: structuredClone(row), user: account })) }) }) }),
         update: () => ({ set: (values: any) => ({ where: async (where: any) => {
           for (const row of rows) if (matches(where, row)) Object.assign(row, values);
         } }) }),
-        insert: (table: any) => ({ values: async (values: any) => {
-          expect(table).toBe(schema.refreshTokens);
-          if (failInsert) throw new Error('storage failure');
-          rows.push({ id: `row-${rows.length}`, ...values, revokedAt: null });
-        } }),
       };
       try { return await work(tx); }
       catch (error) { if (before) rows = before; throw error; }
@@ -68,6 +78,7 @@ function database() {
   return {
     db, locks, rows: () => rows,
     failNextInsert: () => { failInsert = true; },
+    revokeElsewhere: () => { revokedElsewhere = true; },
     accountStatus: (status: string) => { account = { ...user, status }; },
   };
 }
@@ -106,6 +117,24 @@ describe('refresh rotation and revocation', () => {
     await expect(service.rotateRefreshToken('original')).rejects.toThrow('storage failure');
     expect(store.rows()).toHaveLength(1);
     expect(store.rows()[0].revokedAt).toBeNull();
+  });
+
+  it('issues nothing when the token stops being live between the read and the save', async () => {
+    const store = database();
+    store.revokeElsewhere();
+    const service = new TokensService(store.db, new JwtService());
+    await expect(service.rotateRefreshToken('original')).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(store.rows()).toHaveLength(1);
+  });
+
+  it('reports durations only', async () => {
+    const store = database();
+    const service = new TokensService(store.db, new JwtService());
+    const onTiming = jest.fn();
+    await service.rotateRefreshToken('original', undefined, onTiming);
+    const [timing] = onTiming.mock.calls[0];
+    expect(Object.keys(timing).sort()).toEqual(['connect', 'lock', 'queries', 'total']);
+    expect(Object.values(timing).every(value => typeof value === 'number' && value >= 0)).toBe(true);
   });
 
   it('late replay revokes the surviving family and commits before returning 401', async () => {

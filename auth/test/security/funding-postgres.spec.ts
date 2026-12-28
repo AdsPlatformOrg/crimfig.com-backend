@@ -2421,6 +2421,27 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect(await liveTokens(session.familyId)).toHaveLength(1);expect((await pool.query('select count(*)::int count from refresh_tokens')).rows[0].count).toBe(2);
     expect((await liveTokens(session.familyId))[0]).toMatchObject({app_id:session.appId,device_fingerprint:'fixture-device'});
   });
+  test('PLAN0184 rotation uses six round trips and stores the same successor',async()=>{
+    const session=await seedSession();const sent:string[]=[];const client=await pool.connect();const proto=Object.getPrototypeOf(client);const original=proto.query;client.release();
+    const spy=jest.spyOn(proto,'query').mockImplementation(function(this:any,...args:any[]){sent.push(typeof args[0]==='string'?args[0]:args[0].text);return original.apply(this,args);});
+    let timing:any;try {await tokens().rotateRefreshToken(session.raw,undefined,value=>{timing=value;});} finally {spy.mockRestore();}
+    expect(sent).toHaveLength(6);expect(sent[0]).toContain('begin');expect(sent[2]).toContain('pg_advisory_xact_lock');expect(sent[5]).toBe('commit');
+    expect(Object.keys(timing).sort()).toEqual(['connect','lock','queries','total']);
+    const [successor]=await liveTokens(session.familyId);expect(successor).toMatchObject({user_id:owner,app_id:session.appId,device_fingerprint:'fixture-device'});
+    const days=(successor.expires_at.getTime()-Date.now())/86400_000;expect(days).toBeGreaterThan(29.9);expect(days).toBeLessThanOrEqual(30);
+    const old=(await pool.query('select revoked_at from refresh_tokens where token_hash=$1',[hash(session.raw)])).rows[0];expect(Math.abs(old.revoked_at.getTime()-Date.now())).toBeLessThan(10_000);
+  });
+  test('PLAN0184 a session revoked outside the family lock during rotation gets no successor',async()=>{
+    const session=await seedSession(),blocker=await pool.connect();
+    try {
+      await blocker.query('begin');await blocker.query('update refresh_tokens set revoked_at=now() where user_id=$1',[owner]);
+      const attempt=tokens().rotateRefreshToken(session.raw).then(()=>'issued',error=>error.getStatus?.());
+      const waiting="select count(*)::int count from pg_stat_activity where wait_event_type='Lock' and query like '%with retired%' and pid<>pg_backend_pid()";
+      const deadline=Date.now()+4000;while((await pool.query(waiting)).rows[0].count===0){if(Date.now()>deadline)throw Error('Rotation never reached the save');await new Promise(done=>setTimeout(done,20));}
+      await blocker.query('commit');expect(await attempt).toBe(401);
+    } finally {await blocker.query('rollback');blocker.release();}
+    expect(await liveTokens(session.familyId)).toHaveLength(0);expect((await pool.query('select count(*)::int count from refresh_tokens')).rows[0].count).toBe(1);
+  },15000);
   test('concurrent logout and rotation leave no live descendant regardless of winner',async()=>{
     const session=await seedSession();const results=await Promise.allSettled([tokens().rotateRefreshToken(session.raw),tokens().revokeRefreshToken(session.raw,owner)]);
     expect(results[1].status).toBe('fulfilled');expect(await liveTokens(session.familyId)).toHaveLength(0);

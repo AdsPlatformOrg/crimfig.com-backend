@@ -110,7 +110,10 @@ export class AuthController {
     }
 
     const fingerprint = req.headers['x-device-fingerprint'] as string | undefined;
-    const tokens = await this.authService.refreshToken(rt, fingerprint);
+    // Durations only, so slow renewals can be traced without exposing session data.
+    const tokens = await this.authService.refreshToken(rt, fingerprint, timing => {
+      res.setHeader('Server-Timing', Object.entries(timing).map(([name, ms]) => `${name};dur=${ms.toFixed(1)}`).join(', '));
+    });
 
     res.cookie('crimfig_rt', tokens.refreshToken, {
       httpOnly: true,
