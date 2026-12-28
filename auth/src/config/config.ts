@@ -57,7 +57,6 @@ export const config = {
   },
 
   DEFAULTS: {
-    TIMEZONE: process.env.DEFAULT_TIMEZONE ?? 'Africa/Lagos',
     COUNTRY: process.env.DEFAULT_COUNTRY ?? 'NG',
     LOCALE: process.env.DEFAULT_LOCALE ?? 'en',
   },

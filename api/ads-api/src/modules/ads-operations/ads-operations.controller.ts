@@ -99,8 +99,8 @@ export class AdsOperationsController {
     @Body() dto: { method?: unknown },
   ) {
     if (!this.verification) throw new ServiceUnavailableException('Website ownership checks are unavailable');
-    const { isVerified, status, errorMessage } = await this.verification.retestWebsite(websiteId, dto?.method, req.user.sub);
-    return { status: 'success', data: { isVerified, status, errorMessage } };
+    const { isVerified, status, errorMessage, website } = await this.verification.retestWebsite(websiteId, dto?.method, req.user.sub);
+    return { status: 'success', data: { isVerified, status, errorMessage, checkedAt: website.lastVerificationAttemptAt } };
   }
 
   @AdsRoles('ads_admin', 'super_admin', 'ads_reviewer')

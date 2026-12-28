@@ -8,7 +8,7 @@ export const individualProfiles = pgTable('individual_profiles', {
   displayName: varchar('display_name', { length: 100 }),
   avatarUrl: text('avatar_url'),
   bio: text('bio'),
-  timezone: varchar('timezone', { length: 64 }).default('Africa/Lagos'),
+  timezone: varchar('timezone', { length: 64 }), // IANA zone the user chose; null means automatic (their device)
   country: varchar('country', { length: 2 }).default('NG'), // ISO 3166-1 alpha-2
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
