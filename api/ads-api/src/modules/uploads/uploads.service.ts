@@ -17,7 +17,7 @@ import { DATABASE_TOKEN } from "../database/database.module";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as schema from "@crimfig/database/schema";
 import { adsMediaAssets } from "@crimfig/database/schema";
-import { eq, and, or, inArray } from "drizzle-orm";
+import { eq, and, or, inArray, isNull, gt, lte } from "drizzle-orm";
 import * as crypto from "crypto";
 import * as path from "path";
 import { FirebaseStorageService } from "./firebase-storage.service";
@@ -614,7 +614,8 @@ export class UploadsService {
         .limit(1);
       if (!approved) {
         const [house]=await this.db.select({id:schema.adsHouseCreatives.id}).from(schema.adsHouseCreatives).where(and(eq(schema.adsHouseCreatives.isActive,true),eq(schema.adsHouseCreatives.isArchived,false),or(eq(schema.adsHouseCreatives.imageAssetId,asset.id),eq(schema.adsHouseCreatives.videoAssetId,asset.id)))).limit(1);
-        if(!house)throw new NotFoundException("Public media asset not found");
+        if (!house && !(await this.isRunningSponsorImage(asset)))
+          throw new NotFoundException("Public media asset not found");
       }
     }
     if(!this.storageRouter.isConfigured())throw new ServiceUnavailableException('Media storage unavailable');
@@ -624,6 +625,43 @@ export class UploadsService {
     const normalized=range?{start:range.start,end:Math.min(range.end??totalSize-1,totalSize-1)}:undefined;
     const result=await this.storageRouter.getObjectStream(storageKey,normalized);
     return{stream:result.stream,contentType:result.contentType,contentLength:result.contentLength,totalSize:result.totalSize,start:normalized?.start||0,end:normalized?.end??Math.max(0,totalSize-1),partial:!!normalized,contentRange:normalized?`bytes ${normalized.start}-${normalized.end}/${totalSize}`:undefined};
+  }
+
+  /**
+   * True while one of the owner's sponsor deals is running with this image, in any of its prepared sizes.
+   * Target views are ignored, because an ad served just before the target was met still needs its image.
+   */
+  private async isRunningSponsorImage(
+    asset: typeof adsMediaAssets.$inferSelect,
+  ): Promise<boolean> {
+    const mainAssetId = (
+      asset.preparation as { renditions?: { assetId?: string }[] } | null
+    )?.renditions?.[0]?.assetId;
+    const now = new Date();
+    const [deal] = await this.db
+      .select({ id: schema.adstationDirectCampaigns.id })
+      .from(schema.adstationDirectCampaigns)
+      .innerJoin(
+        schema.adsPromoters,
+        eq(schema.adstationDirectCampaigns.promoterId, schema.adsPromoters.id),
+      )
+      .where(
+        and(
+          eq(schema.adsPromoters.userId, asset.ownerId),
+          inArray(schema.adstationDirectCampaigns.mediaAssetId, [
+            asset.id,
+            ...(mainAssetId ? [mainAssetId] : []),
+          ]),
+          eq(schema.adstationDirectCampaigns.status, "active"),
+          lte(schema.adstationDirectCampaigns.startsAt, now),
+          or(
+            isNull(schema.adstationDirectCampaigns.endsAt),
+            gt(schema.adstationDirectCampaigns.endsAt, now),
+          ),
+        ),
+      )
+      .limit(1);
+    return Boolean(deal);
   }
 
   /**
