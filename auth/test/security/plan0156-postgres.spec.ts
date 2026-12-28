@@ -73,7 +73,7 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
       "CREATE TABLE users(id uuid PRIMARY KEY,status text NOT NULL,mfa_enabled boolean NOT NULL DEFAULT false,email text,created_at timestamptz DEFAULT now())",
     );
     await pool.query(
-      "CREATE TABLE mfa_devices(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid REFERENCES users(id),type text,nickname text,credential_id text UNIQUE,counter text DEFAULT '0',is_primary boolean DEFAULT false,is_verified boolean,revoked_at timestamptz,created_at timestamptz,last_used_at timestamptz,secret_or_public_key text)",
+      "CREATE TABLE mfa_devices(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid REFERENCES users(id),type text,nickname text,credential_id text UNIQUE,counter text DEFAULT '0',is_primary boolean DEFAULT false,is_verified boolean,revoked_at timestamptz,created_at timestamptz,last_used_at timestamptz,confirmed_at timestamptz,secret_or_public_key text)",
     );
     await pool.query(
       "CREATE TABLE auth_financial_totp_uses(device_id uuid REFERENCES mfa_devices(id),step bigint,used_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(device_id,step))",
@@ -87,7 +87,17 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
         "utf8",
       ),
     );
-    const mfa = new MfaService(db, {} as any, {} as any);
+    // Only the email table from the withdrawal migration is needed here.
+    await pool.query(
+      readFileSync(
+        resolve(
+          __dirname,
+          "../../../database/migrations/0070_withdrawal_requests.sql",
+        ),
+        "utf8",
+      ).match(/CREATE TABLE IF NOT EXISTS security_email_outbox \([\s\S]*?\n\);/)![0],
+    );
+    const mfa = new MfaService(db, {} as any);
     service = new PlatformAccessService(db, mfa);
     const testing = await Test.createTestingModule({ imports: [TestModule] })
       .overrideGuard(ThrottlerGuard)
@@ -142,7 +152,7 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
       [id, id + "@example.test"],
     );
     await pool.query(
-      "INSERT INTO mfa_devices(user_id,type,is_verified,created_at,secret_or_public_key) VALUES($1,'TOTP',true,now()-interval '30 days',$2)",
+      "INSERT INTO mfa_devices(user_id,type,is_verified,created_at,confirmed_at,secret_or_public_key) VALUES($1,'TOTP',true,now()-interval '30 days',now()-interval '30 days',$2)",
       [
         id,
         Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64"),
@@ -354,6 +364,116 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
     expect((await request(f.target)).status).toBe(403);
     expect(await second.rolesFor(f.target)).toEqual([]);
   });
+  const accessEmails = async (requestId: string) =>
+    (
+      await pool.query(
+        "SELECT kind,user_id,detail FROM security_email_outbox WHERE event_key LIKE $1 ORDER BY event_key",
+        [`admin-access:${requestId}:%`],
+      )
+    ).rows;
+  it("emails the account and the security addresses once when administrator access is given", async () => {
+    const f = await fixture(),
+      expiry = new Date(Date.now() + 86_400_000).toISOString(),
+      p = input(f.target, f.actor, {
+        roleKey: "super_admin",
+        scope: "auth_finance",
+        grantExpiresAt: expiry,
+      });
+    await service.propose(f.actor, p);
+    expect(await accessEmails(p.requestId)).toEqual([]);
+    const approve = () =>
+      service.decide(f.reviewer, p.requestId, {
+        decision: "approve",
+        code: code(f.reviewer),
+      });
+    await approve();
+    await approve();
+    expect(await accessEmails(p.requestId)).toEqual([
+      {
+        kind: "admin_access_given",
+        user_id: f.target,
+        detail: { scope: "auth_finance", expiresAt: expiry, audience: "account" },
+      },
+      {
+        kind: "admin_access_given",
+        user_id: null,
+        detail: { scope: "auth_finance", expiresAt: expiry, audience: "security" },
+      },
+    ]);
+  });
+  it("emails when administrator access is removed, but not for a rejected request or another role", async () => {
+    const f = await fixture();
+    await pool.query(
+      "INSERT INTO platform_user_role_grants(user_id,role_key,scope,state,source) VALUES($1,'super_admin','auth','active','fixture')",
+      [f.target],
+    );
+    const removal = input(f.target, f.actor, {
+      roleKey: "super_admin",
+      scope: "auth",
+      action: "revoke",
+    });
+    await service.propose(f.actor, removal);
+    await service.decide(f.reviewer, removal.requestId, {
+      decision: "approve",
+      code: code(f.reviewer),
+    });
+    expect(
+      (await accessEmails(removal.requestId)).map((r) => [r.kind, r.user_id]),
+    ).toEqual([
+      ["admin_access_removed", f.target],
+      ["admin_access_removed", null],
+    ]);
+    const g = await fixture(),
+      rejected = input(g.target, g.actor, {
+        roleKey: "super_admin",
+        scope: "auth",
+      });
+    await service.propose(g.actor, rejected);
+    await service.decide(g.reviewer, rejected.requestId, {
+      decision: "reject",
+      code: code(g.reviewer),
+    });
+    const h = await fixture(),
+      support = input(h.target, h.actor);
+    await service.propose(h.actor, support);
+    await service.decide(h.reviewer, support.requestId, {
+      decision: "approve",
+      code: code(h.reviewer),
+    });
+    expect(await accessEmails(rejected.requestId)).toEqual([]);
+    expect(await accessEmails(support.requestId)).toEqual([]);
+  });
+  it("sends the same emails when the operator import gives administrator access", async () => {
+    await user(true);
+    const target = await user(),
+      manifest = JSON.stringify({
+        environment: "isolated-test",
+        grants: [
+          { userId: target, roleKey: "super_admin", scope: "ads", source: "PLAN0156:test" },
+          { userId: target, roleKey: "ads_support", scope: "ads", source: "PLAN0156:test" },
+        ],
+      });
+    for (let i = 0; i < 2; i++) {
+      const result = require("child_process").spawnSync(
+        process.execPath,
+        [resolve(__dirname, "../../../scripts/import-platform-grants.cjs")],
+        {
+          input: manifest,
+          encoding: "utf8",
+          env: { ...process.env, DATABASE_URL: process.env.PLAN0009_PG_URL, DB_SSL: "false" },
+        },
+      );
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+    }
+    const { rows } = await pool.query(
+      "SELECT kind,user_id FROM security_email_outbox WHERE kind='admin_access_given' AND detail->>'scope'='ads' ORDER BY user_id NULLS LAST",
+    );
+    expect(rows).toEqual([
+      { kind: "admin_access_given", user_id: target },
+      { kind: "admin_access_given", user_id: null },
+    ]);
+  }, 20000);
   it("rechecks requester/reviewer account status and stale target versions", async () => {
     const f = await fixture(),
       p = input(f.target, f.actor);

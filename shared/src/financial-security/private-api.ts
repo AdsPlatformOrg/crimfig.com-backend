@@ -1,90 +1,225 @@
 import { createPrivateKey, randomUUID, sign } from 'crypto';
-import { ChallengeProposal, proposalMessage } from './challenge-proposal';
-import { evaluateWithdrawal, FinancialProof, independentReviewQuorum, verifyFinancialProof, WithdrawalBinding, withdrawalDigest } from './authorization';
-import { IndependentWithdrawalExecutor } from './executor';
+import { ChallengeItem, ChallengeProposal, challengeLifetime, proposalMessage } from './challenge-proposal';
+import { FinancialProof, PayoutTerms, verifyFinancialProof, WithdrawalBinding, withdrawalBatchDigest, withdrawalDigest } from './authorization';
+import { ExecutionRecord, IndependentWithdrawalExecutor, reviewState } from './executor';
 import { PostgresFinancialAuthority } from './postgres-authority';
 import { PrivateRequest, signPrivateResponse, verifyPrivateRequest } from './private-transport';
-import { FINANCIAL_SECURITY_POLICY as policy } from './policy.config';
+import { FINANCIAL_SECURITY_POLICY as policy, withdrawalReleased } from './policy.config';
 import { PaystackProviderBroker } from './provider-broker';
+import { FinancialIncidentOperations } from './incident-operations';
 
-export interface IndependentQuoteSource {
-  /** Read immutable quote and current identity/destination using a separate read-only database identity. */
-  binding(input: { userId: string; requestId: string; quoteId: string; bankAccountId: string; amountUsdCents: number }): Promise<WithdrawalBinding>;
-  /** Re-read the actual Billing reservation before any execution; no caller-supplied claim boolean. */
-  reservationMatches(binding: WithdrawalBinding): Promise<boolean>;
+/** What an admin must see before approving. Read by the gateway, not supplied by Billing. */
+export interface WithdrawalReviewDetails {
+  ownerEmail: string; ownerName: string | null; bankName: string; accountEnding: string; accountName: string; availableUsdCents: number;
 }
-export interface WorkloadKey { publicKey: string; role: 'billing' | 'auth' }
+/** Promoter-facing. Reasons are neutral and never mention risk checks. */
+export interface OwnerAvailability {
+  availableUsdCents: number; canRequest: boolean;
+  reason: 'account_not_active' | 'email_not_verified' | 'bank_account_needed' | 'waiting_period' | 'below_minimum' | 'contact_support' | null;
+  readyAt: string | null;
+}
+export interface WithdrawalRequestInput { userId: string; requestId: string; quoteId: string; bankAccountId: string; amountUsdCents: number }
+export interface IndependentQuoteSource {
+  /** Read immutable quote and current identity, destination and cleared money using a separate read-only database identity. */
+  binding(input: WithdrawalRequestInput): Promise<WithdrawalBinding>;
+  availability(userId: string, environment: string): Promise<OwnerAvailability>;
+  /** Withdrawals waiting with their money set aside, oldest first. */
+  waiting(): Promise<string[]>;
+  /** Re-read the actual Billing reservation for this attempt and recalculate its naira amount. Null when anything differs. */
+  payout(binding: WithdrawalBinding, attempt: number): Promise<PayoutTerms | null>;
+  reviewDetails(binding: WithdrawalBinding): Promise<WithdrawalReviewDetails>;
+  /** People from the list who share a bank account, now or in the past, with the owner of this withdrawal. */
+  linkedPeople(binding: WithdrawalBinding, personIds: string[]): Promise<string[]>;
+}
+export interface WorkloadKey { publicKey: string; role: 'billing' | 'auth' | 'evidence' }
+const prefix = '/internal/v1/withdrawals/';
+export const FINANCIAL_PRIVATE_ROUTES: Readonly<Record<WorkloadKey['role'], readonly string[]>> = {
+  billing: [...['prepare', 'confirm', 'execute', 'release', 'ready', 'queue', 'approve', 'availability'].map(name => prefix + name),
+    '/internal/v1/incidents/overview', '/internal/v1/incidents/act', '/internal/v1/provider/request', '/internal/v1/provider/webhook'],
+  evidence: ['/internal/v1/provider/observe'],
+  auth: [`${prefix}challenge`, `${prefix}challenge-batch`],
+};
+const QUEUE_PAGE = 50;
 export class FinancialPrivateApi {
   constructor(private readonly store: PostgresFinancialAuthority, private readonly quotes: IndependentQuoteSource,
     private readonly executor: IndependentWithdrawalExecutor, private readonly workloads: Readonly<Record<string, WorkloadKey>>,
     private readonly authKeys: Readonly<Record<string, string>>, private readonly signingKeyId: string, private readonly signingPrivateKey: string,
-    private readonly providerBroker?: PaystackProviderBroker) {}
+    private readonly providerBroker?: PaystackProviderBroker, private readonly incidents?: FinancialIncidentOperations) {}
+  private async reviewer(userId: unknown): Promise<string | undefined> {
+    return typeof userId === 'string' ? this.store.transaction(async tx => (await tx.platformAdmins()).get(userId)) : undefined;
+  }
+  /** Why this admin cannot approve this withdrawal, or null. */
+  private async blocked(record: ExecutionRecord | null, waiting: ReadonlySet<string>, userId: string, personId: string) {
+    if (!record || record.state !== 'pending' || !record.owner || !waiting.has(record.binding.reference) || record.binding.policyVersion !== policy.version) return 'changed' as const;
+    if (record.binding.ownerId === userId || record.binding.ownerPersonId === personId) return 'own_request' as const;
+    return (await this.quotes.linkedPeople(record.binding, [personId])).length ? 'shared_bank_account' as const : null;
+  }
+  private async challengeItem(binding: WithdrawalBinding): Promise<ChallengeItem> {
+    const { bankName, accountEnding } = await this.quotes.reviewDetails(binding);
+    return { reference: binding.reference, digest: withdrawalDigest(binding), ownerId: binding.ownerId, ownerPersonId: binding.ownerPersonId,
+      amountUsdCents: binding.amountUsdCents, minimumKobo: binding.minimumKobo, bankName, accountEnding };
+  }
+  private propose(actorId: string, personId: string, purpose: FinancialProof['purpose'], environment: 'test' | 'live', items: ChallengeItem[]): ChallengeProposal {
+    const now = Date.now(), proposal: ChallengeProposal = { version: 2, keyId: this.signingKeyId, audience: 'financial-auth', challengeId: randomUUID(),
+      actorId, personId, purpose, environment, policyVersion: policy.version, items, issuedAt: now, expiresAt: now + challengeLifetime(purpose), signature: '' };
+    const key = createPrivateKey(this.signingPrivateKey); if (key.asymmetricKeyType !== 'ed25519') throw new Error('Invalid authority signing key');
+    proposal.signature = sign(null, proposalMessage(proposal), key).toString('base64url'); return proposal;
+  }
+  private records(references: string[]) {
+    return this.store.transaction(async tx => { const found = new Map<string, ExecutionRecord | null>(); for (const reference of references) found.set(reference, await tx.load(reference)); return found; });
+  }
+  private selection(value: unknown): string[] {
+    if (!Array.isArray(value) || !value.length || value.length > policy.approvalBatchLimit || new Set(value).size !== value.length
+      || value.some(v => typeof v !== 'string' || !/^wd_[a-f0-9]{40}$/.test(v))) throw new Error('Invalid approval selection');
+    return value;
+  }
+
   async handle(path: string, request: PrivateRequest) {
     const key = this.workloads[request?.keyId];
     if (!key || request.path !== path || !verifyPrivateRequest(request, { [request.keyId]: key.publicKey })) throw new Error('Workload authentication rejected');
-    const routes = key.role === 'billing'
-      ? ['/internal/v1/withdrawals/prepare', '/internal/v1/withdrawals/authorize', '/internal/v1/withdrawals/execute', '/internal/v1/withdrawals/review', '/internal/v1/withdrawals/availability','/internal/v1/provider/request','/internal/v1/provider/webhook']
-      : ['/internal/v1/withdrawals/challenge'];
-    if (!routes.includes(path)) throw new Error('Workload scope denied');
+    if (!FINANCIAL_PRIVATE_ROUTES[key.role]?.includes(path)) throw new Error('Workload scope denied');
     await this.store.consumeWorkloadNonce(request.keyId, request.nonce);
     const input = JSON.parse(request.body);
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid authority request');
-    let result: unknown;
+    return signPrivateResponse(request, await this.route(path, input), this.signingKeyId, this.signingPrivateKey);
+  }
+  private async route(path: string, input: any): Promise<unknown> {
     if (path.startsWith('/internal/v1/provider/')) {
-      if(!this.providerBroker)throw new Error('Provider broker unavailable');
-      result=path.endsWith('/webhook')?{valid:this.providerBroker.verifyWebhook(input.rawBase64,input.signature)}:await this.providerBroker.call(input);
-    } else if (path.endsWith('/availability')) {
-      result = { available: await this.executor.available() };
-    } else if (path.endsWith('/prepare')) {
-      const binding = await this.quotes.binding(input);
-      await this.store.prepare(binding);
-      result = { reference: binding.reference, digest: withdrawalDigest(binding), state: 'awaiting_authorization' };
-    } else if (path.endsWith('/challenge')) {
-      result = await this.store.transaction(async tx => {
-        const record = await tx.load(input.reference);
-        if (!record || record.state !== 'pending') throw new Error('Withdrawal challenge unavailable');
-        const { binding } = record;
-        const owner = input.userId === binding.ownerId;
-        const personId = owner ? binding.ownerPersonId : (await tx.platformAdmins()).get(input.userId);
-        if (!personId || (!owner && personId === binding.ownerPersonId)) throw new Error('Independent identity required');
-        const now = Date.now();
-        if (binding.expiresAt <= now) throw new Error('Withdrawal quote expired');
-        const proposal: ChallengeProposal = { version: 1, keyId: this.signingKeyId, audience: 'financial-auth', challengeId: randomUUID(),
-          actorId: input.userId, personId, purpose: owner ? 'owner_authorization' : 'independent_review', binding,
-          issuedAt: now, expiresAt: Math.min(binding.expiresAt, now + policy.proofLifetimeMs), signature: '' };
-        const key = createPrivateKey(this.signingPrivateKey); if (key.asymmetricKeyType !== 'ed25519') throw new Error('Invalid authority signing key');
-        proposal.signature = sign(null, proposalMessage(proposal), key).toString('base64url'); return proposal;
-      });
-    } else if (path.endsWith('/review')) {
-      const proof = input.proof as FinancialProof;
-      if (proof?.purpose !== 'independent_review' || proof.actorId !== input.userId) throw new Error('Independent review proof required');
-      await this.store.attachProof(input.reference, proof, this.authKeys, Date.now());
-      result = { reference: input.reference, state: 'review_recorded' };
-    } else if (path.endsWith('/authorize')) {
-      if (!await this.executor.available()) throw new Error('Independent withdrawal protection is unavailable');
-      const binding = await this.quotes.binding(input);
-      await this.store.attachProof(binding.reference, input.ownerProof, this.authKeys, Date.now());
-      result = await this.store.transaction(async tx => {
-        const record = await tx.load(binding.reference);
-        if (!record || withdrawalDigest(record.binding) !== withdrawalDigest(binding) || record.state !== 'pending') throw new Error('Withdrawal authorization unavailable');
-        const decision = evaluateWithdrawal(binding, await tx.assess(binding), Date.now());
-        const used = await tx.consumedNonces([record.ownerProof.nonce, ...record.reviews.map(p => p.nonce)]);
-        if (decision.outcome !== 'review' || used.has(record.ownerProof.nonce)
-          || !verifyFinancialProof(record.ownerProof, binding, 'owner_authorization', this.authKeys, Date.now())
-          || !independentReviewQuorum(binding, record.reviews, tx.reviewKeys?await tx.reviewKeys():{}, Date.now(), decision.reviewers, await tx.platformAdmins(), used)) throw new Error('Independent withdrawal review required');
-        return { state: 'authorized', userId: binding.ownerId, requestId: binding.requestId, quoteId: binding.quoteId,
-          bankAccountId: input.bankAccountId, amountUsdCents: binding.amountUsdCents, digest: withdrawalDigest(binding) };
-      });
-    } else {
-      const binding = await this.store.transaction(async tx => {
-        const record = await tx.load(input.reference);
-        if (!record || record.binding.ownerId !== input.userId || withdrawalDigest(record.binding) !== input.digest
-          || record.binding.amountKobo !== input.amountKobo || record.binding.recipientCode !== input.recipientCode || record.binding.environment !== input.domain) throw new Error('Withdrawal execution binding mismatch');
-        return record.binding;
-      });
-      if (!await this.quotes.reservationMatches(binding)) throw new Error('Independent ledger reservation proof unavailable');
-      result = { ...await this.executor.execute(binding.reference), digest: withdrawalDigest(binding) };
+      if (!this.providerBroker) throw new Error('Provider broker unavailable');
+      return path.endsWith('/observe') ? this.providerBroker.observe(input) : path.endsWith('/webhook')
+        ? { valid: this.providerBroker.verifyWebhook(input.rawBase64, input.signature) } : this.providerBroker.call(input);
     }
-    return signPrivateResponse(request, result, this.signingKeyId, this.signingPrivateKey);
+    if (path.startsWith('/internal/v1/incidents/')) {
+      const personId = await this.reviewer(input.userId);
+      if (!this.incidents || !personId) throw new Error('Reviewer access required');
+      if (path.endsWith('/overview')) return { ...await this.incidents.overview(), actorId: input.userId, personId };
+      if (input.proof?.actorId !== input.userId) throw new Error('Signed reviewer action required');
+      return this.incidents.submit(input.proof);
+    }
+    switch (path.slice(prefix.length)) {
+      case 'availability': return this.quotes.availability(input.userId, input.environment);
+      case 'prepare': return this.prepare(input);
+      case 'challenge': return this.ownerChallenge(input);
+      case 'confirm': return this.confirm(input);
+      case 'queue': return this.queue(input);
+      case 'challenge-batch': return this.reviewChallenge(input);
+      case 'approve': return this.approve(input);
+      case 'ready': return this.ready();
+      case 'execute': return this.execute(input);
+      case 'release': return this.executor.release(input.reference, input.attempt);
+      default: throw new Error('Workload scope denied');
+    }
+  }
+
+  // ── Owner ─────────────────────────────────────────────────────────────────
+  private async prepare(input: WithdrawalRequestInput) {
+    const binding = await this.quotes.binding(input);
+    if (!withdrawalReleased(binding.environment)) throw new Error('Withdrawals are not released');
+    await this.store.prepare(binding);
+    return { reference: binding.reference, digest: withdrawalDigest(binding), state: 'awaiting_authorization' };
+  }
+  private async ownerChallenge(input: { userId: string; reference: string }) {
+    const record = (await this.records([input.reference])).get(input.reference);
+    if (!record || record.state !== 'pending' || record.owner || record.binding.ownerId !== input.userId || record.binding.policyVersion !== policy.version) throw new Error('Withdrawal challenge unavailable');
+    return this.propose(input.userId, record.binding.ownerPersonId, 'owner_authorization', record.binding.environment, [await this.challengeItem(record.binding)]);
+  }
+  /** Checks the account and its money again, then records the emailed confirmation. Nothing is approved here. */
+  private async confirm(input: WithdrawalRequestInput & { ownerProof: FinancialProof }) {
+    const binding = await this.quotes.binding(input);
+    if (!withdrawalReleased(binding.environment)) throw new Error('Withdrawals are not released');
+    await this.store.prepare(binding);
+    await this.store.confirm(binding.reference, input.ownerProof, this.authKeys, Date.now());
+    return { state: 'waiting_for_approval', reference: binding.reference, userId: binding.ownerId, requestId: binding.requestId, quoteId: binding.quoteId,
+      bankAccountId: input.bankAccountId, amountUsdCents: binding.amountUsdCents, minimumKobo: binding.minimumKobo, maximumKobo: binding.maximumKobo, digest: withdrawalDigest(binding) };
+  }
+
+  // ── Admin ─────────────────────────────────────────────────────────────────
+  private async queue(input: { userId: string }) {
+    const personId = await this.reviewer(input.userId);
+    if (!personId) throw new Error('Reviewer access required');
+    const open = await this.quotes.waiting(), waiting = new Set(open);
+    const { rows, total } = await this.store.transaction(async tx => {
+      const references = await tx.waiting(open, false), rows = [];
+      for (const reference of references.slice(0, QUEUE_PAGE)) { const record = (await tx.load(reference))!; rows.push({ record, state: await reviewState(tx, record, Date.now()) }); }
+      return { rows, total: references.length };
+    });
+    const items = [];
+    for (const { record, state } of rows) {
+      const { binding } = record;
+      let details: WithdrawalReviewDetails | null = null, reason = state.reason;
+      try { details = await this.quotes.reviewDetails(binding); } catch { reason = 'bank_account_changed'; }
+      items.push({ reference: binding.reference, digest: withdrawalDigest(binding), environment: binding.environment, requestedAt: new Date(record.owner!.recordedAt).toISOString(),
+        amountUsdCents: binding.amountUsdCents, minimumKobo: binding.minimumKobo, details, reviews: state.reviewerPersonIds.length, reviewersRequired: state.reviewers,
+        reviewedByYou: state.reviewerPersonIds.includes(personId), approved: state.approved, reason, recentChange: state.elevated,
+        blocked: details ? await this.blocked(record, waiting, input.userId, personId) : 'changed' });
+    }
+    return { personId, items, total };
+  }
+  /** Signs exactly the requests this admin can approve now, and says which ones were left out. */
+  private async reviewChallenge(input: { userId: string; items: { reference: string; digest: string }[] }) {
+    const references = this.selection(input.items?.map(item => item?.reference)), personId = await this.reviewer(input.userId);
+    if (!personId) throw new Error('Independent identity required');
+    const waiting = new Set(await this.quotes.waiting()), records = await this.records(references), items: ChallengeItem[] = [], leftOut: { reference: string; reason: string }[] = [];
+    let environment: 'test' | 'live' | undefined;
+    for (const { reference, digest } of input.items) {
+      const record = records.get(reference) ?? null;
+      let reason: string | null = await this.blocked(record, waiting, input.userId, personId);
+      if (!reason && (withdrawalDigest(record!.binding) !== digest || (environment && record!.binding.environment !== environment))) reason = 'changed';
+      if (!reason) try { items.push(await this.challengeItem(record!.binding)); environment = record!.binding.environment; } catch { reason = 'changed'; }
+      if (reason) leftOut.push({ reference, reason });
+    }
+    return { proposal: items.length ? this.propose(input.userId, personId, 'independent_review', environment!, items) : null, leftOut };
+  }
+  /** One authenticator code covers the selection. The registered computer signs each payout, so each stands alone. */
+  private async approve(input: { userId: string; covered: string[]; stepUp: FinancialProof; items: { reference: string; proof: FinancialProof }[] }) {
+    const references = this.selection(input.items?.map(item => item?.reference)), waiting = new Set(await this.quotes.waiting()), stepUp = input.stepUp;
+    const before = await this.records(references), linked = new Map<string, string | null>();
+    for (const reference of references) linked.set(reference, await this.blocked(before.get(reference) ?? null, waiting, input.userId, stepUp?.personId));
+    return this.store.transaction(async tx => {
+      const now = Date.now(), personId = (await tx.platformAdmins()).get(input.userId);
+      if (!personId || stepUp?.actorId !== input.userId || stepUp.personId !== personId
+        || !verifyFinancialProof(stepUp, { digest: withdrawalBatchDigest(stepUp.environment, input.covered), environment: stepUp.environment, purpose: 'independent_review', method: 'totp' }, this.authKeys, now)) throw new Error('Reviewer authenticator confirmation required');
+      await tx.consumeStepUp(stepUp.nonce);
+      const approved: string[] = [], leftOut: { reference: string; reason: string }[] = []; let totalUsdCents = 0;
+      for (const { reference, proof } of input.items) {
+        const record = await tx.load(reference), digest = record && withdrawalDigest(record.binding);
+        let reason = linked.get(reference) ?? (record?.state !== 'pending' ? 'changed' : null);
+        if (!reason && (!input.covered.includes(digest!) || record!.binding.environment !== stepUp.environment)) reason = 'not_covered';
+        if (!reason) {
+          const publicKey = proof?.actorId === input.userId && proof.personId === personId ? await tx.devicePublicKey(proof.keyId, proof.actorId, proof.personId) : null;
+          if (!publicKey || Object.values(this.authKeys).includes(publicKey) || !verifyFinancialProof(proof, { digest: digest!, environment: record!.binding.environment,
+            purpose: 'independent_review', method: 'device' }, { [proof.keyId]: publicKey }, now)) reason = 'computer_not_registered';
+        }
+        if (reason) { leftOut.push({ reference, reason }); continue; }
+        await tx.attachReview(reference, { proof, recordedAt: now });
+        approved.push(reference); totalUsdCents += record!.binding.amountUsdCents;
+      }
+      if (approved.length) await tx.notice('payouts_approved', input.userId, { count: approved.length, totalUsdCents });
+      return { approved, leftOut };
+    });
+  }
+
+  // ── Sending ───────────────────────────────────────────────────────────────
+  /** What Billing's background job may send now. Everything is checked again by execute. */
+  private async ready() {
+    const open = await this.quotes.waiting(), available = await this.executor.available();
+    return this.store.transaction(async tx => {
+      const approved: string[] = [], ready: { reference: string; ownerId: string }[] = [];
+      for (const reference of (await tx.waiting(open, true)).slice(0, 200)) {
+        const record = (await tx.load(reference))!, state = await reviewState(tx, record, Date.now());
+        if (state.approved) approved.push(reference);
+        if (available && state.ready && ready.length < 20) ready.push({ reference, ownerId: record.binding.ownerId });
+      }
+      return { available, checksSeenAt: await tx.checksSeenAt(), approved, ready };
+    });
+  }
+  private async execute(input: { reference: string; userId: string; digest: string; attempt: number }) {
+    const record = (await this.records([input.reference])).get(input.reference);
+    if (!record || record.binding.ownerId !== input.userId || withdrawalDigest(record.binding) !== input.digest) throw new Error('Withdrawal execution binding mismatch');
+    const { binding } = record, digest = input.digest;
+    const payout = await this.quotes.payout(binding, input.attempt);
+    if (!payout) return { reference: binding.reference, digest, state: 'held', reason: 'reservation_mismatch' };
+    if ((await this.quotes.linkedPeople(binding, record.reviews.map(review => review.proof.personId))).length) return { reference: binding.reference, digest, state: 'held', reason: 'reviewer_linked_to_owner' };
+    return { ...await this.executor.execute(binding.reference, payout, input.attempt), digest };
   }
 }

@@ -109,7 +109,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await pool.query('create table apps(id uuid primary key)');
     // Actual Drizzle columns/defaults/enums/unique constraints/FKs, not the serialized mock adapter.
     // User identity is a minimal FK fixture; no production migrations or existing records are used.
-    const tables = [schema.billingExchangeRates, schema.billingWallets, schema.billingTransactions, schema.billingSavedCards, schema.billingProviderEvents, schema.refreshTokens, schema.adsCampaigns, schema.adsCampaignEscrows, schema.billingBankAccounts, schema.billingWithdrawalRequests, schema.billingSubscriptions, schema.adsCreativeStacks, schema.adsCreatives, schema.adsCampaignSubmissions, schema.adsCampaignMutations, schema.adsCampaignChanges, schema.adsPromoters, schema.adsReelsConsents, schema.adsPromoterWebsites, schema.adsPromoterApps, schema.adstationSlots, schema.adstationDirectCampaigns, schema.adsSupplyStateHistory, schema.adsTrafficControls, schema.adsEvidenceRecords, schema.adsPlacements, schema.adsServes, schema.adsInteractions, schema.adsClicks, schema.adsAuctionDecisions, schema.adsOpportunityReservations, schema.adsEventAssessments, schema.adsSettlementBatches, schema.adsPromoterSettlementItems, schema.adsSettlementClaims, schema.adsSettlementCarries, schema.adsDeepAuditRuns, schema.adsSettlementRebates, schema.adsPromoterPenalties, schema.oauthClients];
+    const tables = [schema.billingExchangeRates, schema.billingWallets, schema.billingTransactions, schema.billingSavedCards, schema.billingProviderEvents, schema.refreshTokens, schema.adsCampaigns, schema.adsCampaignEscrows, schema.billingBankAccounts, schema.billingWithdrawalRequests, schema.securityEmails, schema.billingSubscriptions, schema.adsCreativeStacks, schema.adsCreatives, schema.adsCampaignSubmissions, schema.adsCampaignMutations, schema.adsCampaignChanges, schema.adsPromoters, schema.adsReelsConsents, schema.adsPromoterWebsites, schema.adsPromoterApps, schema.adstationSlots, schema.adstationDirectCampaigns, schema.adsSupplyStateHistory, schema.adsTrafficControls, schema.adsEvidenceRecords, schema.adsPlacements, schema.adsServes, schema.adsInteractions, schema.adsClicks, schema.adsAuctionDecisions, schema.adsOpportunityReservations, schema.adsEventAssessments, schema.adsSettlementBatches, schema.adsPromoterSettlementItems, schema.adsSettlementClaims, schema.adsSettlementCarries, schema.adsDeepAuditRuns, schema.adsSettlementRebates, schema.adsPromoterPenalties, schema.oauthClients];
     const enums = new Set<string>();
     tables.splice(tables.indexOf(schema.adstationDirectCampaigns) + 1, 0, schema.adstationAdEvents as any);
     tables.splice(tables.indexOf(schema.adsCreatives), 0, schema.adsMediaAssets as any, schema.crimfigGeoTargets as any, schema.adsHouseCreatives as any);
@@ -130,6 +130,8 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await pool.query('ALTER TABLE adstation_direct_campaigns DROP COLUMN media_asset_id, DROP COLUMN ad_format, DROP COLUMN width, DROP COLUMN height, DROP COLUMN preset_id');
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0059_adstation_direct_creatives_and_network_modes.sql'), 'utf8'));
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0055_ads_serve_ratings.sql'), 'utf8'));
+    // Withdrawal requests email the administrators who can approve them.
+    await pool.query("create table platform_roles(key text primary key,scopes text[]);create table platform_user_role_grants(user_id uuid,role_key text,scope text,state text default 'active',valid_from timestamptz default now(),expires_at timestamptz,version integer default 1)");
     const clients = await Promise.all([pool.connect(),pool.connect(),pool.connect()]);
     try { const ids = await Promise.all(clients.map(client=>client.query('select pg_backend_pid() id'))); expect(new Set(ids.map(result=>result.rows[0].id)).size).toBe(3); } finally { clients.forEach(client=>client.release()); }
   }, 30000);
@@ -2558,6 +2560,11 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await db.insert(schema.billingWallets).values({userId:owner,balanceUsdCents:balance});
     return bank.id;
   }
+  /** The only way a real request is made: from a quote its owner confirmed. */
+  async function confirmedWithdrawal() {
+    const bank=await reservableWithdrawal(),request=randomUUID(),quote=await withdrawalLedger().quote(owner,request,bank,500);
+    return {quote,reserved:await withdrawalLedger().reserve(owner,request,bank,500,quote.quoteId,'1'.repeat(64))};
+  }
   test('concurrent quotes are durable, reserve no funds and bind exact net payout on confirmation', async () => {
     const bank = await reservableWithdrawal(), request = randomUUID();
     const quotes = await Promise.all(Array.from({ length: 4 }, () => withdrawalLedger().quote(owner, request, bank, 500)));
@@ -2679,8 +2686,8 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
   });
 
   test('concurrent withdrawal dispatch calls provider once and recovery never sends another payout',async()=>{
-    const bank=await reservableWithdrawal();const reserved=await withdrawalLedger().reserve(owner,randomUUID(),bank,500,undefined,'1'.repeat(64));
-    const proof={reference:reserved.reference,amount:50000,currency:'NGN',domain:'test',recipient:{recipient_code:'RCP_fixture'},transfer_code:'TRF_fixture',status:'pending'};
+    const {reserved,quote}=await confirmedWithdrawal();
+    const proof={reference:reserved.reference,amount:quote.netKobo,currency:'NGN',domain:'test',recipient:{recipient_code:'RCP_fixture'},transfer_code:'TRF_fixture',status:'pending'};
     const provider:any={verifyTransfer:jest.fn(async()=>({...proof,status:'success'}))};
     const authority:any={assertReleased:jest.fn(),execute:jest.fn(async()=>({state:'submitted'}))};
     const dispatcher=()=>new WithdrawalDispatchService(withdrawalLedger(),provider,authority);
@@ -2691,9 +2698,9 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect(await withdrawalWallet()).toEqual({available:1000,locked:0});
   });
   test('lost transfer initialization acknowledgement stays reserved across new instances without replay',async()=>{
-    const bank=await reservableWithdrawal();const reserved=await withdrawalLedger().reserve(owner,randomUUID(),bank,500,undefined,'1'.repeat(64));
+    const {reserved}=await confirmedWithdrawal();
     const provider:any={verifyTransfer:jest.fn(async()=>{throw Error('not found is not absence proof');})};
-    const authority:any={assertReleased:jest.fn(),execute:jest.fn(async()=>{throw Error('lost acknowledgement');})};
+    const authority:any={assertReleased:jest.fn(),execute:jest.fn(async()=>{throw Error('lost acknowledgement');}),release:jest.fn(async()=>({released:false,state:'unknown'}))};
     const dispatcher=()=>new WithdrawalDispatchService(withdrawalLedger(),provider,authority);
     await dispatcher().dispatch(owner,reserved.reference);
     await dispatcher().dispatch(owner,reserved.reference);
@@ -2703,11 +2710,11 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect(provider.verifyTransfer).toHaveBeenCalledTimes(1);
   });
   test('callback before dispatch acknowledgement cannot be overwritten with pending',async()=>{
-    const bank=await reservableWithdrawal();const reserved=await withdrawalLedger().reserve(owner,randomUUID(),bank,500,undefined,'1'.repeat(64));
-    const proof={reference:reserved.reference,amount:50000,currency:'NGN',domain:'test',recipient:{recipient_code:'RCP_fixture'},transfer_code:'TRF_fixture',status:'success'};
+    const {reserved,quote}=await confirmedWithdrawal();
+    const proof={reference:reserved.reference,amount:quote.netKobo,currency:'NGN',domain:'test',recipient:{recipient_code:'RCP_fixture'},transfer_code:'TRF_fixture',status:'success'};
     const authority:any={assertReleased:jest.fn(),execute:jest.fn(async()=>{await withdrawalLedger().complete(reserved.reference,proof);return {state:'submitted'};})};
-    const result=await new WithdrawalDispatchService(withdrawalLedger(),{} as any,authority).dispatch(owner,reserved.reference);
-    expect(result).toMatchObject({status:'completed',confirmation:'confirmed'});expect(await withdrawalWallet()).toEqual({available:1000,locked:0});
+    await new WithdrawalDispatchService(withdrawalLedger(),{} as any,authority).dispatch(owner,reserved.reference);
+    expect((await withdrawalLedger().dispatchIntent(owner,reserved.reference,false)).status).toBe('completed');expect(await withdrawalWallet()).toEqual({available:1000,locked:0});
   });
 
   test('duplicate cancellation refunds only an undispatched owned withdrawal once',async()=>{

@@ -1,6 +1,6 @@
-import { evaluateWithdrawal, independentReviewQuorum, verifyFinancialProof } from './authorization';
+import { evaluateWithdrawal, independentReviewQuorum, ownerConfirmed, payoutWithinBinding } from './authorization';
 import { ExecutionAuthorityStore } from './executor';
-import { FINANCIAL_SECURITY_POLICY as policy } from './policy.config';
+import { FINANCIAL_SECURITY_POLICY as policy, withdrawalReleased } from './policy.config';
 
 /** Read-only approval decision. An unsolicited callback cannot create an intent, claim, debit or refund. */
 export class ProviderApprovalGate {
@@ -15,7 +15,7 @@ export class ProviderApprovalGate {
         const record = await tx.load(request.reference);
         if (!record || !['started','unknown','submitted'].includes(record.state)) return false;
         const b = record.binding, now = this.clock();
-        if (b.environment !== environment || request.amount !== b.amountKobo || request.currency !== 'NGN'
+        if (!withdrawalReleased(b.environment) || b.environment !== environment || !payoutWithinBinding(b, record.payout) || request.amount !== record.payout.amountKobo || request.currency !== 'NGN'
           || request.recipient !== b.recipientCode || request.source !== 'balance') return false;
         const assessment = await tx.assess(b);
         // This transfer already owns one allocation. Remove that allocation before testing the same caps again.
@@ -24,8 +24,8 @@ export class ProviderApprovalGate {
           assessment[field] -= b.amountUsdCents;
         }
         const decision = evaluateWithdrawal(b, assessment, now);
-        return decision.outcome === 'review' && verifyFinancialProof(record.ownerProof,b,'owner_authorization',this.keys,now)
-          && independentReviewQuorum(b,record.reviews,tx.reviewKeys?await tx.reviewKeys():{},now,decision.reviewers,await tx.platformAdmins(),new Set());
+        return decision.outcome === 'review' && ownerConfirmed(b,record.owner,this.keys)
+          && independentReviewQuorum(b,record.reviews,await tx.reviewKeys(),now,decision.reviewers,await tx.platformAdmins(),new Set());
       });
     } catch { return false; }
   }

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'crypto';
 import { FINANCIAL_SECURITY_POLICY as policy } from './policy.config';
 import { AuthorityTransaction, ExecutionAuthorityStore, ExecutionRecord } from './executor';
-import { FinancialProof, IndependentAssessment, WithdrawalBinding, withdrawalDigest, verifyFinancialProof } from './authorization';
+import { FinancialProof, IndependentAssessment, PayoutTerms, RecordedProof, WithdrawalBinding, withdrawalDigest, ownerConfirmed } from './authorization';
 import { AlertLease, financialAlertIntents, PriorityAlertStore, TrustedSecurityEvent } from './alerts';
 
 /** Minimal pg-compatible port: the composition root must supply the isolated database pool. */
@@ -9,8 +9,26 @@ export interface AuthorityConnection {
   query(text: string, values?: unknown[]): Promise<{ rows: any[]; rowCount: number | null }>;
   release(): void;
 }
+export type AuthorityNotice = 'payouts_approved' | 'withdrawals_frozen' | 'withdrawals_unfrozen' | 'device_registered' | 'device_revoked';
+/** Extra writes the gateway needs while it records an approval. The executor never uses them. */
+export interface GatewayTransaction extends AuthorityTransaction {
+  waiting(references: string[], reviewedOnly: boolean): Promise<string[]>;
+  devicePublicKey(keyId: string, actorId: string, personId: string): Promise<string | null>;
+  consumeStepUp(nonce: string): Promise<void>;
+  /** When the evidence checks last completed. */
+  checksSeenAt(): Promise<string | null>;
+  attachReview(reference: string, review: RecordedProof): Promise<void>;
+  notice(kind: AuthorityNotice, actorId: string, detail: object): Promise<void>;
+}
 export interface AuthorityPool { connect(): Promise<AuthorityConnection> }
+/** One notice for the person who acted and one for the security addresses, saved with the change itself. */
+export async function queueNotice(db: Pick<AuthorityConnection, 'query'>, kind: AuthorityNotice, actorId: string, detail: object): Promise<void> {
+  for (const audience of kind.startsWith('withdrawals_') ? ['security'] : ['actor', 'security'])
+    await db.query('INSERT INTO financial_authority.notices(id,kind,audience,actor_id,detail) VALUES($1,$2,$3,$4,$5)', [randomUUID(), kind, audience, actorId, JSON.stringify(detail)]);
+}
 export class PostgresFinancialAuthority implements ExecutionAuthorityStore, PriorityAlertStore {
+  /** Evidence tables are SELECT-only for this role, so they cannot be row-locked. Evidence and hold writers
+   * take the same global allocation lock as transaction(), which keeps each decision's evidence stable. */
   constructor(private readonly pool: AuthorityPool) {}
   private async atomic<T>(work: (db: AuthorityConnection) => Promise<T>): Promise<T> {
     const db = await this.pool.connect();
@@ -42,46 +60,32 @@ export class PostgresFinancialAuthority implements ExecutionAuthorityStore, Prio
       await db.query('INSERT INTO financial_authority.audit(reference,event) VALUES($1,$2)', [binding.reference, 'intent_prepared']);
     });
   }
-  async attachProof(reference: string, proof: FinancialProof, keys: Readonly<Record<string, string>>, now: number): Promise<void> {
+  /** Stores the owner's emailed confirmation once. A repeat of a lost response changes nothing. */
+  async confirm(reference: string, proof: FinancialProof, keys: Readonly<Record<string, string>>, now: number): Promise<void> {
     await this.atomic(async db => {
-      const { rows } = await db.query('SELECT * FROM financial_authority.intents WHERE reference=$1 FOR UPDATE', [reference]);
-      const row = rows[0];
-      let proofKeys=keys;
-      if(proof?.purpose==='independent_review'){
-        const device=await db.query('SELECT public_key FROM financial_authority.admin_devices WHERE key_id=$1 AND actor_id=$2 AND person_id=$3 AND active=true FOR SHARE',[proof.keyId,proof.actorId,proof.personId]);
-        const publicKey=device.rows[0]?.public_key;
-        if(!publicKey||Object.values(keys).includes(publicKey))throw new Error('Independent reviewer device required');
-        proofKeys={[proof.keyId]:publicKey};
-      }
-      if (!row || row.state !== 'pending' || !proof || !['owner_authorization','independent_review'].includes(proof.purpose)
-        || !verifyFinancialProof(proof, row.binding, proof.purpose, proofKeys, now)) throw new Error('Invalid withdrawal proof');
-      if (proof.purpose === 'owner_authorization') {
-        await db.query('UPDATE financial_authority.intents SET owner_proof=$2 WHERE reference=$1', [reference, JSON.stringify(proof)]);
-      } else {
-        const grants = await db.query('SELECT person_id FROM financial_authority.platform_admins WHERE actor_id=$1 AND active=true AND observed_at <= clock_timestamp() AND valid_until > clock_timestamp() FOR SHARE', [proof.actorId]);
-        if (grants.rows[0]?.person_id !== proof.personId || proof.actorId === row.binding.ownerId || proof.personId === row.binding.ownerPersonId) throw new Error('Independent platform administrator required');
-        const reviews = (row.reviews as FinancialProof[]).filter(p => p.actorId !== proof.actorId);
-        if (reviews.length >= 20) throw new Error('Review capacity exceeded');
-        await db.query('UPDATE financial_authority.intents SET reviews=$2 WHERE reference=$1', [reference, JSON.stringify([...reviews, proof])]);
-      }
-      await db.query('INSERT INTO financial_authority.audit(reference,event) VALUES($1,$2)', [reference, `${proof.purpose}_recorded`]);
+      const row = (await db.query('SELECT * FROM financial_authority.intents WHERE reference=$1 FOR UPDATE', [reference])).rows[0];
+      if (row?.confirmed_at && row.owner_proof?.proof?.nonce === proof?.nonce) return;
+      if (!row || row.state !== 'pending' || row.confirmed_at || !ownerConfirmed(row.binding, { proof, recordedAt: now }, keys)) throw new Error('Invalid withdrawal proof');
+      await db.query('UPDATE financial_authority.intents SET owner_proof=$2,confirmed_at=$3 WHERE reference=$1', [reference, JSON.stringify({ proof, recordedAt: now }), new Date(now)]);
+      await db.query('INSERT INTO financial_authority.audit(reference,event) VALUES($1,$2)', [reference, 'owner_authorization_recorded']);
     });
   }
-  async transaction<T>(work: (tx: AuthorityTransaction) => Promise<T>): Promise<T> {
+  async transaction<T>(work: (tx: GatewayTransaction) => Promise<T>): Promise<T> {
     return this.atomic(async db => {
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended('financial-authority-global-allocation',0))");
-      const tx: AuthorityTransaction = {
+      const tx: GatewayTransaction = {
         load: async reference => {
           const { rows } = await db.query('SELECT * FROM financial_authority.intents WHERE reference=$1 FOR UPDATE', [reference]);
           const row = rows[0]; if (!row) return null;
           if (withdrawalDigest(row.binding) !== row.digest) throw new Error('Intent evidence mismatch');
-          return { binding: row.binding, ownerProof: row.owner_proof, reviews: row.reviews, state: row.state } as ExecutionRecord;
+          return { binding: row.binding, owner: row.confirmed_at ? row.owner_proof : null, reviews: row.reviews, state: row.state,
+            payout: row.payout, closedAttempt: row.closed_attempt } as ExecutionRecord;
         },
         assess: async binding => {
-          const { rows } = await db.query('SELECT assessment FROM financial_authority.assessments WHERE digest=$1 FOR SHARE', [withdrawalDigest(binding)]);
+          const { rows } = await db.query('SELECT assessment FROM financial_authority.assessments WHERE digest=$1', [withdrawalDigest(binding)]);
           if (!rows[0]) throw new Error('Independent assessment unavailable');
           const evidence = rows[0].assessment as IndependentAssessment;
-          const holds = await db.query('SELECT scope FROM financial_authority.holds WHERE active=true AND scope=ANY($1::text[]) FOR SHARE',
+          const holds = await db.query('SELECT scope FROM financial_authority.holds WHERE active=true AND scope=ANY($1::text[])',
             [['global', `environment:${binding.environment}`, `owner:${binding.ownerId}`, `destination:${binding.destinationKey}`]]);
           const totals = await db.query(`SELECT
             COALESCE(sum(amount_usd_cents) FILTER (WHERE owner_id=$1 AND allocated_at > clock_timestamp()-interval '24 hours'),0)::text AS owner_day,
@@ -95,16 +99,29 @@ export class PostgresFinancialAuthority implements ExecutionAuthorityStore, Prio
             ownerDayUsdCents: Number(t.owner_day), destinationDayUsdCents: Number(t.destination_day),
             platformHourUsdCents: Number(t.platform_hour), platformDayUsdCents: Number(t.platform_day), outstandingUsdCents: Number(t.outstanding) };
         },
-        platformAdmins: async () => new Map((await db.query('SELECT actor_id,person_id FROM financial_authority.platform_admins WHERE active=true AND observed_at <= clock_timestamp() AND valid_until > clock_timestamp() FOR SHARE')).rows.map(r => [r.actor_id, r.person_id])),
-        reviewKeys:async()=>Object.fromEntries((await db.query('SELECT key_id,public_key FROM financial_authority.admin_devices WHERE active=true FOR SHARE')).rows.map(r=>[r.key_id,r.public_key])),
+        platformAdmins: async () => new Map((await db.query('SELECT actor_id,person_id FROM financial_authority.platform_admins WHERE active=true AND observed_at <= clock_timestamp() AND valid_until > clock_timestamp()')).rows.map(r => [r.actor_id, r.person_id])),
+        reviewKeys: async () => Object.fromEntries((await db.query('SELECT key_id,public_key FROM financial_authority.admin_devices WHERE active=true')).rows.map(r=>[r.key_id,r.public_key])),
         consumedNonces: async nonces => new Set((await db.query('SELECT nonce FROM financial_authority.used_nonces WHERE nonce=ANY($1::text[])', [nonces])).rows.map(r => r.nonce)),
-        claim: async (binding, nonces) => {
-          const result = await db.query("UPDATE financial_authority.intents SET state='started' WHERE reference=$1 AND digest=$2 AND state='pending' RETURNING reference", [binding.reference, withdrawalDigest(binding)]);
+        claim: async (binding, payout: PayoutTerms, nonces) => {
+          const result = await db.query("UPDATE financial_authority.intents SET state='started',payout=$3 WHERE reference=$1 AND digest=$2 AND state='pending' RETURNING reference", [binding.reference, withdrawalDigest(binding), JSON.stringify(payout)]);
           if (result.rowCount !== 1) throw new Error('Execution already claimed');
           await db.query('INSERT INTO financial_authority.allocations(reference,owner_id,destination_id,environment,amount_usd_cents) VALUES($1,$2,$3,$4,$5)',
             [binding.reference, binding.ownerPersonId, binding.destinationKey, binding.environment, binding.amountUsdCents]);
           for (const nonce of nonces) await db.query('INSERT INTO financial_authority.used_nonces(nonce,reference) VALUES($1,$2)', [nonce, binding.reference]);
         },
+        closeAttempt: async (reference, attempt) => { await db.query("UPDATE financial_authority.intents SET closed_attempt=$2 WHERE reference=$1 AND state='pending' AND closed_attempt<$2", [reference, attempt]); },
+        waiting: async (references, reviewedOnly) => (await db.query(`SELECT reference FROM financial_authority.intents WHERE reference=ANY($1::text[]) AND state='pending'
+          AND confirmed_at IS NOT NULL AND (NOT $2::boolean OR jsonb_array_length(reviews)>0) ORDER BY confirmed_at`, [references, reviewedOnly])).rows.map(r => r.reference),
+        devicePublicKey: async (keyId, actorId, personId) => (await db.query('SELECT public_key FROM financial_authority.admin_devices WHERE key_id=$1 AND actor_id=$2 AND person_id=$3 AND active=true', [keyId, actorId, personId])).rows[0]?.public_key ?? null,
+        consumeStepUp: async nonce => { await db.query("INSERT INTO financial_authority.workload_nonces(key_id,nonce) VALUES('reviewer-code',$1)", [nonce]); },
+        checksSeenAt: async () => { const at = (await db.query("SELECT observed_at FROM financial_authority.service_heartbeats WHERE service='evidence'")).rows[0]?.observed_at; return at ? new Date(at).toISOString() : null; },
+        attachReview: async (reference, review) => {
+          const reviews = ((await db.query('SELECT reviews FROM financial_authority.intents WHERE reference=$1', [reference])).rows[0].reviews as RecordedProof[]).filter(r => r.proof.personId !== review.proof.personId);
+          if (reviews.length >= 20) throw new Error('Review capacity exceeded');
+          await db.query('UPDATE financial_authority.intents SET reviews=$2 WHERE reference=$1', [reference, JSON.stringify([...reviews, review])]);
+          await db.query('INSERT INTO financial_authority.audit(reference,event) VALUES($1,$2)', [reference, 'independent_review_recorded']);
+        },
+        notice: (kind, actorId, detail) => queueNotice(db, kind, actorId, detail),
         audit: async (reference, event) => { await db.query('INSERT INTO financial_authority.audit(reference,event) VALUES($1,$2)', [reference, event]); },
       };
       return work(tx);

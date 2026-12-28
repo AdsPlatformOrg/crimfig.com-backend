@@ -25,7 +25,6 @@ export class RequestWithdrawalDto extends QuoteWithdrawalDto {
   @IsUUID('4')
   quoteId: string;
 }
-export class WithdrawalReviewDto { @IsObject() proof: FinancialProof; }
 
 export class RegisterRefundEvidenceDto {
   @IsString()
@@ -76,15 +75,11 @@ export class ApproveRefundReviewDto {
 export class WithdrawalsController {
   constructor(private readonly withdrawalsService: WithdrawalsService, @Optional() private readonly refundReview?: RefundReviewService) {}
   @Get('availability')
-  async availability() { return { status: 'success', data: await this.withdrawalsService.availability() }; }
+  async availability(@Req() req: any) { return { status: 'success', data: await this.withdrawalsService.availability(req.user.sub) }; }
   @Post('authorizations')
   async prepareAuthorization(@Req() req: any, @Body() dto: RequestWithdrawalDto) {
     return { status: 'success', data: await this.withdrawalsService.prepareAuthorization({ userId: req.user.sub,
       requestId: dto.requestId, quoteId: dto.quoteId, bankAccountId: dto.bankAccountId, amountUsd: dto.amountUsd }) };
-  }
-  @Post(':reference/reviews')
-  async reviewAuthorization(@Req() req: any, @Param('reference') reference: string, @Body() dto: WithdrawalReviewDto) {
-    return { status: 'success', data: await this.withdrawalsService.reviewAuthorization(req.user.sub, reference, dto.proof) };
   }
 
   @Get()
@@ -96,7 +91,7 @@ export class WithdrawalsController {
   }
 
   @Post()
-  @ApiOperation({ summary: 'Submit a new withdrawal request' })
+  @ApiOperation({ summary: 'Ask for a withdrawal. An administrator must approve it before anything is sent' })
   async requestWithdrawal(@Req() req: any, @Body() dto: RequestWithdrawalDto) {
     const userId = req.user.sub;
     const result = await this.withdrawalsService.requestWithdrawal({
@@ -128,14 +123,8 @@ export class WithdrawalsController {
     return { status: 'success', data: await this.withdrawalsService.recoverWithdrawal(req.user.sub, reference) };
   }
 
-  @Post(':reference/dispatch')
-  @ApiOperation({ summary: 'Explicitly dispatch an owned undispatched reservation at most once' })
-  async dispatch(@Req() req: any, @Param('reference') reference: string) {
-    return { status: 'success', data: await this.withdrawalsService.dispatchWithdrawal(req.user.sub, reference) };
-  }
-
   @Post(':reference/cancel')
-  @ApiOperation({ summary: 'Cancel an owned reservation only before provider dispatch ownership' })
+  @ApiOperation({ summary: 'Cancel an owned request before it is sent' })
   async cancel(@Req() req: any, @Param('reference') reference: string) {
     return { status: 'success', data: await this.withdrawalsService.cancelWithdrawal(req.user.sub, reference) };
   }

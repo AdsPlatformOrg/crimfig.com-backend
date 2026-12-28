@@ -107,7 +107,7 @@ export {errorMonitorBoundary,ErrorMonitorMetadataGuard} from './monitoring/error
 export * from './ad-authority-policy';
 
 export * from './ad-evidence-journal';
-export { FINANCIAL_SECURITY_POLICY } from './financial-security/policy.config';
+export { FINANCIAL_SECURITY_POLICY, withdrawalReleased, payoutRange } from './financial-security/policy.config';
 export * from './financial-security/authorization';
 export * from './financial-security/proof-issuer';
 export * from './financial-security/challenge-proposal';
@@ -118,6 +118,15 @@ export * from './financial-security/executor';
 export * from './financial-security/paystack-adapter';
 export * from './financial-security/provider-approval';
 export * from './financial-security/provider-broker';
+export * from './financial-security/risk-observations';
+export * from './financial-security/collector';
+export * from './financial-security/evidence';
+export * from './financial-security/alerts';
+export * from './financial-security/alert-monitor';
+export * from './financial-security/urgent-email';
+export * from './financial-security/notices';
+export * from './financial-security/admin-actions';
+export * from './financial-security/incident-operations';
 
 export * from './monitoring/request-diagnostics';
 

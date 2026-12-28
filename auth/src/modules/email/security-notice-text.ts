@@ -1,0 +1,39 @@
+import type { SecurityEmailKind } from '@crimfig/database/schema';
+
+const NOT_YOU = 'If this was not you, change your password and contact support right away.';
+const usd = (cents: unknown) => `$${(Number(cents) / 100).toFixed(2)}`;
+const CHECK_ADMINS = 'If you did not expect this, check the administrator list right away.';
+const areas: Record<string, string> = { ads: 'Ads', auth: 'Accounts', billing: 'Billing', auth_finance: 'Withdrawal approvals' };
+const wait = 'Withdrawals wait 48 hours after this change.';
+/** Account owners never see why staff made a decision. Admin emails never name the account owner. */
+export function securityNoticeText(kind: SecurityEmailKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string } {
+  const amount = usd(detail.amountUsdCents), bank = `${detail.bankName}, account ending ${detail.bankEnding}`;
+  switch (kind) {
+    case 'password_changed': return { subject: 'Your password was changed', body: `The password for your CrimFig account was changed and you were signed out everywhere. ${wait}`, ignore: NOT_YOU };
+    case 'admin_password_changed': return { subject: "An administrator's password was changed", body: `The password for an administrator account was changed and it was signed out everywhere. ${wait}`, ignore: CHECK_ADMINS };
+    case 'admin_access_given': case 'admin_access_removed': {
+      const given = kind === 'admin_access_given', whose = detail.audience === 'account' ? 'your' : 'a', area = areas[String(detail.scope)] ?? 'CrimFig';
+      const until = given && detail.expiresAt ? ` It ends on ${String(detail.expiresAt).slice(0, 10)}.` : '';
+      return { subject: given ? 'Administrator access was given' : 'Administrator access was removed',
+        body: `Administrator access was ${given ? 'given to' : 'removed from'} ${whose} CrimFig account. Area: ${area}.${until}`,
+        ignore: whose === 'your' ? 'If you did not expect this, contact support right away.' : CHECK_ADMINS };
+    }
+    case 'two_step_on': return { subject: 'Two-step sign-in is on', body: 'An authenticator app was set up for your CrimFig account. It can approve withdrawals after 48 hours.', ignore: NOT_YOU };
+    case 'two_step_off': return { subject: 'Two-step sign-in is off', body: 'The authenticator app was removed from your CrimFig account.', ignore: NOT_YOU };
+    case 'two_step_reset': return { subject: 'Your two-step sign-in was reset', body: 'An administrator reset two-step sign-in for your account and signed you out everywhere. Sign in with your password.', ignore: NOT_YOU };
+    case 'admin_two_step_on': return { subject: 'An administrator set up an authenticator app', body: 'An authenticator app was set up for an administrator account. It can approve withdrawals after 48 hours.', ignore: CHECK_ADMINS };
+    case 'admin_two_step_off': return { subject: 'An administrator removed their authenticator app', body: 'An authenticator app was removed from an administrator account.', ignore: CHECK_ADMINS };
+    case 'admin_two_step_reset': return { subject: "An administrator's authenticator app was reset", body: 'Two-step sign-in was reset for an administrator account.', ignore: CHECK_ADMINS };
+    case 'bank_added': return { subject: 'A bank account was added', body: `This bank account was added to your CrimFig account: ${bank}. You can withdraw to it after 24 hours.`, ignore: NOT_YOU };
+    case 'bank_removed': return { subject: 'A bank account was removed', body: `This bank account was removed from your CrimFig account: ${bank}.`, ignore: NOT_YOU };
+    case 'withdrawal_received': return { subject: 'We received your withdrawal request', body: `You asked to withdraw ${amount} to the bank account ending ${detail.bankEnding}. We will email you when it is sent. You can cancel it in Billing until then.`, ignore: NOT_YOU };
+    case 'withdrawal_sent': return { subject: 'Your withdrawal is on its way', body: `Your withdrawal of ${amount} was approved and sent to your bank.` };
+    case 'withdrawal_paid': return { subject: 'Your withdrawal was paid', body: `Your withdrawal of ${amount} was paid to your bank account.` };
+    case 'withdrawal_refused': return { subject: 'Your withdrawal was not approved', body: `Your withdrawal of ${amount} was not approved. The money is back in your CrimFig wallet. Contact support if you have questions.` };
+    case 'withdrawal_returned': return { subject: 'Your withdrawal was returned', body: `Your bank did not accept the withdrawal, so ${amount} is back in your CrimFig wallet. Check your bank account details before you try again.` };
+    case 'withdrawal_confirm_again': return { subject: 'Confirm your withdrawal again', body: `The exchange rate changed since you asked to withdraw ${amount}. Open Billing to confirm the new amount or cancel the request.` };
+    case 'approval_needed': return { subject: 'A withdrawal needs your approval', body: `A request to withdraw ${amount} is waiting. Open Withdrawals in the Billing administration console.` };
+    case 'approval_reminder': return { subject: 'Withdrawals are still waiting', body: `${detail.count} withdrawal request${detail.count === 1 ? ' has' : 's have'} waited more than 24 hours. Open Withdrawals in the Billing administration console.` };
+    case 'withdrawal_checks_stopped': return { subject: 'Withdrawal safety checks have stopped', body: 'The withdrawal safety checks have not reported for over 10 minutes. No withdrawal is sent until they work again. Check the financial worker service.' };
+  }
+}

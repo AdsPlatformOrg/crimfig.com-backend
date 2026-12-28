@@ -33,11 +33,11 @@ describe('PLAN-0052 withdrawal route security gate', () => {
   });
   test('authority failure after claim never retries or refunds', async () => {
     const intent = { claimed: true, status: 'processing', dispatchStarted: false, authorityDigest: 'a'.repeat(64), reference: 'reference', userId: 'owner' };
-    const ledger = { dispatchIntent: jest.fn().mockResolvedValue(intent), complete: jest.fn(), cancel: jest.fn() };
-    const authority = { assertReleased: jest.fn(), execute: jest.fn().mockRejectedValue(new Error('lost response')) };
+    const ledger = { dispatchIntent: jest.fn().mockResolvedValue(intent), complete: jest.fn(), cancel: jest.fn(), reopen: jest.fn() };
+    const authority = { assertReleased: jest.fn(), execute: jest.fn().mockRejectedValue(new Error('lost response')), release: jest.fn().mockResolvedValue({ released: false, state: 'unknown' }) };
     const provider = { initiateTransfer: jest.fn() };
     expect(await new WithdrawalDispatchService(ledger as any, provider as any, authority as any).dispatch('owner', 'reference')).toMatchObject({ confirmation: 'unconfirmed' });
-    expect(authority.execute).toHaveBeenCalledTimes(1); expect(ledger.complete).not.toHaveBeenCalled(); expect(ledger.cancel).not.toHaveBeenCalled(); expect(provider.initiateTransfer).not.toHaveBeenCalled();
+    expect(authority.execute).toHaveBeenCalledTimes(1); expect(ledger.complete).not.toHaveBeenCalled(); expect(ledger.cancel).not.toHaveBeenCalled(); expect(ledger.reopen).not.toHaveBeenCalled(); expect(provider.initiateTransfer).not.toHaveBeenCalled();
   });
   test('existing undispatched request can still be read without new authorization or provider writes', async () => {
     const ledger = { dispatchIntent: jest.fn().mockResolvedValue({ dispatchStarted: false, status: 'pending' }) };
