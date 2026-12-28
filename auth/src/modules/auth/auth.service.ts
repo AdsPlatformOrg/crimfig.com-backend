@@ -7,7 +7,7 @@ import * as argon2 from 'argon2';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
 import { DATABASE_TOKEN } from '../database/database.module';
-import { TokensService } from '../tokens/tokens.service';
+import { TokensService, type RotationTiming } from '../tokens/tokens.service';
 import { EmailService } from '../email/email.service';
 import { config } from '../../config/config';
 import { SignupDto } from './dto/signup.dto';
@@ -142,8 +142,8 @@ export class AuthService {
 
   // ── Refresh Token ─────────────────────────────────────────────────────────
 
-  async refreshToken(rawRefreshToken: string, deviceFingerprint?: string) {
-    const tokens = await this.tokensService.rotateRefreshToken(rawRefreshToken, deviceFingerprint);
+  async refreshToken(rawRefreshToken: string, deviceFingerprint?: string, onTiming?: (timing: RotationTiming) => void) {
+    const tokens = await this.tokensService.rotateRefreshToken(rawRefreshToken, deviceFingerprint, onTiming);
     return tokens;
   }
 

@@ -185,6 +185,7 @@ try {
     ...(process.argv.includes('--plan0122') ? ['--testNamePattern','PLAN0122'] : []),
     ...(process.argv.includes('--plan0131') ? ['--testNamePattern','PLAN0131|PLAN0121 staff meta'] : []),
     ...(process.argv.includes('--plan0172') ? ['--testNamePattern','PLAN0172'] : []),
+    ...(process.argv.includes('--plan0184') ? ['--testNamePattern','PLAN0184|refresh|rotation|late replay|suspended account'] : []),
     ...(process.argv.includes('--plan0183') ? ['--testNamePattern','PLAN0183|PLAN0182|PLAN0172'] : []),
     ...(process.argv.includes('--plan0182') ? ['--testNamePattern','PLAN0182|PLAN0172'] : []),
     ...(process.argv.includes('--plan0177') ? ['--testNamePattern','PLAN0177 request-triggered ownership|PLAN0080 website policy HTTP|PLAN0092 Billing HTTP validates|PLAN0172 Billing HTTP validates','--json','--outputFile=../docs/reviews/plan-0177-on-demand-postgres.json'] : []),
