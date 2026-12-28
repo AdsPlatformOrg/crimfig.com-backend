@@ -115,7 +115,7 @@ export const adstationDirectCampaigns = pgTable(
       .notNull()
       .references(() => adsPromoterWebsites.id, { onDelete: 'cascade' }),
     slotId: uuid('slot_id')
-      .references(() => adstationSlots.id, { onDelete: 'set null' }),
+      .references(() => adstationSlots.id),
 
     clientName: varchar('client_name', { length: 150 }).notNull(),
     campaignTitle: varchar('campaign_title', { length: 255 }).notNull(),
@@ -149,6 +149,15 @@ export const adstationDirectCampaigns = pgTable(
     index('adstation_direct_campaigns_status_idx').on(t.status),
   ],
 );
+
+/** Every slot chosen for a deal that runs in more than one. The deal's own slotId is always one of them. */
+export const adstationDirectCampaignSlots = pgTable('adstation_direct_campaign_slots', {
+  directCampaignId: uuid('direct_campaign_id').notNull().references(() => adstationDirectCampaigns.id, { onDelete: 'cascade' }),
+  slotId: uuid('slot_id').notNull().references(() => adstationSlots.id, { onDelete: 'cascade' }),
+}, t => [
+  primaryKey({ columns: [t.directCampaignId, t.slotId] }),
+  index('adstation_direct_campaign_slots_slot_id_idx').on(t.slotId),
+]);
 
 export const adstationTermsAcceptances = pgTable('adstation_terms_acceptances', {
   promoterId: uuid('promoter_id').notNull().references(() => adsPromoters.id, { onDelete: 'cascade' }),

@@ -442,6 +442,13 @@
       "when": 1798443000000,
       "tag": "0064_account_time_zone_choice",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1798453800000,
+      "tag": "0067_direct_deal_slots",
+      "breakpoints": true
     }
   ]
 }
