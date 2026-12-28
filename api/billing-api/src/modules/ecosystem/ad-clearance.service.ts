@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, lte, ne, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from '@crimfig/database/schema';
 import { DATABASE_TOKEN } from '../database/database.module';
@@ -115,6 +115,14 @@ export class AdClearanceService {
         .for('share', { of: s.adsInteractions });
       if (!claims.length || claims.some(({ event }) => event.verificationVersion !== 2)) {
         throw new ConflictException('Claimed activity requires fraud reconciliation');
+      }
+      // A held click pauses payout. After a rejection, the formal rejection must be recorded first.
+      const held = claims.filter(({ event }) => event.isValid).map(({ event }) => event.id);
+      if (held.length) {
+        const [waiting] = await tx.select({ id: s.adsClickHoldEvents.eventId }).from(s.adsClickHoldEvents)
+          .innerJoin(s.adsClickQuarantineCohorts, eq(s.adsClickQuarantineCohorts.id, s.adsClickHoldEvents.cohortId))
+          .where(and(inArray(s.adsClickHoldEvents.eventId, held), ne(s.adsClickQuarantineCohorts.status, 'approved'))).limit(1);
+        if (waiting) throw new ConflictException('Some of these clicks are held for traffic review');
       }
       if (claims.some(({ event }) => !event.isValid && event.id === meta.settlementClaimId)) {
         throw new ConflictException('Claimed activity requires fraud reconciliation');

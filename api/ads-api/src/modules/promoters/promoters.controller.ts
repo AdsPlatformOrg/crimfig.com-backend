@@ -149,7 +149,7 @@ export class PromotersController {
   }
 
   @Get('quality')
-  @ApiOperation({ summary: 'Get promoter trust score and invalid traffic breakdown' })
+  @ApiOperation({ summary: 'Get account standing' })
   async getQuality(@Req() req: any) {
     const userId = req.user.sub;
     const promoter = await this.promotersService.getOrCreatePromoter(userId);
