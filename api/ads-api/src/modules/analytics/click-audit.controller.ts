@@ -16,6 +16,24 @@ const pageSize = 25;
 export class ClickAuditController {
   constructor(@Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>) {}
 
+  /** Slots to filter by: those of one website, or a search by slot name, website or exact ID. */
+  @Get('slots')
+  @Header('Cache-Control', 'private, no-store')
+  async slots(@Query('website') website?: string, @Query('search') search?: string) {
+    if ((website !== undefined && (typeof website !== 'string' || !uuid.test(website))) ||
+      (search !== undefined && (typeof search !== 'string' || search.length > 200))) {
+      throw new BadRequestException('Invalid slot search.');
+    }
+    const text = (search ?? '').trim().toLowerCase();
+    const result = await this.db.execute(sql`
+      select slot.id, slot.name, site.domain
+      from adstation_slots slot join ads_promoter_websites site on site.id = slot.website_id
+      where true ${website ? sql`and slot.website_id = ${website}::uuid` : sql``}
+        ${text ? sql`and (slot.id::text = ${text} or strpos(lower(slot.name), ${text}) > 0 or strpos(lower(site.domain), ${text}) > 0)` : sql``}
+      order by lower(slot.name), slot.id limit 20`);
+    return { status: 'success', data: result.rows };
+  }
+
   @Get()
   @Header('Cache-Control', 'private, no-store')
   async list(@Query() filters: Record<string, string | undefined>) {

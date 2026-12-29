@@ -34,7 +34,7 @@ export interface IndependentQuoteSource {
 export interface WorkloadKey { publicKey: string; role: 'billing' | 'auth' | 'evidence' }
 const prefix = '/internal/v1/withdrawals/';
 export const FINANCIAL_PRIVATE_ROUTES: Readonly<Record<WorkloadKey['role'], readonly string[]>> = {
-  billing: [...['prepare', 'confirm', 'execute', 'release', 'ready', 'queue', 'approve', 'availability'].map(name => prefix + name),
+  billing: [...['prepare', 'confirm', 'execute', 'release', 'ready', 'queue', 'computers', 'approve', 'availability'].map(name => prefix + name),
     '/internal/v1/incidents/overview', '/internal/v1/incidents/act', '/internal/v1/provider/request', '/internal/v1/provider/webhook'],
   evidence: ['/internal/v1/provider/observe'],
   auth: [`${prefix}challenge`, `${prefix}challenge-batch`],
@@ -107,6 +107,7 @@ export class FinancialPrivateApi {
       case 'challenge': return this.ownerChallenge(input);
       case 'confirm': return this.confirm(input);
       case 'queue': return this.queue(input);
+      case 'computers': return this.computers(input);
       case 'challenge-batch': return this.reviewChallenge(input);
       case 'approve': return this.approve(input);
       case 'ready': return this.ready();
@@ -159,6 +160,12 @@ export class FinancialPrivateApi {
         blocked: details ? await this.blocked(record, waiting, input.userId, personId) : 'changed' });
     }
     return { personId, items, total };
+  }
+  /** Works before an admin can approve, so they can see what setup is still missing. It returns only their own computers. */
+  private async computers(input: { userId: string }) {
+    if (typeof input.userId !== 'string') throw new Error('Account required');
+    const keyIds = await this.store.transaction(tx => tx.deviceKeyIds(input.userId));
+    return { keyIds, canReview: !!await this.reviewer(input.userId) };
   }
   /** Signs exactly the requests this admin can approve now, and says which ones were left out. */
   private async reviewChallenge(input: { userId: string; items: { reference: string; digest: string }[] }) {
