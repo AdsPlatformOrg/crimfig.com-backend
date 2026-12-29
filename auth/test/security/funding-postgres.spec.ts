@@ -97,6 +97,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     }
     return literal(value);
   };
+  const setPaidAds = (enabled: boolean) => pool.query("insert into program_feature_switches(key, enabled) values('paid_ads', $1) on conflict (key) do update set enabled = $1", [enabled]);
   beforeAll(async () => {
     const url = new URL(process.env.PLAN0009_PG_URL!);
     if (url.hostname !== '127.0.0.1' || !['25432', '25444', '25452'].includes(url.port) || url.pathname !== '/plan0009_test' || url.username !== 'plan0009test') throw Error('Refusing non-disposable database');
@@ -132,6 +133,8 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0059_adstation_direct_creatives_and_network_modes.sql'), 'utf8'));
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0067_direct_deal_slots.sql'), 'utf8'));
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0055_ads_serve_ratings.sql'), 'utf8'));
+    await pool.query('create table program_feature_switches(key text primary key, enabled boolean not null, is_locked_off boolean not null default false)');
+    await setPaidAds(true);
     // Withdrawal requests email the administrators who can approve them.
     await pool.query("create table platform_roles(key text primary key,scopes text[]);create table platform_user_role_grants(user_id uuid,role_key text,scope text,state text default 'active',valid_from timestamptz default now(),expires_at timestamptz,version integer default 1)");
     const clients = await Promise.all([pool.connect(),pool.connect(),pool.connect()]);
@@ -147,9 +150,8 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
   test('PLAN0096 matched Android iOS and desktop delivery traverses real HTTP and Billing reservation', async () => {
     const prior = { ...process.env };
     const key = 'plan0096-isolated-authority';
-    Object.assign(process.env, { INTERNAL_ECOSYSTEM_KEY:key, ADS_PAID_SERVING_ENABLED:'true', ADS_PAID_RELEASE_ENABLED:'true',
-      ADS_IMPRESSION_SIGNING_KEY:'plan0096-local-impression-secret-32-bytes', ADS_EVIDENCE_HASH_SECRET:'plan0096-local-evidence-secret-32-bytes',
-      ADS_AUCTION_POLICY_APPROVAL:JSON.stringify({version:'plan0096-fixture',approvedBy:'JED',approvedAt:'2026-11-06T00:00:00Z',pricing:'second_price',bidderGrouping:'advertiser',floors:'bid_and_clearing',fractionalClosure:'write_off_subcent',pctrBasisPoints:150,eventWindowMs:900000,ingestionToleranceMs:60000}) });
+    Object.assign(process.env, { INTERNAL_ECOSYSTEM_KEY:key,
+      ADS_IMPRESSION_SIGNING_KEY:'plan0096-local-impression-secret-32-bytes', ADS_EVIDENCE_HASH_SECRET:'plan0096-local-evidence-secret-32-bytes' });
     const f = await settlementFixture();
     await pool.query("update ads_campaigns set target_devices='[\"desktop\",\"mobile\"]',cost_per_click_usd_cents=10,cost_per_impression_usd_cents=50 where id=$1",[f.campaign.id]);
     await pool.query("update ads_creatives set ad_format='banner',ad_type='text' where id=$1",[f.creative.id]);
@@ -230,7 +232,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const key = 'local-plan0092-authority-key';
     const previousEnv = { ...process.env };
     process.env.INTERNAL_ECOSYSTEM_KEY = key;
-    process.env.ADS_PAID_RELEASE_ENABLED = 'false';
+    await setPaidAds(false);
     @Module({controllers:[AdOpportunityController],providers:[{provide:AdOpportunityService,useValue:new AdOpportunityService(db)}]})
     class BillingHandoffFixture {}
     const app = await NestFactory.create(BillingHandoffFixture, {logger:false});
@@ -247,8 +249,16 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       const body = {serveBefore:new Date(Date.now()+5000).toISOString(),opportunityId:id,campaignId:randomUUID(),creativeId:randomUUID(),submissionId:randomUUID(),contentRevision:1,promoterId:randomUUID(),websiteId:randomUUID(),slotId:randomUUID(),policyVersion:'fixture',priceNanos:'1000',clearingPriceMicros:1,visitorKey:'a'.repeat(64),ipHash:'a'.repeat(16),decision:{}};
       expect((await request(body)).status).toBe(401);
       expect((await request({...body, opportunityId:'invalid'},key)).status).toBe(400);
-      expect((await request(body,key)).status).toBe(503);
-      expect((await request(body,key)).status).toBe(503);
+      const refused = await request(body,key);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({code:'PAID_ADS_OFF'});
+      const status = (internalKey?: string) => fetch(`${base}/status`,{headers:internalKey?{'x-internal-key':internalKey}:{},signal:AbortSignal.timeout(5000)});
+      expect((await status()).status).toBe(401);
+      expect((await (await status(key)).json() as any).data).toMatchObject({ready:false,reasonCodes:expect.arrayContaining(['PAID_ADS_OFF']),rulesVersion:'auction-v1'});
+      await setPaidAds(true);
+      const mismatch = await request(body,key);
+      expect(mismatch.status).toBe(409);
+      expect(await mismatch.json()).toMatchObject({code:'AUCTION_RULES_MISMATCH'});
       expect((await pool.query('select count(*)::int n from ads_opportunity_reservations where opportunity_id=$1',[id])).rows[0].n).toBe(0);
       expect((await fetch(`${base}/${id}`,{headers:{'x-internal-key':key},signal:AbortSignal.timeout(5000)})).status).toBe(404);
       const f = await settlementFixture(undefined, model);
@@ -260,8 +270,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       expect((await read.json() as any).data).toMatchObject({authorityVersion:'opportunity-v1',reservationId:reservation.id,opportunityId:id,state:'HELD'});
 
       Object.assign(process.env, {
-        ADS_PAID_SERVING_ENABLED:'true',ADS_PAID_RELEASE_ENABLED:'true',ADS_EVIDENCE_HASH_SECRET:'plan0092-local-evidence-secret-32-bytes',
-        ADS_AUCTION_POLICY_APPROVAL:JSON.stringify({version:'plan0092-fixture',approvedBy:'JED',approvedAt:'2026-11-03T00:00:00Z',pricing:'second_price',bidderGrouping:'advertiser',floors:'bid_and_clearing',fractionalClosure:'write_off_subcent',pctrBasisPoints:150,eventWindowMs:900000,ingestionToleranceMs:60000}),
+        ADS_EVIDENCE_HASH_SECRET:'plan0092-local-evidence-secret-32-bytes',
       });
       await pool.query('update ads_campaigns set cost_per_click_usd_cents=100,cost_per_impression_usd_cents=50 where id=$1',[f.campaign.id]);
       await pool.query("update ads_creatives set ad_format='banner',ad_type='image',image_url='https://billing.example.test/banner.png' where id=$1",[f.creative.id]);
@@ -275,7 +284,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       });
       const opportunityId=randomUUID(), clearingPriceMicros=reservePriceMicrosForModel(model);
       const priceNanos=eventPriceNanos(model,clearingPriceMicros).toString();
-      const decision={requestId:opportunityId,winnerCampaignId:f.campaign.id,winnerCreativeId:f.creative.id,clearingPriceMicros,billingPriceNanos:priceNanos,policyVersion:'plan0092-fixture',bidderGroupingMode:'advertiser',tieSeed:'fixture',candidateCount:1,eligibleGroupCount:1,evaluatedCandidates:[],excludedCandidates:[]};
+      const decision={requestId:opportunityId,winnerCampaignId:f.campaign.id,winnerCreativeId:f.creative.id,clearingPriceMicros,billingPriceNanos:priceNanos,policyVersion:'auction-v1',bidderGroupingMode:'advertiser',tieSeed:'fixture',candidateCount:1,eligibleGroupCount:1,evaluatedCandidates:[],excludedCandidates:[]};
       process.env.ADS_IMPRESSION_SIGNING_KEY = 'plan0103-local-impression-signing-key';
       const visitorIp = '192.0.2.10';
       const tokens = new ImpressionTokenService();
@@ -3789,26 +3798,9 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
   });
 
   test('PLAN0113 adaptive hourly pacing enforces dynamic WAT ceiling concurrently and resets at WAT midnight', async () => {
-    const priorPolicy = process.env.ADS_AUCTION_POLICY_APPROVAL;
     const priorBurst = process.env.ADS_ADAPTIVE_PACING_MAX_BURST;
-    const priorServing = process.env.ADS_PAID_SERVING_ENABLED;
-    const priorRelease = process.env.ADS_PAID_RELEASE_ENABLED;
     try {
-      process.env.ADS_PAID_SERVING_ENABLED = 'true';
-      process.env.ADS_PAID_RELEASE_ENABLED = 'true';
       process.env.ADS_ADAPTIVE_PACING_MAX_BURST = '3';
-      process.env.ADS_AUCTION_POLICY_APPROVAL = JSON.stringify({
-        version: 'plan0113-isolated-fixture',
-        approvedBy: 'JED',
-        approvedAt: '2026-11-14T00:00:00Z',
-        pricing: 'second_price',
-        bidderGrouping: 'advertiser',
-        floors: 'bid_and_clearing',
-        fractionalClosure: 'write_off_subcent',
-        pctrBasisPoints: 150,
-        eventWindowMs: 900000,
-        ingestionToleranceMs: 60000,
-      });
 
       const submissionId = randomUUID();
       const [campaign] = await db
@@ -3923,7 +3915,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
           promoterId: promoter.id,
           websiteId: site.id,
           slotId: slot.id,
-          policyVersion: 'plan0113-isolated-fixture',
+          policyVersion: 'auction-v1',
           priceNanos: '100000000',
           clearingPriceMicros: 1500000,
           visitorKey: `${idx}`.repeat(64).slice(0, 64),
@@ -3932,7 +3924,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
           decision: {
             requestId: opportunityId,
             slotHandle: slot.slotTagId,
-            policyVersion: 'plan0113-isolated-fixture',
+            policyVersion: 'auction-v1',
             bidderGroupingMode: 'advertiser',
             tieSeed: `tie-${idx}`,
             candidateCount: 1,
@@ -4003,14 +3995,8 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       ).rows[0].n;
       expect(heldCountAfterDailyCap).toBe(1);
     } finally {
-      if (priorPolicy === undefined) delete process.env.ADS_AUCTION_POLICY_APPROVAL;
-      else process.env.ADS_AUCTION_POLICY_APPROVAL = priorPolicy;
       if (priorBurst === undefined) delete process.env.ADS_ADAPTIVE_PACING_MAX_BURST;
       else process.env.ADS_ADAPTIVE_PACING_MAX_BURST = priorBurst;
-      if (priorServing === undefined) delete process.env.ADS_PAID_SERVING_ENABLED;
-      else process.env.ADS_PAID_SERVING_ENABLED = priorServing;
-      if (priorRelease === undefined) delete process.env.ADS_PAID_RELEASE_ENABLED;
-      else process.env.ADS_PAID_RELEASE_ENABLED = priorRelease;
     }
   });
 

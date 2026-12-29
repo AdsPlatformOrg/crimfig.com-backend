@@ -1,23 +1,12 @@
 import { ConflictException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EVENT_WINDOW_MS, INGEST_TOLERANCE_MS } from '@crimfig/shared';
+import { AUCTION_RULES } from '@crimfig/shared';
 import { randomUUID } from 'crypto';
 import { AdOpportunityService } from '../../../api/billing-api/src/modules/ecosystem/ad-opportunity.service';
 import { OpportunityClient, OpportunityConflictError } from '../../../api/ads-api/src/modules/billing/opportunity-client';
 import { auctionScoreMicros, eventPriceNanos } from '../../../api/ads-api/src/modules/delivery/pricing-contract';
 
-const POLICY = {
-  version: '2026-11-14-v1',
-  approvedBy: 'JED',
-  approvedAt: '2026-11-14T00:00:00.000Z',
-  fractionalClosure: 'write_off_subcent',
-  pctrBasisPoints: 150,
-  pricing: 'second_price',
-  bidderGrouping: 'campaign',
-  floors: 'bid_and_clearing',
-  eventWindowMs: EVENT_WINDOW_MS,
-  ingestionToleranceMs: INGEST_TOLERANCE_MS,
-};
+const POLICY = AUCTION_RULES;
 
 function makeInput(overrides: Partial<Record<string, any>> = {}) {
   const opportunityId = randomUUID();
@@ -50,7 +39,7 @@ function makeInput(overrides: Partial<Record<string, any>> = {}) {
       winnerCreativeId: creativeId,
       clearingPriceMicros,
       policyVersion: POLICY.version,
-      bidderGroupingMode: 'campaign',
+      bidderGroupingMode: POLICY.bidderGrouping,
       billingPriceNanos: priceNanos,
       evaluatedCandidates: [],
       excludedCandidates: [],
@@ -164,16 +153,13 @@ function makeDbStub(usage: { outstanding: string; daily: string; hourly: string;
     return chain;
   });
 
-  const db = { transaction: jest.fn(async (fn: any) => fn(tx)) };
+  const db = { execute: jest.fn(async () => ({ rows: [{ enabled: true, is_locked_off: false }] })), transaction: jest.fn(async (fn: any) => fn(tx)) };
   return { db, inserted, inputRef };
 }
 
 describe('PLAN-0112 granular Billing capacity conflict codes', () => {
   const prevEnv = { ...process.env };
   beforeEach(() => {
-    process.env.ADS_PAID_SERVING_ENABLED = 'true';
-    process.env.ADS_PAID_RELEASE_ENABLED = 'true';
-    process.env.ADS_AUCTION_POLICY_APPROVAL = JSON.stringify(POLICY);
   });
   afterEach(() => {
     process.env = { ...prevEnv };

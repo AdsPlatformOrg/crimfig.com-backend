@@ -1,6 +1,7 @@
 import { readinessReport, websiteReadiness } from '../delivery/readiness-report';
-import { paidDeliveryDiagnostics } from '../delivery/paid-delivery-policy';
-import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { paidAdsStatus } from '../delivery/paid-ads-status';
+import { OpportunityClient } from '../billing/opportunity-client';
+import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, ForbiddenException, Optional } from '@nestjs/common';
 import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
@@ -13,7 +14,15 @@ import { and, eq, asc, desc, gte, sql, or, ilike, inArray } from 'drizzle-orm';
 
 @Injectable()
 export class AdsOperationsService {
-  constructor(@Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>) {}
+  constructor(
+    @Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>,
+    @Optional() private readonly billing?: OpportunityClient,
+  ) {}
+
+  /** Whether paid ads can run, as checked by Ads and Billing together. */
+  paidAdsStatus() {
+    return paidAdsStatus(this.db, this.billing);
+  }
 
   /**
    * Super Admin Enforcement: Suspend or Reinstate Website Direct Deals & Policy Status
@@ -90,9 +99,14 @@ export class AdsOperationsService {
   ) {
     if (!['approved', 'rejected', 'testing', 'suspended'].includes(decision)) throw new BadRequestException('Unsupported website policy decision.');
     if (reason !== undefined && (typeof reason !== 'string' || reason.length > 1000)) throw new BadRequestException('Review reason must be at most 1000 characters.');
+    if (decision !== 'approved' && !reason?.trim()) throw new BadRequestException('Give a reason when you take a website off paid ads.');
     return this.db.transaction(async tx => {
       await tx.execute(sql`set local lock_timeout='5s'`);
       await tx.execute(sql`set local statement_timeout='8s'`);
+      // Slots first, then the website: the same order as an installation check, so the two cannot deadlock.
+      const slots = decision === 'approved'
+        ? await tx.select().from(adstationSlots).where(eq(adstationSlots.websiteId, websiteId)).orderBy(asc(adstationSlots.id)).for('update')
+        : [];
       const [existing] = await tx
         .select()
         .from(adsPromoterWebsites)
@@ -140,6 +154,24 @@ export class AdsOperationsService {
         actorRole: 'ads_admin',
         reason: reason || `Website policy set to ${decision}`,
       });
+
+      // A slot installed before approval waits in testing. Nothing else would turn it on.
+      const waiting = slots.filter(slot => slot.lifecycleStatus === 'testing' && slot.isActive && !slot.retiredAt &&
+        slot.installationStatus === 'verified' && lifecycleAfterInstallationCheck(slot, decision, true) === 'active');
+      if (waiting.length) {
+        await tx.update(adstationSlots).set({ lifecycleStatus: 'active', updatedAt: new Date() })
+          .where(inArray(adstationSlots.id, waiting.map(slot => slot.id)));
+        await tx.insert(adsSupplyStateHistory).values(waiting.map(slot => ({
+          entityType: 'slot',
+          entityId: slot.id,
+          dimension: 'lifecycle_status',
+          fromState: 'testing',
+          toState: 'active',
+          actorId: reviewerId || null,
+          actorRole: 'ads_admin',
+          reason: 'Website approved and installation already verified',
+        })));
+      }
       return updated;
     });
   }
@@ -173,6 +205,8 @@ export class AdsOperationsService {
           ilike(adsAuctionDecisions.slotTagId, q),
           sql`${adsAuctionDecisions.requestId}::text ILIKE ${q}`,
           ilike(adsAuctionDecisions.inventoryClass, q),
+          sql`${adsAuctionDecisions.winnerCampaignId}::text ILIKE ${q}`,
+          sql`${adsAuctionDecisions.runnerUpCampaignId}::text ILIKE ${q}`,
         ),
       );
     }
@@ -240,7 +274,7 @@ export class AdsOperationsService {
       slot = s || null;
     }
 
-    const platformDiagnostics = paidDeliveryDiagnostics();
+    const paidAds = await this.paidAdsStatus();
     let pricingBreakdown: Record<string, unknown> | null = null;
     if (row.inventoryClass === 'paid' && row.opportunityReservationId && row.serveId) {
       const result = await this.db.execute(sql`
@@ -278,7 +312,7 @@ export class AdsOperationsService {
       ...row,
       website,
       slot,
-      platformDiagnostics,
+      paidAds,
       pricingBreakdown,
       billingPriceNanos:
         typeof row.billingPriceNanos === 'bigint'
@@ -612,14 +646,16 @@ export class AdsOperationsService {
   async adminUpdateSlotLifecycle(
     slotId: string,
     targetLifecycle: 'active' | 'testing' | 'paused' | 'suspended',
-    reason: string,
+    reason: string | undefined,
     reviewerId?: string,
   ) {
     if (!['active', 'testing', 'paused', 'suspended'].includes(targetLifecycle)) {
       throw new BadRequestException('Invalid target lifecycle status');
     }
-    if (!reason || reason.trim().length < 5) {
-      throw new BadRequestException('A reason of at least 5 characters is required for lifecycle transitions.');
+    if (reason !== undefined && typeof reason !== 'string') throw new BadRequestException('Invalid reason.');
+    const note = reason?.trim();
+    if (!note && targetLifecycle !== 'active') {
+      throw new BadRequestException('Give a reason when you take an ad slot out of delivery.');
     }
 
     return this.db.transaction(async (tx) => {
@@ -697,7 +733,7 @@ export class AdsOperationsService {
         toState: targetLifecycle,
         actorId: reviewerId || null,
         actorRole: 'ads_admin',
-        reason: reason.trim(),
+        reason: note || `Slot set to ${targetLifecycle}`,
       });
 
       return {
@@ -715,12 +751,13 @@ export class AdsOperationsService {
   async adminReviewDirectSlot(
     slotId: string,
     decision: 'approved' | 'rejected',
-    reason: string,
+    reason: string | undefined,
     reviewerId?: string,
   ) {
-    if (!reason || reason.trim().length < 5) {
-      throw new BadRequestException('A review reason of at least 5 characters is required.');
-    }
+    if (!['approved', 'rejected'].includes(decision)) throw new BadRequestException('Invalid review decision.');
+    if (reason !== undefined && typeof reason !== 'string') throw new BadRequestException('Invalid reason.');
+    const note = reason?.trim();
+    if (!note && decision === 'rejected') throw new BadRequestException('Give a reason when you reject an ad slot.');
 
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`set local lock_timeout='5s'`);
@@ -762,7 +799,7 @@ export class AdsOperationsService {
           approvedRevision: decision === 'approved' ? slot.policyRevision : null,
           reviewedAt: new Date(),
           reviewedBy: reviewerId || null,
-          reviewReason: reason.trim(),
+          reviewReason: note || null,
           lifecycleStatus: nextLifecycle,
           updatedAt: new Date(),
         })
@@ -777,7 +814,7 @@ export class AdsOperationsService {
         toState: decision,
         actorId: reviewerId || null,
         actorRole: 'ads_admin',
-        reason: `Revision ${slot.policyRevision} ${decision}: ${reason.trim()}`,
+        reason: `Revision ${slot.policyRevision} ${decision}${note ? `: ${note}` : ''}`,
       });
 
       return {
