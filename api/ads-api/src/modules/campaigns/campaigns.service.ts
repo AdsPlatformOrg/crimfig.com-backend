@@ -36,6 +36,7 @@ import {
   adsCreatives,
   adsCreativeStacks,
   adsMediaAssets,
+  adsModerationDecisions,
   crimfigGeoTargets,
   adsInteractions,
   adsPlacements,
@@ -454,7 +455,7 @@ export class CampaignsService {
         .insert(adsCreativeStacks)
         .values({
           campaignId: campaign.id,
-          name: "Ad Stack #1",
+          name: "Ad group #1",
           position: 1,
           schedule: inherited(),
         })
@@ -520,8 +521,8 @@ export class CampaignsService {
           campaignId,
           schedule: inherited(),
           name: cleanString(
-            name || `Ad Stack #${position}`,
-            "Stack name",
+            name || `Ad group #${position}`,
+            "Ad group name",
             100,
             true,
           ),
@@ -560,13 +561,13 @@ export class CampaignsService {
           ),
         )
         .limit(1);
-      if (!stack) throw new NotFoundException("Ad stack not found.");
+      if (!stack) throw new NotFoundException("Ad group not found.");
 
       const update: Partial<typeof adsCreativeStacks.$inferInsert> = {
         updatedAt: new Date(),
       };
       if (input.name !== undefined)
-        update.name = cleanString(input.name, "Stack name", 100, true);
+        update.name = cleanString(input.name, "Ad group name", 100, true);
       if (input.targetDevices !== undefined) {
         const devices = cleanDevices(input.targetDevices);
         update.targetDevices = devices ? JSON.stringify(devices) : null;
@@ -601,7 +602,7 @@ export class CampaignsService {
         await this.locations.replaceTargets(tx, "stack", stack.id, geo.targets);
       } else if (input.locations !== undefined) {
         throw new BadRequestException(
-          "Choose inherit, global, or targeted before changing stack locations.",
+          "Choose inherit, global, or targeted before changing ad group locations.",
         );
       }
       const [updated] = await tx
@@ -627,19 +628,19 @@ export class CampaignsService {
         .where(and(eq(adsCreativeStacks.campaignId, campaignId), eq(adsCreativeStacks.archived, false)))
         .orderBy(asc(adsCreativeStacks.position));
       if (stacks.length <= 1)
-        throw new BadRequestException("The last ad stack cannot be removed.");
+        throw new BadRequestException("The last ad group cannot be removed.");
       const stack = stacks.find((s: typeof adsCreativeStacks.$inferSelect) => s.id === stackId);
-      if (!stack) throw new NotFoundException("Ad stack not found.");
+      if (!stack) throw new NotFoundException("Ad group not found.");
       if (stack.position === 1)
         throw new BadRequestException(
-          "The default ad stack cannot be removed.",
+          "The first ad group cannot be removed.",
         );
       if (live && campaign.status === 'active') {
         const [other] = await tx.select({id:adsCreatives.id}).from(adsCreatives)
           .innerJoin(adsCreativeStacks,eq(adsCreativeStacks.id,adsCreatives.adStackId))
           .where(and(eq(adsCreatives.campaignId,campaignId),eq(adsCreatives.status,'active'),eq(adsCreatives.reviewStatus,'approved'),
             eq(adsCreativeStacks.archived,false),eq(adsCreativeStacks.reviewStatus,'approved'),sql`${adsCreativeStacks.id} <> ${stackId}`)).limit(1);
-        if (!other) throw new ConflictException('Pause the campaign before archiving its last delivering stack.');
+        if (!other) throw new ConflictException('Pause the campaign before archiving its last delivering ad group.');
       }
       await tx.update(adsCreatives).set({ status: 'archived' }).where(eq(adsCreatives.adStackId, stack.id));
       await tx
@@ -851,7 +852,7 @@ export class CampaignsService {
             .limit(1);
       if (!stack)
         throw new BadRequestException(
-          "Choose a valid ad stack for this campaign.",
+          "Choose a valid ad group for this campaign.",
         );
       const validated = await this.validateCreative(tx, advertiserId, input);
       if(input.sizePolicy==='legacy')throw new BadRequestException('New ads use Dynamic Ad or an explicit approved-size restriction.');
@@ -945,7 +946,7 @@ export class CampaignsService {
         merged.videoUrl = undefined;
       }
       const [targetStack] = await tx.select().from(adsCreativeStacks).where(and(eq(adsCreativeStacks.id, merged.adStackId!), eq(adsCreativeStacks.campaignId, campaign.id), eq(adsCreativeStacks.archived, false))).limit(1);
-      if (!targetStack || existing.creative.status === 'archived') throw new BadRequestException('Choose a current stack in this campaign.');
+      if (!targetStack || existing.creative.status === 'archived') throw new BadRequestException('Choose a current ad group in this campaign.');
       merged.mediaAssetId = input.mediaAssetId === undefined ? existing.creative.mediaAssetId : input.mediaAssetId;
       const validated = await this.validateCreative(tx, advertiserId, merged);
       const values = {
@@ -969,7 +970,7 @@ export class CampaignsService {
         };
       if (live) {
         const current = existing.creative;
-        if (merged.adStackId !== current.adStackId) throw new BadRequestException('A replacement stays in the same stack as the current ad.');
+        if (merged.adStackId !== current.adStackId) throw new BadRequestException('A replacement stays in the same ad group as the current ad.');
         // An approved ad keeps running until its replacement is approved. An ad that never ran is simply swapped.
         const runningId = current.reviewStatus === 'approved' ? current.id : current.replacesCreativeId;
         const dropped = [
@@ -1042,7 +1043,7 @@ export class CampaignsService {
       if (creative.reviewStatus !== 'approved') throw new ConflictException('Only an approved creative can use live controls.');
       const target = input.adStackId ?? creative.adStackId;
       const [stack] = await tx.select().from(adsCreativeStacks).where(and(eq(adsCreativeStacks.id,target),eq(adsCreativeStacks.campaignId,id),eq(adsCreativeStacks.archived,false))).limit(1);
-      if (!stack || (target !== creative.adStackId && stack.reviewStatus !== 'approved')) throw new ConflictException('Choose an approved active stack.');
+      if (!stack || (target !== creative.adStackId && stack.reviewStatus !== 'approved')) throw new ConflictException('Choose an approved active ad group.');
       const [updated] = await tx.update(adsCreatives).set({status:input.status,adStackId:target,updatedAt:new Date()}).where(eq(adsCreatives.id,creativeId)).returning();
       // A waiting replacement moves with its ad, and has nothing to replace once that ad is archived.
       await tx.update(adsCreatives).set({adStackId:target,...(input.status==='archived'?{status:'archived' as const}:{}),updatedAt:new Date()})
@@ -1143,15 +1144,15 @@ export class CampaignsService {
       } else if(input.locations!==undefined) throw new BadRequestException('Choose a geographic mode.');
       if(Object.keys(patch).length) await tx.update(adsCampaigns).set({...patch,updatedAt:new Date()}).where(eq(adsCampaigns.id,id));
       if(input.stacks!==undefined) {
-        if(!Array.isArray(input.stacks)||input.stacks.length<1||input.stacks.length>30) throw new BadRequestException('Save between one and 30 stacks.');
+        if(!Array.isArray(input.stacks)||input.stacks.length<1||input.stacks.length>30) throw new BadRequestException('Save between one and 30 ad groups.');
         const oldStacks=await tx.select().from(adsCreativeStacks).where(eq(adsCreativeStacks.campaignId,id)).orderBy(asc(adsCreativeStacks.position));
         const oldAds=await tx.select().from(adsCreatives).where(eq(adsCreatives.campaignId,id));
         const keptStacks=new Set<string>(),keptAds=new Set<string>();let nextPosition=Math.max(0,...oldStacks.map((s:any)=>s.position))+1;
         for(const stack of input.stacks) {
-          if(!stack || typeof stack!=='object' || Object.keys(stack).some(k=>!['id','name','geoMode','locations','targetDevices','schedule','ads'].includes(k))) throw new BadRequestException('Invalid stack fields.');
-          if(stack.id && (!oldStacks.some((s:any)=>s.id===stack.id&&!s.archived)||keptStacks.has(stack.id))) throw new BadRequestException('Choose a current stack in this campaign.');
+          if(!stack || typeof stack!=='object' || Object.keys(stack).some(k=>!['id','name','geoMode','locations','targetDevices','schedule','ads'].includes(k))) throw new BadRequestException('Invalid ad group fields.');
+          if(stack.id && (!oldStacks.some((s:any)=>s.id===stack.id&&!s.archived)||keptStacks.has(stack.id))) throw new BadRequestException('Choose a current ad group in this campaign.');
           const geo=await this.resolveGeo(stack.geoMode||'inherit',stack.locations);
-          const values={name:cleanString(stack.name,'Stack name',100,true),geoMode:geo.mode,targetDevices:cleanDevices(stack.targetDevices)?JSON.stringify(cleanDevices(stack.targetDevices)):null,schedule:validateSchedule(stack.schedule??inherited(),true),targetHours:null};
+          const values={name:cleanString(stack.name,'Ad group name',100,true),geoMode:geo.mode,targetDevices:cleanDevices(stack.targetDevices)?JSON.stringify(cleanDevices(stack.targetDevices)):null,schedule:validateSchedule(stack.schedule??inherited(),true),targetHours:null};
           const [row]=stack.id ? await tx.update(adsCreativeStacks).set({...values,updatedAt:new Date()}).where(eq(adsCreativeStacks.id,stack.id)).returning():await tx.insert(adsCreativeStacks).values({...values,campaignId:id,position:nextPosition++}).returning();
           keptStacks.add(row.id);await this.locations.replaceTargets(tx,'stack',row.id,geo.targets);
           if(!Array.isArray(stack.ads)||stack.ads.length>100) throw new BadRequestException('Invalid ads.');
@@ -1166,7 +1167,7 @@ export class CampaignsService {
           }
         }
         const originalDefault=oldStacks.find((s:any)=>s.position===1&&!s.archived);
-        if(originalDefault && !keptStacks.has(originalDefault.id)) throw new BadRequestException('Keep the default stack; its ads can be changed.');
+        if(originalDefault && !keptStacks.has(originalDefault.id)) throw new BadRequestException('Keep the first ad group; its ads can be changed.');
         for(const ad of oldAds) if(!keptAds.has(ad.id)&&ad.status!=='archived') await tx.update(adsCreatives).set({status:'archived',updatedAt:new Date()}).where(eq(adsCreatives.id,ad.id));
         for(const stack of oldStacks) if(!keptStacks.has(stack.id)&&!stack.archived) await tx.update(adsCreativeStacks).set({archived:true,updatedAt:new Date()}).where(eq(adsCreativeStacks.id,stack.id));
       }
@@ -1209,13 +1210,13 @@ export class CampaignsService {
       }
       if (stacks.length === 0)
         throw new BadRequestException(
-          "Add at least one ad stack before submitting.",
+          "Add at least one ad group before submitting.",
         );
       const creatives = await tx
         .select()
         .from(adsCreatives)
         .where(and(eq(adsCreatives.campaignId, campaignId), sql`${adsCreatives.status} <> 'archived'`));
-      if (creatives.some(c => !stacks.some(s => s.id === c.adStackId))) throw new BadRequestException('An ad points to an unavailable stack.');
+      if (creatives.some(c => !stacks.some(s => s.id === c.adStackId))) throw new BadRequestException('An ad points to an unavailable ad group.');
       for (const creative of creatives) await this.validateCreative(tx, advertiserId, { ...creative, sizePolicy:creative.sizePolicy as CreativeSizePolicy,allowedPresetIds:parseJsonArray(creative.allowedPresetIds,[]),adType:creative.adType, adFormat:creative.adFormat, mediaAssetId:creative.mediaAssetId??undefined, imageUrl:creative.imageUrl??undefined,videoUrl:creative.videoUrl??undefined });
       for (const stack of stacks) {
         const stackCreatives = creatives.filter(
@@ -1265,7 +1266,7 @@ export class CampaignsService {
         if (stack.geoMode === "targeted") {
           if (!geoTargetingEnabled())
             throw new BadRequestException(
-              "Location targeting is not available yet. Change stack geography to Global or inherit the campaign.",
+              "Location targeting is not available yet. Set the ad group’s locations to Global or the same as the campaign.",
             );
           const targets = await tx
             .select({ id: crimfigGeoTargets.id })
@@ -1392,15 +1393,17 @@ export class CampaignsService {
     const matches = search.trim()
       ? sql`strpos(lower(${adsCampaigns.title}), lower(${search.trim()})) > 0`
       : undefined;
-    const statusFilter=status==='all'?and(owner,sql`${adsCampaigns.status} <> 'trash'`):and(owner,status==='under_review'?review:and(eq(adsCampaigns.status,status as any),status==='paused'?sql`${adsCampaigns.moderationStatus} NOT IN ('pending_primary_review','pending_manager_approval')`:undefined));
+    // An ended or used-up campaign keeps its stored status, so its owner can still extend it and no reward or money rule changes.
+    const finished=sql<boolean>`coalesce(${adsCampaigns.moderationStatus} = 'approved' AND ${adsCampaigns.status} IN ('active','paused') AND (${adsCampaigns.remainingBudgetUsdCents} <= 0 OR ${adsCampaigns.endsAt} <= now()), false)`;
+    const statusFilter=status==='all'?and(owner,sql`${adsCampaigns.status} <> 'trash'`):and(owner,status==='under_review'?review:status==='completed'?or(eq(adsCampaigns.status,'completed'),finished):and(eq(adsCampaigns.status,status as any),sql`NOT ${finished}`,status==='paused'?sql`${adsCampaigns.moderationStatus} NOT IN ('pending_primary_review','pending_manager_approval')`:undefined));
     const filtered = and(statusFilter, matches);
     const order = campaignListOrder(sort);
     return this.db.transaction(async tx=>{
       const rows=await tx.select().from(adsCampaigns).where(filtered).orderBy(order,desc(adsCampaigns.id)).limit(pageSize).offset((page-1)*pageSize);
       const [total]=await tx.select({count:sql<number>`count(*)::int`}).from(adsCampaigns).where(filtered);
-      const counts=await tx.select({status:adsCampaigns.status,moderationStatus:adsCampaigns.moderationStatus,count:sql<number>`count(*)::int`}).from(adsCampaigns).where(and(owner,matches)).groupBy(adsCampaigns.status,adsCampaigns.moderationStatus);
+      const counts=await tx.select({status:adsCampaigns.status,moderationStatus:adsCampaigns.moderationStatus,finished,count:sql<number>`count(*)::int`}).from(adsCampaigns).where(and(owner,matches)).groupBy(adsCampaigns.status,adsCampaigns.moderationStatus,finished);
       const summary:Record<string,number>={all:0};
-      for(const row of counts){const key=['pending_primary_review','pending_manager_approval'].includes(row.moderationStatus)?'under_review':row.status;summary[key]=(summary[key]??0)+row.count;if(row.status!=='trash')summary.all+=row.count;}
+      for(const row of counts){const key=['pending_primary_review','pending_manager_approval'].includes(row.moderationStatus)?'under_review':row.finished?'completed':row.status;summary[key]=(summary[key]??0)+row.count;if(row.status!=='trash')summary.all+=row.count;}
 
       // Fetch creative counts for rows
       const rowIds = rows.map(r => r.id);
@@ -1693,6 +1696,39 @@ export class CampaignsService {
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   }
 
+  /**
+   * Why reviewers turned items down since the campaign was last submitted. Starting to edit keeps the reasons; submitting again hides them.
+   * A replacement ad on a live campaign has its own scoped submission, so it neither hides nor resets the campaign's reasons.
+   * Only the note written for the advertiser leaves this method. Internal notes, staff ids and override reasons never do.
+   */
+  private async reviewFeedback(campaignId: string) {
+    const decisions = await this.db
+      .select({
+        targetType: adsModerationDecisions.targetType,
+        targetId: adsModerationDecisions.targetId,
+        decision: adsModerationDecisions.decision,
+        reasonCode: adsModerationDecisions.reasonCode,
+        advertiserNote: adsModerationDecisions.advertiserNote,
+        isEmergencyOverride: adsModerationDecisions.isEmergencyOverride,
+        decidedAt: adsModerationDecisions.createdAt,
+      })
+      .from(adsModerationDecisions)
+      .innerJoin(adsCampaignSubmissions, eq(adsCampaignSubmissions.id, adsModerationDecisions.submissionId))
+      .where(and(
+        eq(adsCampaignSubmissions.campaignId, campaignId),
+        sql`${adsCampaignSubmissions.submittedAt} >= coalesce((SELECT max(latest.submitted_at) FROM ads_campaign_submissions latest
+          WHERE latest.campaign_id = ${campaignId}::uuid AND latest.snapshot->'scope' IS NULL), '-infinity')`,
+      ))
+      .orderBy(desc(adsModerationDecisions.createdAt));
+    const seen = new Set<string>();
+    return decisions.flatMap(({ decision, isEmergencyOverride, ...item }) => {
+      const key = `${item.targetType}:${item.targetId}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return decision === 'rejected' ? [{ ...item, reasonCode: isEmergencyOverride ? null : item.reasonCode }] : [];
+    });
+  }
+
   async getCampaignDetails(campaignId: string, advertiserId: string) {
     if (!advertiserId) throw new NotFoundException("Campaign not found.");
     const [campaign] = await this.db
@@ -1789,6 +1825,8 @@ export class CampaignsService {
       const inherited = stack.geoMode === "inherit";
       return {
         ...stack,
+        // Names we gave before "Ad Stacks" became "Ad groups". Names people chose are never changed.
+        name: stack.name.replace(/^Ad Stack #(\d+)$/, 'Ad group #$1'),
         creatives: creativeViews.filter((c) => c.adStackId === stack.id),
         settings: {
           geoMode: stack.geoMode,
@@ -1837,6 +1875,9 @@ export class CampaignsService {
             .limit(1)
         : [];
 
+    const shown = new Set([campaignId, ...stacks.map((stack) => stack.id), ...creatives.map((creative) => creative.id)]);
+    const reviewFeedback = (await this.reviewFeedback(campaignId)).filter((item) => shown.has(item.targetId));
+
     const [reservation] = await this.db.select({ status: adsCampaignEscrows.status }).from(adsCampaignEscrows)
       .where(eq(adsCampaignEscrows.campaignId, campaignId)).limit(1);
 
@@ -1847,6 +1888,7 @@ export class CampaignsService {
       capabilities: campaignCapabilities(campaign),
       submissionRequestId: submission?.requestId ?? null,
       submissionState: submission?.state ?? null,
+      reviewFeedback,
       budgetUsd: campaign.budgetUsdCents / 100,
       dailyBudgetUsd: campaign.dailyBudgetUsdCents
         ? campaign.dailyBudgetUsdCents / 100
