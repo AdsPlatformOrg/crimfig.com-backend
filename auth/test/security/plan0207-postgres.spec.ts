@@ -127,9 +127,35 @@ run('PLAN-0207 admin ad slot page on PostgreSQL', () => {
     await expect(operations.adminCheckSlotInstallation(retired.slot.id)).rejects.toThrow(/retired/i);
   });
 
-  test("the owner's own check still reports missing code", async () => {
-    const f = await fixture();
-    expect(await new PublisherSlotsService(db).checkSlotInstallation(f.promoter.id, f.slot.id)).toMatchObject({ installationStatus: 'missing', lifecycleStatus: 'testing' });
+  test("the owner's own check on a quiet installed slot changes nothing", async () => {
+    const owner = new PublisherSlotsService(db);
+    const quiet = [await fixture(), await fixture({}, { slotType: 'hybrid' }), await fixture({ policyStatus: 'pending_approval' }, { lifecycleStatus: 'testing' }),
+      await fixture({}, { isConsiderationSlot: true, isConsiderationVerified: true })];
+    const old = await fixture(), requested = await fixture();
+    await serve(old, { servedAt: new Date(Date.now() - 3 * 86400000) });
+    await serve(requested, {});
+    for (const f of [...quiet, old, requested]) {
+      const before = await slotRow(f.slot.id);
+      const result = await owner.checkSlotInstallation(f.promoter.id, f.slot.id);
+      expect(result).toMatchObject({ isInstalled: false, changed: false, installationStatus: 'verified', lifecycleStatus: before.lifecycle_status });
+      expect(await slotRow(f.slot.id)).toEqual(before);
+    }
+  });
+
+  test("the owner's own check says when the code was never found, and marks it installed once an ad is seen", async () => {
+    const owner = new PublisherSlotsService(db);
+    const f = await fixture({}, { lifecycleStatus: 'installation_pending', installationStatus: 'unchecked', isConsiderationSlot: true });
+    for (let check = 0; check < 2; check++) {
+      const result = await owner.checkSlotInstallation(f.promoter.id, f.slot.id);
+      expect(result).toMatchObject({ isInstalled: false, changed: true, installationStatus: 'missing', lifecycleStatus: 'testing' });
+      expect(result.diagnostic).toContain('No ad requests received yet');
+      expect(await slotRow(f.slot.id)).toMatchObject({ installation_status: 'missing', lifecycle_status: 'testing', is_consideration_verified: false });
+    }
+    await serve(f, {}, ['render']);
+    expect(await owner.checkSlotInstallation(f.promoter.id, f.slot.id)).toMatchObject({ isInstalled: true, changed: true, installationStatus: 'verified', lifecycleStatus: 'active' });
+    expect(await slotRow(f.slot.id)).toMatchObject({ installation_status: 'verified', lifecycle_status: 'active', is_consideration_verified: true });
+    const other = await fixture();
+    await expect(owner.checkSlotInstallation(other.promoter.id, f.slot.id)).rejects.toThrow(/not found or unauthorized/);
   });
 
   test('staff get exactly the code the owner gets, and reading it changes nothing', async () => {

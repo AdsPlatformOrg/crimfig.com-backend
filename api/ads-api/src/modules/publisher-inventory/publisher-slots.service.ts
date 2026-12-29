@@ -530,6 +530,8 @@ export class PublisherSlotsService {
   /**
    * Evidence-driven installation check for a canonical slot (`POST /api/v1/adstation/slots/:id/check-installation`).
    * Inspects recent serves and render/impression receipts from the registered website domain.
+   * No views can mean a quiet website, so a slot already seen working is left exactly as it was.
+   * A slot whose code was never seen is still marked as missing.
    */
   async checkSlotInstallation(promoterId: string, slotId: string) {
     return this.db.transaction(async tx => {
@@ -600,6 +602,20 @@ export class PublisherSlotsService {
         ? `Ad requests detected on ${website.domain}, but no render receipt has been received. Check delivery errors and load the publisher page again.`
         : `No ad requests received yet for slot tag "${slot.slotTagId}" on https://${website.domain}. Install the snippet and load the page once, then re-run this check.`;
 
+    if (!isInstalled && slot.installationStatus === 'verified') {
+      return {
+        isInstalled,
+        changed: false,
+        installationStatus: slot.installationStatus,
+        lifecycleStatus: slot.lifecycleStatus,
+        serveCount: totalServes,
+        renderBeaconCount: totalRenders,
+        lastServedAt: serveStats?.lastServedAt || null,
+        diagnostic,
+        slot,
+      };
+    }
+
     const [updatedSlot] = await tx
       .update(adstationSlots)
       .set({
@@ -629,6 +645,7 @@ export class PublisherSlotsService {
 
     return {
       isInstalled,
+      changed: true,
       installationStatus: updatedSlot.installationStatus,
       lifecycleStatus: updatedSlot.lifecycleStatus,
       serveCount: totalServes,
