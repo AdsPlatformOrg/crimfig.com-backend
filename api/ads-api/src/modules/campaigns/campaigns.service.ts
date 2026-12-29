@@ -1022,9 +1022,9 @@ export class CampaignsService {
       if (c.currentSubmissionId) await tx.update(adsCampaignSubmissions).set({ state:'superseded', updatedAt:new Date() }).where(eq(adsCampaignSubmissions.id,c.currentSubmissionId));
       const [updated] = await tx.update(adsCampaigns).set({ status:'draft', moderationStatus:'draft', currentSubmissionId:null,
         approvedSubmissionId:null, approvedRevision:null, primaryReviewerId:null, managerReviewerId:null, primaryReviewedAt:null, managerReviewedAt:null, updatedAt:new Date() }).where(eq(adsCampaigns.id,id)).returning();
+      await tx.update(adsCreatives).set({ reviewStatus:'pending', rejectionReason:null, reviewedAt:null, primaryReviewerId:null, managerReviewerId:null, primaryReviewedAt:null, managerReviewedAt:null }).where(eq(adsCreatives.campaignId,id));
       // Drop waiting replacements, so a full review cannot approve both versions of one ad.
       await tx.update(adsCreatives).set({ status:'archived', updatedAt:new Date() }).where(and(eq(adsCreatives.campaignId,id),isNotNull(adsCreatives.replacesCreativeId)));
-      await tx.update(adsCreatives).set({ reviewStatus:'pending', rejectionReason:null, reviewedAt:null, primaryReviewerId:null, managerReviewerId:null, primaryReviewedAt:null, managerReviewedAt:null }).where(eq(adsCreatives.campaignId,id));
       await tx.update(adsCreativeStacks).set({reviewStatus:'pending',rejectionReason:null,primaryReviewerId:null,managerReviewerId:null,primaryReviewedAt:null,managerReviewedAt:null,updatedAt:new Date()}).where(eq(adsCreativeStacks.campaignId,id));
       return updated;
     }, true);
