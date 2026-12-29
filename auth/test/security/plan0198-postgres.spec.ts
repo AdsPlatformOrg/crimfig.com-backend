@@ -5,6 +5,7 @@ import { Pool } from 'pg';
 import * as schema from '@crimfig/database/schema';
 import { CampaignsService } from '../../../api/ads-api/src/modules/campaigns/campaigns.service';
 import { ModerationService } from '../../../api/ads-api/src/modules/moderation/moderation.service';
+import { CategoryChangesService } from '../../../api/ads-api/src/modules/moderation/category-changes.service';
 import { AdSettlementService } from '../../../api/billing-api/src/modules/ecosystem/ad-settlement.service';
 import { CampaignEscrowService } from '../../../api/billing-api/src/modules/ecosystem/campaign-escrow.service';
 
@@ -12,7 +13,7 @@ const run = process.env.PLAN0198_PG_URL ? describe : describe.skip;
 
 /** Real migrations and real services. Only the staff role lookup is replaced. */
 run('PLAN-0198 live ad replacements on PostgreSQL', () => {
-  let pool: Pool, db: any, campaigns: CampaignsService, moderation: ModerationService, settlement: AdSettlementService;
+  let pool: Pool, db: any, campaigns: CampaignsService, moderation: ModerationService, settlement: AdSettlementService, categories: CategoryChangesService;
   let reviewer: string, manager: string;
 
   beforeAll(async () => {
@@ -25,6 +26,7 @@ run('PLAN-0198 live ad replacements on PostgreSQL', () => {
     const roles: Record<string, string[]> = { [reviewer]: ['ads_reviewer'], [manager]: ['ads_manager'] };
     campaigns = new CampaignsService(db, {} as any, { getPlacesByIds: async () => [] } as any);
     moderation = new ModerationService(db, { rolesFor: async (id: string) => roles[id] ?? [] } as any);
+    categories = new CategoryChangesService(db, { rolesFor: async (id: string) => roles[id] ?? [] } as any);
     settlement = new AdSettlementService(db);
   }, 30000);
   afterAll(async () => { await pool?.end(); });
@@ -280,4 +282,94 @@ run('PLAN-0198 live ad replacements on PostgreSQL', () => {
       expect((await f.get(f.old.id)).reviewStatus).toBe('rejected');
     }
   }, 60000);
+
+  describe('category requests', () => {
+    async function categoryFixture() {
+      const f = await fixture(), id = f.campaign.id;
+      await pool.query("update ads_campaigns set category='Technology', status='active' where id=$1", [id]);
+      const ask = async (category: string, owner = f.owner, control?: any) => categories.request(id, owner, category, control ?? await f.control());
+      const campaign = async () => (await db.select().from(schema.adsCampaigns).where(eq(schema.adsCampaigns.id, id)))[0];
+      const open = async () => (await categories.forOwner(id, f.owner)).change;
+      const review = async (changeId: string, stage: 'primary' | 'manager', decision: 'approved' | 'rejected' = 'approved', actor = stage === 'primary' ? reviewer : manager, extra: any = {}) =>
+        categories.review(changeId, actor, { requestId: randomUUID(), expectedRevision: 1, stage, decision, ...(decision === 'rejected' ? { reasonCode: 'PROHIBITED', advertiserNote: 'Wrong category' } : {}), ...extra });
+      const queued = async () => (await categories.queue()).items.find(item => item.campaignId === id);
+      return { ...f, id, ask, campaign, open, review, queued };
+    }
+
+    test('the campaign keeps running with its old category until the second approval', async () => {
+      const f = await categoryFixture(), before = await f.campaign(), running = await f.running();
+      const { change } = await f.ask(' Finance ');
+      expect(change).toMatchObject({ fromCategory: 'Technology', toCategory: 'Finance', status: 'pending' });
+      expect(await f.campaign()).toEqual(before);
+      expect(await f.queued()).toMatchObject({ currentCategory: 'Technology', toCategory: 'Finance', status: 'pending' });
+      const opened = await f.control();
+      await f.review(change!.id, 'primary');
+      expect(await f.campaign()).toEqual(before);
+      await f.review(change!.id, 'manager');
+      expect(await f.campaign()).toEqual({ ...before, category: 'Finance' });
+      expect(await f.running()).toEqual(running);
+      expect(await f.open()).toBeNull();
+      expect(await f.queued()).toBeUndefined();
+      await campaigns.saveCampaign(f.id, f.owner, { ...opened, title: 'Saved from a page opened earlier' }, true);
+      expect(await f.campaign()).toMatchObject({ title: 'Saved from a page opened earlier', category: 'Finance' });
+    });
+
+    test.each(['primary', 'manager'] as const)('a rejection at the %s review changes nothing, and the owner sees why and can dismiss it', async stage => {
+      const f = await categoryFixture(), { change } = await f.ask('Finance');
+      if (stage === 'manager') await f.review(change!.id, 'primary');
+      await expect(categories.review(change!.id, stage === 'primary' ? reviewer : manager, { requestId: randomUUID(), expectedRevision: 1, stage, decision: 'rejected' })).rejects.toThrow('reason');
+      await f.review(change!.id, stage, 'rejected');
+      expect((await f.campaign()).category).toBe('Technology');
+      expect(await f.open()).toMatchObject({ status: 'rejected', reason: 'Prohibited material', advertiserNote: 'Wrong category' });
+      expect(await f.open()).not.toHaveProperty('primaryReviewerId');
+      await categories.withdraw(f.id, f.owner, await f.control());
+      expect(await f.open()).toBeNull();
+    });
+
+    test('refuses other people, the wrong reviewer, the same category and a campaign that is not live', async () => {
+      const f = await categoryFixture(), stranger = await user();
+      await expect(f.ask('Finance', stranger)).rejects.toThrow('not found');
+      await expect(categories.forOwner(f.id, stranger)).rejects.toThrow('not found');
+      await expect(f.ask('technology')).rejects.toThrow('already uses');
+      const { change } = await f.ask('Finance');
+      await expect(categories.withdraw(f.id, stranger, await f.control())).rejects.toThrow('not found');
+      await expect(f.review(change!.id, 'primary', 'approved', stranger)).rejects.toThrow('staff role');
+      await expect(f.review(change!.id, 'manager')).rejects.toThrow('changed');
+      await expect(f.review(change!.id, 'primary', 'approved', manager)).rejects.toThrow('staff role');
+      await f.review(change!.id, 'primary');
+      await expect(f.review(change!.id, 'primary')).rejects.toThrow('changed');
+      await pool.query("update ads_campaigns set status='suspended' where id=$1", [f.id]);
+      await expect(f.review(change!.id, 'manager')).rejects.toThrow('changed');
+      expect(await f.queued()).toBeUndefined();
+      await expect(f.ask('Health')).rejects.toThrow('approved campaign');
+      expect((await f.campaign()).category).toBe('Technology');
+    });
+
+    test('repeated requests change nothing, a newer request replaces the waiting one, and a full review restart ends it', async () => {
+      const f = await categoryFixture(), control = await f.control();
+      const first = await f.ask('Finance', f.owner, control), again = await f.ask('Finance', f.owner, control);
+      expect(again.change!.id).toBe(first.change!.id);
+      const second = await f.ask('Health');
+      await expect(f.review(first.change!.id, 'primary')).rejects.toThrow('changed');
+      const requestId = randomUUID();
+      await f.review(second.change!.id, 'primary', 'approved', reviewer, { requestId });
+      await f.review(second.change!.id, 'primary', 'approved', reviewer, { requestId });
+      expect((await pool.query("select count(*)::int n from ads_campaign_changes where campaign_id=$1 and action='category_primary_approved'", [f.id])).rows[0].n).toBe(1);
+      await campaigns.beginEdit(f.id, f.owner, { ...await f.control(), submissionId: (await f.campaign()).currentSubmissionId });
+      expect(await f.open()).toBeNull();
+      await expect(f.review(second.change!.id, 'manager')).rejects.toThrow('changed');
+      expect((await f.campaign()).category).toBe('Technology');
+    });
+
+    test('an approval and a withdrawal at the same moment never disagree', async () => {
+      for (let round = 0; round < 6; round++) {
+        const f = await categoryFixture(), { change } = await f.ask('Finance');
+        await f.review(change!.id, 'primary');
+        const control = await f.control();
+        const [approval, withdrawal] = await Promise.allSettled([f.review(change!.id, 'manager'), categories.withdraw(f.id, f.owner, control)]);
+        expect([approval.status, withdrawal.status].sort()).toEqual(['fulfilled', 'rejected']);
+        expect((await f.campaign()).category).toBe(approval.status === 'fulfilled' ? 'Finance' : 'Technology');
+      }
+    }, 60000);
+  });
 });

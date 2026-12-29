@@ -82,6 +82,7 @@ export * from './cfig';
 export * from './reward_programs';
 
 export * from './moderation_claims';
+export * from './ads_campaign_category_changes';
 
 export * from './ads_cron_scheduler';
 
