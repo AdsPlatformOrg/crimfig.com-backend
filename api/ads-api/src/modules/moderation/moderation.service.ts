@@ -530,7 +530,7 @@ export class ModerationService {
           .from(adsCreativeStacks)
           .where(and(eq(adsCreativeStacks.id, targetId), eq(adsCreativeStacks.campaignId, campaignId), eq(adsCreativeStacks.archived, false)))
           .limit(1);
-        if (!stk) throw new NotFoundException('Ad Stack not found in this campaign.');
+        if (!stk) throw new NotFoundException('Ad group not found in this campaign.');
 
         // Invariant: An Ad Stack cannot be approved with zero approved ads
         if (params.decision === 'approved') {
@@ -542,12 +542,12 @@ export class ModerationService {
             ? ads.some((a) => a.reviewStatus === 'pending_manager_approval' || (a.reviewStatus as string) === 'approved')
             : ads.some((a) => (a.reviewStatus as string) === 'approved');
           if (!hasApprovedAd) {
-            throw new ConflictException('An Ad Stack cannot be approved with zero approved Ads. Approve ads in this stack first.');
+            throw new ConflictException('An ad group cannot be approved with zero approved ads. Approve ads in this ad group first.');
           }
         }
 
         if (stage === 'primary') {
-          if (stk.reviewStatus !== 'pending') throw new ConflictException('This stack is not pending Review 1.');
+          if (stk.reviewStatus !== 'pending') throw new ConflictException('This ad group is not pending Review 1.');
           const nextStatus = params.decision === 'approved' ? 'pending_manager_approval' : 'rejected';
           const [updated] = await tx
             .update(adsCreativeStacks)
@@ -563,10 +563,10 @@ export class ModerationService {
           stackResult = updated;
         } else if (stage === 'manager' || stage === 'override') {
           if (stk.reviewStatus !== 'pending_manager_approval' && stage !== 'override') {
-            throw new ConflictException('This stack is not awaiting Review 2 (Manager Approval).');
+            throw new ConflictException('This ad group is not awaiting Review 2 (Manager Approval).');
           }
           if (stage === 'manager' && stk.primaryReviewerId === params.reviewerId && !isPlatformAdmin) {
-            throw new BadRequestException('A different manager must perform Review 2 on this stack.');
+            throw new BadRequestException('A different manager must perform Review 2 on this ad group.');
           }
           const nextStatus = params.decision === 'approved' ? 'approved' : 'rejected';
           const [updated] = await tx
@@ -759,7 +759,7 @@ export class ModerationService {
 
   private async findStackAndDecide(id: string, stage: 'primary' | 'manager', params: ReviewDecisionParams) {
     const [stk] = await this.db.select({ campaignId: adsCreativeStacks.campaignId }).from(adsCreativeStacks).where(eq(adsCreativeStacks.id, id)).limit(1);
-    if (!stk) throw new NotFoundException('Ad Stack not found.');
+    if (!stk) throw new NotFoundException('Ad group not found.');
     return this.decide(stk.campaignId, 'stack', id, stage, params);
   }
 

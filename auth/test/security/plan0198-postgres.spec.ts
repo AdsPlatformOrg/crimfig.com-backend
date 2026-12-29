@@ -78,9 +78,9 @@ run('PLAN-0198 live ad replacements on PostgreSQL', () => {
   test('refuses another owner, another stack and an archived ad, and changes nothing', async () => {
     const f = await fixture(), stranger = await user();
     await expect(campaigns.replaceLiveCreative(f.campaign.id, f.old.id, stranger, { ...await f.control(), adType: 'image' })).rejects.toThrow('not found');
-    await expect(f.replace(f.old.id, { adStackId: f.stacks[1].id })).rejects.toThrow('same stack');
+    await expect(f.replace(f.old.id, { adStackId: f.stacks[1].id })).rejects.toThrow('same ad group');
     await f.setStatus(f.other.id, 'archived');
-    await expect(f.replace(f.other.id)).rejects.toThrow('current stack');
+    await expect(f.replace(f.other.id)).rejects.toThrow('current ad group');
     expect(await f.running()).toEqual([f.old.id]);
     expect((await pool.query('select count(*)::int n from ads_creatives where campaign_id=$1', [f.campaign.id])).rows[0].n).toBe(2);
   });

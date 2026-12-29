@@ -1,5 +1,5 @@
 /* global require, process, console, __dirname */
-// Temporary local PostgreSQL built from the real migrations. Add --plan0191 for the money action tests or --plan0198 for live ad replacements. Never reads .env files or existing databases.
+// Temporary local PostgreSQL built from the real migrations. Add --plan0191 for the money action tests --plan0198 for live ad replacements or --plan0203 for review reasons and finished campaigns. Never reads .env files or existing databases.
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -7,14 +7,14 @@ const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const root = path.resolve(__dirname, '..');
 const bin = 'C:\\Program Files\\PostgreSQL\\17\\bin';
-const plan = ['plan0191', 'plan0198'].find(name => process.argv.includes('--' + name)) || 'plan0190';
-const port = { plan0190: '25453', plan0191: '25454', plan0198: '25455' }[plan];
+const plan = ['plan0191', 'plan0198', 'plan0203'].find(name => process.argv.includes('--' + name)) || 'plan0190';
+const port = { plan0190: '25453', plan0191: '25454', plan0198: '25455', plan0203: '25456' }[plan];
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), `crimfig-${plan}-pg-`));
 const data = path.join(temp, 'data'), log = path.join(temp, 'postgres.log'), passwordFile = path.join(temp, 'password');
 const password = randomBytes(32).toString('hex');
 let started = false, exitCode = 1;
 function pg(name, args) {
-  const result = spawnSync(path.join(bin, name + '.exe'), args, { encoding: 'utf8', windowsHide: true, timeout: 60000,
+  const result = spawnSync(path.join(bin, name + '.exe'), args, { encoding: 'utf8', windowsHide: true, timeout: 180000,
     stdio: name === 'pg_ctl' ? 'ignore' : 'pipe', env: { ...process.env, PGPASSWORD: password } });
   if (result.error || result.status !== 0) throw new Error(`${name} failed: ${(result.stderr || '').slice(-1000)}`);
 }
