@@ -164,8 +164,8 @@ export class FinancialPrivateApi {
   /** Works before an admin can approve, so they can see what setup is still missing. It returns only their own computers. */
   private async computers(input: { userId: string }) {
     if (typeof input.userId !== 'string') throw new Error('Account required');
-    const keyIds = await this.store.transaction(tx => tx.deviceKeyIds(input.userId));
-    return { keyIds, canReview: !!await this.reviewer(input.userId) };
+    const computers = await this.store.transaction(tx => tx.computers(input.userId));
+    return { ...computers, canReview: !!await this.reviewer(input.userId) };
   }
   /** Signs exactly the requests this admin can approve now, and says which ones were left out. */
   private async reviewChallenge(input: { userId: string; items: { reference: string; digest: string }[] }) {

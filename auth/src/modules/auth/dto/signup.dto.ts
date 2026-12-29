@@ -1,6 +1,7 @@
-import { IsEmail, IsString, MinLength, MaxLength, IsOptional, Matches, IsIn } from 'class-validator';
+import { IsEmail, IsString, MaxLength, IsOptional, IsIn } from 'class-validator';
 import { SUPPORTED_LOCALES } from '../../../../../shared/src/config/supported-locales';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsNewPassword } from './new-password.decorator';
 
 export class SignupDto {
   @ApiProperty({ example: 'user@example.com' })
@@ -8,12 +9,7 @@ export class SignupDto {
   email!: string;
 
   @ApiProperty({ example: 'SecurePass123!' })
-  @IsString()
-  @MinLength(8, { message: 'Password must be at least 8 characters' })
-  @MaxLength(128, { message: 'Password must not exceed 128 characters' })
-  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_]).+$/, {
-    message: 'Password must contain uppercase, lowercase, number, and special character',
-  })
+  @IsNewPassword()
   password!: string;
 
   @ApiPropertyOptional({ example: '+2348012345678' })

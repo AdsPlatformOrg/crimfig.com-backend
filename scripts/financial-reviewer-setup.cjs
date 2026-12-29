@@ -78,12 +78,13 @@ async function device(client, input) {
   const { keyId, pem } = deviceKey(input.publicKey);
   return transaction(client, async () => {
     // A key that was turned off, or belongs to someone else, can never be registered again.
-    const added = await client.query('INSERT INTO financial_authority.admin_devices(key_id,actor_id,person_id,public_key,active) VALUES($1,$2,$3,$4,true) ON CONFLICT DO NOTHING', [keyId, input.userId, input.personId, pem]);
+    const added = await client.query('INSERT INTO financial_authority.admin_devices(key_id,actor_id,person_id,public_key,active) VALUES($1,$2,$3,$4,true) ON CONFLICT DO NOTHING RETURNING usable_from', [keyId, input.userId, input.personId, pem]);
     if (added.rowCount !== 1) throw Error('This device key was already used');
     await client.query("INSERT INTO financial_authority.device_audit(key_id,actor_id,person_id,action,operator,verified_by) VALUES($1,$2,$3,'registered',$4,$5)",
       [keyId, input.userId, input.personId, input.operator.trim(), input.verifiedBy.trim()]);
     await notice(client, 'device_registered', input.userId);
-    return { keyId, active: true };
+    // The database sets this 48 hours ahead.
+    return { keyId, active: true, usableFrom: added.rows[0].usable_from.toISOString() };
   });
 }
 module.exports = { identity, device, deviceKey };

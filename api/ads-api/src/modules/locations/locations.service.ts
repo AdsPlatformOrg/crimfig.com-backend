@@ -324,6 +324,14 @@ export class LocationsService {
       }));
   }
 
+  /** Every country, by name. Needs no outside location provider. */
+  async getCountries() {
+    return (await this.loadPlaces())
+      .filter((p) => p.scope === 'country')
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(({ id, scope, name, parentId, countryCode, subdivisionCode }) => ({ id, scope, name, parentId, countryCode, subdivisionCode }));
+  }
+
   async resolveTargetsByIds(ids: string[]): Promise<ResolvedTarget[]> {
     const unique = [...new Set(ids.filter((id) => typeof id === 'string' && id.length > 0))];
     if (unique.length === 0) throw new BadRequestException('Choose at least one location, or select Global.');

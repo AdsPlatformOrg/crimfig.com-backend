@@ -13,6 +13,7 @@ import { EmailService } from '../email/email.service';
 import { config } from '../../config/config';
 import { SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
+import { IsNewPassword } from './dto/new-password.decorator';
 import { CrimfigLogger } from '@crimfig/shared';
 import { IsString, IsNotEmpty } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
@@ -37,7 +38,7 @@ export class ResetPasswordDto {
   token!: string;
 
   @ApiProperty({ example: 'NewSecurePassword123!' })
-  @IsString() @IsNotEmpty()
+  @IsNewPassword()
   newPassword!: string;
 }
 

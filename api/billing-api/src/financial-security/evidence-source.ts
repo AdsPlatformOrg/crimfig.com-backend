@@ -16,7 +16,7 @@ export class PostgresEvidenceSource implements EvidenceFactSource {
       AND g.valid_from<=clock_timestamp() AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp())
       AND u.status='ACTIVE' AND u.mfa_enabled AND i.active AND i.recovery_cleared_at<=clock_timestamp()
       AND EXISTS(SELECT 1 FROM mfa_devices d WHERE d.user_id=u.id AND d.type='TOTP' AND d.is_verified AND d.revoked_at IS NULL
-        AND d.confirmed_at<=clock_timestamp()-interval '48 hours')`);
+        AND d.confirmed_at<=clock_timestamp()-$1::bigint*interval '1 millisecond')`, [policy.recoveryCooldownMs]);
     return rows.map(r => ({ actorId: r.actor_id as string, personId: r.person_id as string }));
   }
   async nairaPerUsd() {
