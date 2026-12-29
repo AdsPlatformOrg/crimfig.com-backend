@@ -1,6 +1,7 @@
 import { readinessReport, websiteReadiness } from '../delivery/readiness-report';
-import { paidDeliveryDiagnostics } from '../delivery/paid-delivery-policy';
-import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { paidAdsStatus } from '../delivery/paid-ads-status';
+import { OpportunityClient } from '../billing/opportunity-client';
+import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, ForbiddenException, Optional } from '@nestjs/common';
 import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
@@ -13,7 +14,15 @@ import { and, eq, asc, desc, gte, sql, or, ilike, inArray } from 'drizzle-orm';
 
 @Injectable()
 export class AdsOperationsService {
-  constructor(@Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>) {}
+  constructor(
+    @Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>,
+    @Optional() private readonly billing?: OpportunityClient,
+  ) {}
+
+  /** Whether paid ads can run, as checked by Ads and Billing together. */
+  paidAdsStatus() {
+    return paidAdsStatus(this.db, this.billing);
+  }
 
   /**
    * Super Admin Enforcement: Suspend or Reinstate Website Direct Deals & Policy Status
@@ -265,7 +274,7 @@ export class AdsOperationsService {
       slot = s || null;
     }
 
-    const platformDiagnostics = paidDeliveryDiagnostics();
+    const paidAds = await this.paidAdsStatus();
     let pricingBreakdown: Record<string, unknown> | null = null;
     if (row.inventoryClass === 'paid' && row.opportunityReservationId && row.serveId) {
       const result = await this.db.execute(sql`
@@ -303,7 +312,7 @@ export class AdsOperationsService {
       ...row,
       website,
       slot,
-      platformDiagnostics,
+      paidAds,
       pricingBreakdown,
       billingPriceNanos:
         typeof row.billingPriceNanos === 'bigint'

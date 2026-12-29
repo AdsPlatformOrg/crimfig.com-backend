@@ -6,11 +6,11 @@ import {
   computeAdaptiveHourlyPacingDetails,
   parseAdaptiveBurstMultiplier,
 } from './adaptive-pacing';
-import {BadRequestException,ConflictException,Inject,Injectable,NotFoundException,ServiceUnavailableException} from '@nestjs/common';
+import {BadRequestException,ConflictException,Inject,Injectable,NotFoundException} from '@nestjs/common';
 import {randomUUID} from 'crypto';
 import {and,eq,sql} from 'drizzle-orm';
 import * as s from '@crimfig/database/schema';
-import {adEventJournalMatches,adDigest,approvedAdPolicy,appendAdEvidence,AD_AUTHORITY_VERSION,EVENT_WINDOW_MS,INGEST_TOLERANCE_MS,NANO_CENT,stableAdValue,validEvidenceSignature} from '@crimfig/shared';
+import {adEventJournalMatches,adDigest,AUCTION_RULES,appendAdEvidence,evidenceKey,paidAdsSwitchedOn,AD_AUTHORITY_VERSION,EVENT_WINDOW_MS,INGEST_TOLERANCE_MS,NANO_CENT,stableAdValue,validEvidenceSignature} from '@crimfig/shared';
 import {currentApproval} from '../../../../ads-api/src/modules/campaigns/campaign-workflow';
 import {eventPriceNanos,reservePriceMicrosForModel,auctionScoreMicros} from '../../../../ads-api/src/modules/delivery/pricing-contract';
 function opportunityConflict(
@@ -61,9 +61,17 @@ export class AdOpportunityService {
     const owners=await tx.select({id:s.users.id,status:s.users.status}).from(s.users).where(sql`${s.users.id} IN (${c.advertiserId},${supply.promoter.userId})`).for('share');
     if(owners.length!==2||owners.some((u:any)=>u.status!=='ACTIVE'))throw opportunityConflict('BILLING_ACCOUNT_INELIGIBLE','Account eligibility changed');return supply;
   }
+  private async assertPaidAdsOn(){if(!await paidAdsSwitchedOn(this.db))throw opportunityConflict('PAID_ADS_OFF','Paid ads are switched off');}
+  /** Billing's own checks. Reason codes only, never setting values. */
+  async status(){
+    const reasonCodes:string[]=[];
+    if(!await paidAdsSwitchedOn(this.db))reasonCodes.push('PAID_ADS_OFF');
+    try{evidenceKey(process.env.ADS_EVIDENCE_HASH_KEY_ID||'evidence-v1');}catch{reasonCodes.push('EVIDENCE_KEY_MISSING');}
+    return {ready:!reasonCodes.length,reasonCodes,rulesVersion:AUCTION_RULES.version};
+  }
   async reserve(input:OpportunityInput){
-    if(process.env.ADS_PAID_SERVING_ENABLED!=='true'||process.env.ADS_PAID_RELEASE_ENABLED!=='true')throw new ServiceUnavailableException('Paid release is disabled');
-    const policy=approvedAdPolicy();if(!policy||policy.version!==input.policyVersion)throw new ServiceUnavailableException('An approved auction policy is required');
+    await this.assertPaidAdsOn();
+    const policy=AUCTION_RULES;if(policy.version!==input.policyVersion)throw opportunityConflict('AUCTION_RULES_MISMATCH','Ads and Billing are using different auction rules');
     if(![input.opportunityId,input.campaignId,input.creativeId,input.submissionId,input.promoterId,input.websiteId,input.slotId].every(v=>uuid.test(v))||
       !Number.isSafeInteger(input.contentRevision)||input.contentRevision<1||!/^\d{1,24}$/.test(input.priceNanos)||!(/^[a-f0-9]{16}$/).test(input.ipHash)||!/^[a-f0-9]{64}$/.test(input.visitorKey)||JSON.stringify(input.decision).length>250000)throw new BadRequestException('Invalid opportunity binding');
     const deadline=Date.parse(input.serveBefore);if(!Number.isFinite(deadline)||deadline<=Date.now()||deadline>Date.now()+9500)throw opportunityConflict('BILLING_DEADLINE_INVALID','Opportunity deadline is invalid');
@@ -209,8 +217,8 @@ export class AdOpportunityService {
     const [row]=await tx.select().from(s.adsOpportunityReservations).where(eq(s.adsOpportunityReservations.id,id)).for('update').limit(1);
     if(row.isSimulated||row.bindingFingerprint!==bindingFingerprint)throw new ConflictException('Opportunity binding changed');
     if(row.serveId){const [serve]=await tx.select().from(s.adsServes).where(eq(s.adsServes.id,row.serveId)).limit(1);return {receipt:this.receipt(row),serveId:serve.id,render:(row.policySnapshot as any).render};}
-    if(process.env.ADS_PAID_SERVING_ENABLED!=='true'||process.env.ADS_PAID_RELEASE_ENABLED!=='true')throw new ConflictException('Paid release is disabled');
-    if(row.state!=='HELD'||row.expiresAt<=new Date()||!currentApproval(c)||c.status!=='active'||c.contentRevision!==row.contentRevision||c.currentSubmissionId!==row.submissionId||approvedAdPolicy()?.version!==row.policyVersion)throw new ConflictException('Opportunity is no longer issuable');
+    if(!await paidAdsSwitchedOn(tx))throw opportunityConflict('PAID_ADS_OFF','Paid ads are switched off');
+    if(row.state!=='HELD'||row.expiresAt<=new Date()||!currentApproval(c)||c.status!=='active'||c.contentRevision!==row.contentRevision||c.currentSubmissionId!==row.submissionId||AUCTION_RULES.version!==row.policyVersion)throw new ConflictException('Opportunity is no longer issuable');
     const supply=await this.supply(tx,row,c);
     if(supply.slot.policyRevision!==(row.policySnapshot as any).slotPolicyRevision)throw new ConflictException('Slot policy changed');
     const [creative]=await tx.select().from(s.adsCreatives).where(eq(s.adsCreatives.id,row.creativeId)).for('share').limit(1);

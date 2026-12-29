@@ -2,7 +2,8 @@ import { billedClick, observedClickRows } from '../analytics/observed-clicks';
 import { eventCampaignId } from '../analytics/event-attribution';
 import { readinessReport } from '../delivery/readiness-report';
 import { campaignListOrder } from './campaign-list-sort';
-import { paidDeliveryReadiness } from '../delivery/paid-delivery-policy';
+import { paidAdsStatus } from '../delivery/paid-ads-status';
+import { OpportunityClient } from '../billing/opportunity-client';
 import { CampaignWorkflow, campaignCapabilities, assertEditableCampaign, currentApproval, controlRequired, fingerprint, type MutationControl } from './campaign-workflow';
 import { imageSpecsView } from "../uploads/prepared-image";
 import {validateCreativeSizePolicy,type CreativeSizePolicy} from '../uploads/creative-size-policy';
@@ -194,6 +195,7 @@ export class CampaignsService {
     private readonly escrowService: AdsEscrowService,
     private readonly locations: LocationsService,
     @Optional() private readonly milestones?: AdvertiserMilestonesService,
+    @Optional() private readonly billing?: OpportunityClient,
   ) {}
 
   creationCapabilities() {
@@ -1526,6 +1528,7 @@ export class CampaignsService {
   }
 
   async getDeliveryReadiness(campaignId: string, advertiserId: string) {
+    const paidAds = await paidAdsStatus(this.db, this.billing);
     return this.db.transaction(async tx => {
       await tx.execute(sql`SET LOCAL statement_timeout='8s'`);
       const [campaign] = await tx.select().from(adsCampaigns)
@@ -1586,10 +1589,9 @@ export class CampaignsService {
         !billingAccountEligible && !account?.verified ? 'verify_email' : undefined
       );
 
-      const releaseReady = paidDeliveryReadiness().ready;
-      report.add('ADS_RELEASE', releaseReady ? 'eligible' : 'blocked',
-        releaseReady ? 'Ads release checks pass. Billing checks its own release at reservation.'
-          : 'Paid serving is unavailable. Ads Operations owns this check.', 'Ads Operations', 'Ads release configuration');
+      report.add('ADS_RELEASE', paidAds.ready ? 'eligible' : 'blocked',
+        paidAds.ready ? 'Paid ads can run.' : paidAds.reasons.map(reason => reason.message).join(' '),
+        'Ads Operations', 'Ads and Billing');
       report.add('REQUEST_ELIGIBILITY', 'unknown',
         'Publisher inventory, targeting, creative compatibility, pacing and traffic are evaluated for each request.',
         'Ads Operations', 'Paid request evaluation');

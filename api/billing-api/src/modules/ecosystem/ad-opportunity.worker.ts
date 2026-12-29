@@ -9,7 +9,8 @@ import {notHeldForReview} from './click-hold';
 export class AdOpportunityWorker implements OnModuleInit,OnModuleDestroy {
   private timer?:ReturnType<typeof setInterval>;private busy=false;private readonly logger=new Logger('AdOpportunityReconciler');
   constructor(@Inject('DATABASE_CONNECTION')private readonly db:any,private readonly authority:AdOpportunityService,private readonly settlement:AdSettlementService,private readonly escrows:CampaignEscrowService){}
-  onModuleInit(){if(process.env.ADS_OPPORTUNITY_WORKER_ENABLED==='true'){this.timer=setInterval(()=>{void this.tick();},30000);this.timer.unref();}}
+  /** Always runs: ads people have already seen are charged even when paid ads are off. */
+  onModuleInit(){this.timer=setInterval(()=>{void this.tick();},30000);this.timer.unref();}
   onModuleDestroy(){if(this.timer)clearInterval(this.timer);}
   async tick(scope?: { campaigns: string[]; start: string; deadline: number }) {
     if (this.busy || (scope && !scope.campaigns.length)) return;

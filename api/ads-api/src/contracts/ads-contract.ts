@@ -91,6 +91,7 @@ function responseModel(data: Schema, name: string, envelope = true): AnyConstruc
   return ContractResponse;
 }
 
+const paidAds = object({ ready: bool(), reasons: array(object({ code: str(), message: str() })), rulesVersion: str(), checkedAt: str() });
 const publisherSlot = object({ id: str(), websiteId: str(), slotTagId: str(), name: str(), slotType: enumeration('network','consideration','direct','hybrid') });
 const responses: Record<string, Record<string, Schema>> = {
   PublisherInventoryController: {
@@ -102,7 +103,9 @@ const responses: Record<string, Record<string, Schema>> = {
   AdsOperationsController: {
     suspendWebsite: json(), reinstateWebsite: json(), adminListWebsites: json(),
     adminGetWebsite: json(), retestOwnership: object({ isVerified: bool(), status: str(), errorMessage: nullable(str()) }), reviewWebsitePolicy: json(), listAuctionDecisions: json(),
+    paidAdsStatus: paidAds,
     getAuctionDecision: nullable(optionalObject({
+      paidAds,
       pricingBreakdown: nullable(object({
         reservationId: str(), reservationState: str(), reservedNanos: str(), reservationSettledAt: nullable(str()),
         pctrBasisPoints: nullable(str()), winnerScoreMicros: nullable(str()), secondPriceMicros: nullable(str()),
