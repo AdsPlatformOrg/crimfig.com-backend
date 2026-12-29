@@ -1,3 +1,4 @@
+import {sql} from 'drizzle-orm';
 import {createHash,createHmac,timingSafeEqual} from 'crypto';
 export const AD_AUTHORITY_VERSION='opportunity-v1';
 export const EVENT_WINDOW_MS=15*60*1000;
@@ -16,7 +17,15 @@ export function evidenceKey(keyId:string,env=process.env):string {
 }
 export function evidenceSignature(v:unknown,env=process.env){const keyId=(v as any)?.keyId||env.ADS_EVIDENCE_HASH_KEY_ID||'evidence-v1';return createHmac('sha256',evidenceKey(keyId,env)).update(JSON.stringify(stableAdValue(v))).digest('hex');}
 export function validEvidenceSignature(value:unknown,signature:string,env=process.env){try{const expected=evidenceSignature(value,env);return /^[a-f0-9]{64}$/.test(signature)&&timingSafeEqual(Buffer.from(expected,'hex'),Buffer.from(signature,'hex'));}catch{return false;}}
-export interface ApprovedAdPolicy {version:string;approvedBy:string;approvedAt:string;pricing:'second_price';bidderGrouping:'advertiser'|'campaign';floors:'bid_and_clearing';eventWindowMs:number;ingestionToleranceMs:number;fractionalClosure:'write_off_subcent';pctrBasisPoints:150;}
-export function approvedAdPolicy(env=process.env):ApprovedAdPolicy|null {
-  try{const p=JSON.parse(env.ADS_AUCTION_POLICY_APPROVAL||'null');if(!p||typeof p.version!=='string'||p.version.length>64||!p.version.trim()||typeof p.approvedBy!=='string'||!p.approvedBy.trim()||!Number.isFinite(Date.parse(p.approvedAt))||Date.parse(p.approvedAt)>Date.now()||p.fractionalClosure!=='write_off_subcent'||p.pctrBasisPoints!==150||p.pricing!=='second_price'||!['advertiser','campaign'].includes(p.bidderGrouping)||p.floors!=='bid_and_clearing'||p.eventWindowMs!==EVENT_WINDOW_MS||p.ingestionToleranceMs!==INGEST_TOLERANCE_MS)return null;return p;}catch{return null;}
+/** The auction rules Ads and Billing share. Change the version whenever a rule changes. */
+export const AUCTION_RULES=Object.freeze({
+  version:'auction-v1',pricing:'second_price',bidderGrouping:'advertiser',floors:'bid_and_clearing',
+  eventWindowMs:EVENT_WINDOW_MS,ingestionToleranceMs:INGEST_TOLERANCE_MS,fractionalClosure:'write_off_subcent',pctrBasisPoints:150,
+} as const);
+/** The admin switch for paid ads. Missing, locked or unreadable means off. */
+export async function paidAdsSwitchedOn(db:any):Promise<boolean> {
+  try{
+    const result=await db.execute(sql`SELECT enabled, is_locked_off FROM program_feature_switches WHERE key='paid_ads' LIMIT 1`);
+    const row=(result.rows??result)[0];return row?.enabled===true&&row.is_locked_off!==true;
+  }catch{return false;}
 }

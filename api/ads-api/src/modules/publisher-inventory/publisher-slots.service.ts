@@ -1,6 +1,7 @@
 import { availablePublisherAdTypes } from '../../../../billing-api/src/modules/ecosystem/creative-slot-policy';
 import { readinessReport, websiteReadiness, installationReadiness } from '../delivery/readiness-report';
-import { slotDeliveryDiagnostics } from '../delivery/paid-delivery-policy';
+import { paidAdsSwitchedOn } from '@crimfig/shared';
+import { paidDeliveryReadiness, slotDeliveryDiagnostics } from '../delivery/paid-delivery-policy';
 import { Injectable, Inject, NotFoundException, BadRequestException, ForbiddenException, ConflictException } from '@nestjs/common';
 import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -515,7 +516,7 @@ export class PublisherSlotsService {
       domain: website?.domain || null,
       lifecycleStatus: slot.lifecycleStatus,
       installationStatus: slot.installationStatus,
-      deliveryReadiness:slotDeliveryDiagnostics(slot,website),
+      deliveryReadiness:slotDeliveryDiagnostics(slot, website, paidDeliveryReadiness(await paidAdsSwitchedOn(this.db)).ready),
       readiness: readiness.result(),
       adsPublicUrl,
       htmlSnippet,

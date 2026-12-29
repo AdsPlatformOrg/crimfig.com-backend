@@ -21,6 +21,7 @@ export class AdOpportunityController {
   constructor(private readonly authority:AdOpportunityService){}
   private authorize(key:string|undefined){const expected=process.env.INTERNAL_ECOSYSTEM_KEY;if(!expected||!key||Buffer.byteLength(key)!==Buffer.byteLength(expected)||!timingSafeEqual(Buffer.from(key),Buffer.from(expected)))throw new UnauthorizedException('Internal opportunity authorization required');}
   @Post('reserve') async reserve(@Headers('x-internal-key')key:string,@Body()body:ReserveDto){this.authorize(key);return {status:'success',data:await this.authority.reserve(body)};}
+  @Get('status') async status(@Headers('x-internal-key')key:string){this.authorize(key);return {status:'success',data:await this.authority.status()};}
   @Get(':id') async read(@Headers('x-internal-key')key:string,@Param('id',new ParseUUIDPipe())id:string){this.authorize(key);return {status:'success',data:await this.authority.read(id)};}
   @Post(':id/issue') async issue(@Headers('x-internal-key')key:string,@Param('id',new ParseUUIDPipe())id:string,@Body()body:IssueDto){this.authorize(key);return {status:'success',data:await this.authority.issue(id,body.bindingFingerprint)};}
   @Post(':id/claim') async claim(@Headers('x-internal-key')key:string,@Param('id',new ParseUUIDPipe())id:string,@Body()body:ClaimDto){this.authorize(key);return {status:'success',data:await this.authority.claim(id,body.eventId)};}
