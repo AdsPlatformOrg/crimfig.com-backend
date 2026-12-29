@@ -48,7 +48,7 @@ import {
   LocationsService,
   ResolvedTarget,
 } from "../locations/locations.service";
-import { geoTargetingEnabled } from "../locations/geo-targeting";
+import { geoTargetingEnabled, locationTargetingUnavailable } from "../locations/geo-targeting";
 import { LocationScope } from "../locations/location.types";
 
 const AD_TYPES = ["text", "image", "video"] as const;
@@ -260,7 +260,7 @@ export class CampaignsService {
       return { mode: "global", targets: [] };
     }
     if (!geoTargetingEnabled())
-      throw new BadRequestException(
+      throw locationTargetingUnavailable(
         "Location targeting is not available yet. Select Global targeting.",
       );
     if (!locations || locations.length === 0)
@@ -1188,7 +1188,7 @@ export class CampaignsService {
       }
       if(campaign.contentRevision!==control.expectedRevision) throw new ConflictException('This campaign changed. Reload before submitting.');
       this.assertEditable(campaign);
-      if(campaign.geoMode==='targeted' && !geoTargetingEnabled()) throw new BadRequestException('Select Global targeting before submitting.');
+      if(campaign.geoMode==='targeted' && !geoTargetingEnabled()) throw locationTargetingUnavailable('Select Global targeting before submitting.');
       const stacks = await tx
         .select()
         .from(adsCreativeStacks)
@@ -1263,7 +1263,7 @@ export class CampaignsService {
         }
         if (stack.geoMode === "targeted") {
           if (!geoTargetingEnabled())
-            throw new BadRequestException(
+            throw locationTargetingUnavailable(
               "Location targeting is not available yet. Set the ad group’s locations to Global or the same as the campaign.",
             );
           const targets = await tx
