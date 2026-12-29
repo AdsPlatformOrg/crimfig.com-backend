@@ -150,6 +150,8 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
   test('PLAN0096 matched Android iOS and desktop delivery traverses real HTTP and Billing reservation', async () => {
     const prior = { ...process.env };
     const key = 'plan0096-isolated-authority';
+    // House ads read this switch. No reward program is part of this test.
+    await pool.query("insert into program_feature_switches(key, enabled) values('house_cfig_earning', false) on conflict (key) do update set enabled = false");
     Object.assign(process.env, { INTERNAL_ECOSYSTEM_KEY:key,
       ADS_IMPRESSION_SIGNING_KEY:'plan0096-local-impression-secret-32-bytes', ADS_EVIDENCE_HASH_SECRET:'plan0096-local-evidence-secret-32-bytes' });
     const f = await settlementFixture();
@@ -3651,22 +3653,32 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await replica1.onModuleInit();
 
     // 1. Three replicas race on the same job against real PostgreSQL: only 1 wins the lease
-    let executionCount = 0;
+    // The winner keeps the lease until both others have been refused. Without that, a slow
+    // replica can ask after the winner has finished and correctly get its own turn.
+    let executionCount = 0, refused = 0, bothRefused = () => {};
+    const othersRefused = new Promise<void>((done) => { bothRefused = done; });
+    const holdLease = () => Promise.race([othersRefused, new Promise((r) => setTimeout(r, 3000))]);
+    const countRefusal = <T extends { status: string }>(outcome: T) => {
+      if (outcome.status === 'SKIPPED_LOCKED' && ++refused === 2) bothRefused();
+      return outcome;
+    };
     const raceOutcomes = await Promise.all([
       replica1.run('ads.cpc.processing', async (ctx) => {
         executionCount++;
-        await new Promise((r) => setTimeout(r, 40));
+        await holdLease();
         await ctx.assertLeaseOwnership();
         return { processedCount: 7, summary: { winner: ctx.instanceId } };
-      }),
+      }).then(countRefusal),
       replica2.run('ads.cpc.processing', async () => {
         executionCount++;
+        await holdLease();
         return { processedCount: 99 };
-      }),
+      }).then(countRefusal),
       replica3.run('ads.cpc.processing', async () => {
         executionCount++;
+        await holdLease();
         return { processedCount: 99 };
-      }),
+      }).then(countRefusal),
     ]);
 
     expect(raceOutcomes.filter((o) => o.status === 'COMPLETED')).toHaveLength(1);
