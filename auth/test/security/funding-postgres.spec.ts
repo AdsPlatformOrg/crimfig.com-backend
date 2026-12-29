@@ -111,7 +111,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await pool.query('create table apps(id uuid primary key)');
     // Actual Drizzle columns/defaults/enums/unique constraints/FKs, not the serialized mock adapter.
     // User identity is a minimal FK fixture; no production migrations or existing records are used.
-    const tables = [schema.billingExchangeRates, schema.billingWallets, schema.billingTransactions, schema.billingSavedCards, schema.billingProviderEvents, schema.refreshTokens, schema.adsCampaigns, schema.adsCampaignEscrows, schema.billingBankAccounts, schema.billingWithdrawalRequests, schema.securityEmails, schema.billingSubscriptions, schema.adsCreativeStacks, schema.adsCreatives, schema.adsCampaignSubmissions, schema.adsCampaignMutations, schema.adsCampaignChanges, schema.adsPromoters, schema.adsReelsConsents, schema.adsPromoterWebsites, schema.adsPromoterApps, schema.adstationSlots, schema.adstationDirectCampaigns, schema.adsSupplyStateHistory, schema.adsTrafficControls, schema.adsEvidenceRecords, schema.adsPlacements, schema.adsServes, schema.adsInteractions, schema.adsPublisherTrafficAssessments, schema.adsClickQuarantineCohorts, schema.adsClickHoldEvents, schema.adsClicks, schema.adsAuctionDecisions, schema.adsOpportunityReservations, schema.adsEventAssessments, schema.adsSettlementBatches, schema.adsPromoterSettlementItems, schema.adsSettlementClaims, schema.adsSettlementCarries, schema.adsDeepAuditRuns, schema.adsSettlementRebates, schema.adsPromoterPenalties, schema.oauthClients];
+    const tables = [schema.billingExchangeRates, schema.billingWallets, schema.billingTransactions, schema.billingSavedCards, schema.billingProviderEvents, schema.refreshTokens, schema.adsCampaigns, schema.adsCampaignEscrows, schema.billingBankAccounts, schema.billingWithdrawalRequests, schema.securityEmails, schema.billingSubscriptions, schema.adsCreativeStacks, schema.adsCreatives, schema.adsCampaignSubmissions, schema.adsCampaignMutations, schema.adsCampaignChanges, schema.adsPromoters, schema.adsReelsConsents, schema.adsPromoterWebsites, schema.adsPromoterApps, schema.adstationSlots, schema.adstationDirectCampaigns, schema.adsSupplyStateHistory, schema.adsTrafficControls, schema.adsEvidenceRecords, schema.adsPlacements, schema.adsServes, schema.adsInteractions, schema.adsPublisherTrafficAssessments, schema.adsClickQuarantineCohorts, schema.adsClickHoldEvents, schema.adsClicks, schema.adsAuctionDecisions, schema.adsOpportunityReservations, schema.adsEventAssessments, schema.adsSettlementBatches, schema.adsPromoterSettlementItems, schema.adsSettlementClaims, schema.adsSettlementCarries, schema.adsDeepAuditRuns, schema.adsSettlementRebates, schema.adsPromoterPenalties, schema.oauthClients, schema.bonusPromoImpressions];
     const enums = new Set<string>();
     tables.splice(tables.indexOf(schema.adstationDirectCampaigns) + 1, 0, schema.adstationAdEvents as any);
     tables.splice(tables.indexOf(schema.adsCreatives), 0, schema.adsMediaAssets as any, schema.crimfigGeoTargets as any, schema.adsHouseCreatives as any);
@@ -1907,10 +1907,11 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
         ...report.breakdown.map(({ campaignId, creativeId, campaign, creative, ...metrics }: any) => metrics),
       ];
       for (const values of metricsOnly(earnings)) {
-        expect(Object.keys(values).sort()).toEqual(['adjustments','billableClicks','billableImpressions','confirmed','pending']);
+        expect(Object.keys(values).sort()).toEqual(['adjustments','billableClicks','billableImpressions','confirmed','pending',
+          'promoConfirmed','promoImpressions','promoPending']);
       }
       for (const values of metricsOnly(advertiser.body.data)) {
-        expect(Object.keys(values).sort()).toEqual(['billableClicks','billableImpressions','billedClicks','clicks',
+        expect(Object.keys(values).sort()).toEqual(['billableClicks','billableImpressions','billedClicks','bonusImpressions','bonusSpend','clicks',
           'cpcSpend','cpmSpend','credits','impressions','posted','spend','validClicks']);
       }
       expect(earnings.totals).toMatchObject({billableImpressions:cpm?'2':'0',billableClicks:cpm?'0':'2',
