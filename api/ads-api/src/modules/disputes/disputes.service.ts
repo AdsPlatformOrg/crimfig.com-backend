@@ -38,7 +38,7 @@ export class DisputesService {
       throw new BadRequestException('Dispute period is invalid');
     }
     if (payload.campaignId) {
-      if (payload.role !== 'advertiser') throw new BadRequestException('Promoter disputes must reference an owned placement');
+      if (payload.role !== 'advertiser') throw new BadRequestException('Publisher disputes must reference an owned placement');
       const [campaign] = await this.db.select().from(schema.adsCampaigns).where(and(
         eq(schema.adsCampaigns.id, payload.campaignId), eq(schema.adsCampaigns.advertiserId, payload.openedBy),
       )).limit(1);
