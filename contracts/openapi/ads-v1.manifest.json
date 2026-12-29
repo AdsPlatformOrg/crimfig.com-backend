@@ -98,6 +98,6 @@
     "PUT /api/v1/campaigns/{id}/creatives/{creativeId}/submit-replacement",
     "PUT /api/v1/campaigns/{id}/status"
   ],
-  "sourceSha256": "12e6b3ce0dd05a7b5991d24b30eafd1275b573ee521671393fb9b82b00d769e3",
+  "sourceSha256": "d2ef50396e08fc0df9fb06ac0651b600a57f295a1ca46d9721000ec7e530f62b",
   "generator": "openapi-typescript@7.13.0"
 }

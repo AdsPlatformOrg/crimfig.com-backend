@@ -167,7 +167,8 @@ export class AdminPlatformMetricsService {
           COUNT(DISTINCT advertiser_id) FILTER (WHERE status <> 'trash')::int AS advertisers_with_campaigns,
           COUNT(*) FILTER (WHERE status <> 'trash')::int AS total,
           COUNT(*) FILTER (WHERE status = 'active')::int AS active,
-          COUNT(*) FILTER (WHERE status IN ('under_review', 'pending_manager_approval'))::int AS under_review,
+          COUNT(*) FILTER (WHERE status NOT IN ('trash', 'suspended', 'cancelled', 'completed') AND current_submission_id IS NOT NULL
+            AND moderation_status IN ('pending_primary_review', 'pending_manager_approval'))::int AS under_review,
           COUNT(*) FILTER (WHERE status = 'draft')::int AS draft,
           COUNT(*) FILTER (WHERE status = 'paused')::int AS paused
         FROM ads_campaigns
