@@ -39,6 +39,11 @@ export const FINANCIAL_PRIVATE_ROUTES: Readonly<Record<WorkloadKey['role'], read
   evidence: ['/internal/v1/provider/observe'],
   auth: [`${prefix}challenge`, `${prefix}challenge-batch`],
 };
+/** Auth signs its requests and its proofs with one key. Each signed message names its own type, so neither can stand in for the other.
+ * An entry in the workload list always wins, so Auth's list can never widen another service's access. */
+export function trustedWorkloads(authKeys: Readonly<Record<string, string>>, workloads: Readonly<Record<string, WorkloadKey>>): Record<string, WorkloadKey> {
+  return { ...Object.fromEntries(Object.entries(authKeys).map(([id, publicKey]) => [id, { publicKey, role: 'auth' as const }])), ...workloads };
+}
 const QUEUE_PAGE = 50;
 export class FinancialPrivateApi {
   constructor(private readonly store: PostgresFinancialAuthority, private readonly quotes: IndependentQuoteSource,

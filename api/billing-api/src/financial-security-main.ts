@@ -2,7 +2,7 @@
 import { createServer } from 'http';
 import { createPrivateKey, createPublicKey } from 'crypto';
 import { Pool } from 'pg';
-import { FINANCIAL_PRIVATE_ROUTES, FinancialPrivateApi, IndependentWithdrawalExecutor, IsolatedPaystackAdapter, PostgresFinancialAuthority, FINANCIAL_SECURITY_POLICY, ProviderApprovalGate } from '@crimfig/shared';
+import { FINANCIAL_PRIVATE_ROUTES, FinancialPrivateApi, IndependentWithdrawalExecutor, IsolatedPaystackAdapter, PostgresFinancialAuthority, FINANCIAL_SECURITY_POLICY, ProviderApprovalGate, trustedWorkloads } from '@crimfig/shared';
 import { PostgresQuoteSource } from './financial-security/quote-source';
 import { FinancialIncidentOperations, PaystackProviderBroker } from '@crimfig/shared';
 
@@ -48,7 +48,7 @@ export async function startFinancialAuthority() {
         return !!secret && rows[0]?.ready === true;
       },
     }, authKeys);
-    const api = new FinancialPrivateApi(store, new PostgresQuoteSource(sourcePool), executor, workloads, authKeys,
+    const api = new FinancialPrivateApi(store, new PostgresQuoteSource(sourcePool), executor, trustedWorkloads(authKeys, workloads), authKeys,
       required('FINANCIAL_AUTHORITY_SIGNING_KEY_ID'), required('FINANCIAL_AUTHORITY_SIGNING_PRIVATE_KEY'),secret?new PaystackProviderBroker(secret):undefined, new FinancialIncidentOperations(authorityPool));
     const approval = new ProviderApprovalGate(store, authKeys, () => executor.available());
     const server = createServer(async (req, res) => {

@@ -4,7 +4,7 @@ import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
 import { ChallengeProposal, challengeLifetime, FinancialChallenge, FinancialProofIssuer,
-  proposalDigest, proposalMessage, verifyChallengeProposal, signPrivateRequest, readPrivateResponse } from '@crimfig/shared';
+  proposalDigest, proposalMessage, verifyChallengeProposal, financialKeyId, signPrivateRequest, readPrivateResponse } from '@crimfig/shared';
 import { DATABASE_TOKEN } from '../database/database.module';
 import { EmailService } from '../email/email.service';
 import { MfaService } from '../mfa/mfa.service';
@@ -24,9 +24,8 @@ export class FinancialAuthorizationService {
       if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/') throw new Error();
       origin = url.origin;
     } catch { throw new ServiceUnavailableException('Independent financial authority is unavailable'); }
-    const key = config.FINANCIAL_AUTH.WORKLOAD_PRIVATE_KEY, keyId = config.FINANCIAL_AUTH.WORKLOAD_KEY_ID;
-    if (!key || !keyId) throw new ServiceUnavailableException('Auth financial workload identity is unavailable');
-    const request = signPrivateRequest(path, body, keyId, key);
+    const { privateKey, keyId } = this.signer();
+    const request = signPrivateRequest(path, body, keyId, privateKey);
     const response = await fetch(`${origin}${path}`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
     if (!response.ok) throw new ServiceUnavailableException('Withdrawal challenge could not be retrieved');
@@ -50,6 +49,12 @@ export class FinancialAuthorizationService {
     // Only what was selected may be approved, whatever the gateway answered.
     if (proposal.purpose !== 'independent_review' || proposal.items.some(item => !selected.some(s => s.reference === item.reference && s.digest === item.digest))) throw new ForbiddenException('Withdrawal selection mismatch');
     return { ...await this.register(actorId, proposal), leftOut };
+  }
+  /** One key signs Auth's requests to the gateway and its proofs. */
+  private signer(): { privateKey: string; keyId: string } {
+    const privateKey = config.FINANCIAL_AUTH.SIGNING_PRIVATE_KEY;
+    try { if (privateKey) return { privateKey, keyId: financialKeyId(privateKey) }; } catch { /* Reported below without key details. */ }
+    throw new ServiceUnavailableException('Financial signing authority is not configured');
   }
   private keys(): Record<string, string> {
     try {
@@ -126,9 +131,7 @@ export class FinancialAuthorizationService {
       ...(owner ? { sentTo: maskEmail(address), resendAt: now + RESEND_WAIT_MS } : {}) };
   }
   async confirm(actorId: string, id: string, code: string) {
-    const privateKey = config.FINANCIAL_AUTH.SIGNING_PRIVATE_KEY;
-    const keyId = config.FINANCIAL_AUTH.SIGNING_KEY_ID, table = schema.financialChallenges;
-    if (!privateKey || !keyId) throw new ServiceUnavailableException('Financial signing authority is not configured');
+    const { privateKey, keyId } = this.signer(), table = schema.financialChallenges;
     const issuer = new FinancialProofIssuer({ transaction: work => this.db.transaction(async tx => {
       await this.lock(tx, actorId);
       return work({

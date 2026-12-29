@@ -16,7 +16,7 @@ import { getTableColumns, getTableName } from 'drizzle-orm';
 import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core';
 import * as schema from '@crimfig/database/schema';
 import { adminActionMessage, AdminActionProof, FINANCIAL_SECURITY_POLICY as policy, FinancialAlertMonitor, FinancialEvidenceService, FinancialIncidentOperations, FinancialNoticeWorker, FinancialPrivateApi,
-  FinancialProof, IndependentWithdrawalExecutor, PaystackProviderBroker, PostgresFinancialAuthority, proofMessage, readPrivateResponse, signPrivateRequest, withdrawalDigest } from '@crimfig/shared';
+  FinancialProof, IndependentWithdrawalExecutor, PaystackProviderBroker, PostgresFinancialAuthority, proofMessage, financialKeyId, readPrivateResponse, signPrivateRequest, trustedWorkloads, withdrawalDigest } from '@crimfig/shared';
 import { PostgresQuoteSource } from '../../../api/billing-api/src/financial-security/quote-source';
 import { GatewayEvidenceProvider, PostgresEvidenceSource } from '../../../api/billing-api/src/financial-security/evidence-source';
 import { assertLimitedRole } from '../../../api/billing-api/src/financial-security/worker-runtime';
@@ -42,13 +42,14 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
   const pair = () => { const k = generateKeyPairSync('ed25519'); return { key: k.privateKey, private: k.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
     public: k.publicKey.export({ type: 'spki', format: 'pem' }).toString(), der: k.publicKey.export({ type: 'spki', format: 'der' }).toString('base64') }; };
   const auth = pair(), workload = pair(), authority = pair(), devices = { [reviewer]: pair(), [second]: pair() } as Record<string, ReturnType<typeof pair>>;
+  const authId = financialKeyId(auth.public);
   const deviceId = (user: string) => setup.deviceKey(devices[user].der).keyId;
   const pools: Record<string, Pool> = {};
   let admin: Pool, db: any, api: FinancialPrivateApi, evidence: FinancialEvidenceService, transfers: any[], balance: number, providerDown: boolean, submit: jest.Mock;
   let ledger: WithdrawalLedgerService, client: WithdrawalAuthorityClient, withdrawals: WithdrawalsService, payouts: WithdrawalDispatchService, worker: WithdrawalPayoutWorker, authz: FinancialAuthorizationService, mfa: MfaService;
   let codes: string[], mailAccepted: boolean, gatewayCalls: string[], dropAnswer: string | null;
   const q = async (text: string, values: unknown[] = []) => (await admin.query(text, values)).rows;
-  const call = async (path: string, body: object, role = 'billing') => { const request = signPrivateRequest(path, body, role, workload.private); return readPrivateResponse(await api.handle(path, request) as any, request, { authority: authority.public }) as any; };
+  const call = async (path: string, body: object, role = 'billing') => { const request = role === 'auth' ? signPrivateRequest(path, body, authId, auth.private) : signPrivateRequest(path, body, role, workload.private); return readPrivateResponse(await api.handle(path, request) as any, request, { authority: authority.public }) as any; };
   const paystack = (async (url: any) => {
     if (providerDown) throw new Error('down');
     const path = new URL(url).pathname, reference = path.split('/')[3];
@@ -85,7 +86,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
       pools[name] = new Pool({ connectionString: login.href, max: 4, options: `-c search_path=${model}` });
     }
     Object.assign(process.env, { FINANCIAL_AUTHORITY_URL: 'https://gateway.invalid', BILLING_FINANCIAL_WORKLOAD_PRIVATE_KEY: workload.private, BILLING_FINANCIAL_WORKLOAD_KEY_ID: 'billing', FINANCIAL_AUTHORITY_PUBLIC_KEYS: JSON.stringify({ authority: authority.public }) });
-    Object.assign(config.FINANCIAL_AUTH, { AUTHORITY_URL: 'https://gateway.invalid', AUTHORITY_PUBLIC_KEYS: JSON.stringify({ authority: authority.public }), WORKLOAD_PRIVATE_KEY: workload.private, WORKLOAD_KEY_ID: 'auth', SIGNING_PRIVATE_KEY: auth.private, SIGNING_KEY_ID: 'auth' });
+    Object.assign(config.FINANCIAL_AUTH, { AUTHORITY_URL: 'https://gateway.invalid', AUTHORITY_PUBLIC_KEYS: JSON.stringify({ authority: authority.public }), SIGNING_PRIVATE_KEY: auth.private });
     jest.spyOn(globalThis, 'fetch').mockImplementation(async (url: any, init: any) => {
       const { hostname, pathname } = new URL(url); if (hostname !== 'gateway.invalid') throw new Error('No network in this test');
       gatewayCalls.push(pathname.split('/').pop()!);
@@ -126,9 +127,9 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     await q("INSERT INTO financial_authority.service_heartbeats VALUES('alerts',now())");
     submit = jest.fn(async (b: any, payout: any) => { transfers.push({ reference: b.reference, amount: payout.amountKobo, currency: 'NGN', domain: 'test', status: 'pending', transfer_code: 'TRF_1', recipient: { recipient_code: b.recipientCode } });
       return { reference: b.reference, digest: withdrawalDigest(b), receipt: 'TRF_1' }; });
-    const executor = new IndependentWithdrawalExecutor(new PostgresFinancialAuthority(pools.gateway), { submit }, { independentlyVerified: async () => (await pools.gateway.query("SELECT ready FROM financial_authority.runtime_readiness WHERE id='withdrawal' AND valid_until>clock_timestamp()")).rows[0]?.ready === true }, { auth: auth.public });
-    api = new FinancialPrivateApi(new PostgresFinancialAuthority(pools.gateway), new PostgresQuoteSource(pools.reader), executor, { billing: { publicKey: workload.public, role: 'billing' }, auth: { publicKey: workload.public, role: 'auth' }, evidence: { publicKey: workload.public, role: 'evidence' } },
-      { auth: auth.public }, 'authority', authority.private, new PaystackProviderBroker('sk_test_' + 'x'.repeat(24), paystack), new FinancialIncidentOperations(pools.gateway));
+    const executor = new IndependentWithdrawalExecutor(new PostgresFinancialAuthority(pools.gateway), { submit }, { independentlyVerified: async () => (await pools.gateway.query("SELECT ready FROM financial_authority.runtime_readiness WHERE id='withdrawal' AND valid_until>clock_timestamp()")).rows[0]?.ready === true }, { [authId]: auth.public });
+    api = new FinancialPrivateApi(new PostgresFinancialAuthority(pools.gateway), new PostgresQuoteSource(pools.reader), executor, trustedWorkloads({ [authId]: auth.public }, { billing: { publicKey: workload.public, role: 'billing' }, evidence: { publicKey: workload.public, role: 'evidence' } }),
+      { [authId]: auth.public }, 'authority', authority.private, new PaystackProviderBroker('sk_test_' + 'x'.repeat(24), paystack), new FinancialIncidentOperations(pools.gateway));
     const viaGateway = (async (_url: any, init: any) => new Response(JSON.stringify(await api.handle('/internal/v1/provider/observe', JSON.parse(init.body))))) as typeof fetch;
     evidence = new FinancialEvidenceService(pools.worker, new PostgresFinancialAuthority(pools.worker), new PostgresEvidenceSource(pools.reader),
       new GatewayEvidenceProvider('https://gateway.invalid', 'evidence', workload.private, { authority: authority.public }, 'test', viaGateway), 'test');

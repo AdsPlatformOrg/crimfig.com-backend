@@ -2,6 +2,7 @@ jest.mock('pg', () => ({ Pool: jest.fn() }));
 jest.mock('http', () => ({ createServer: jest.fn(() => ({ listen: jest.fn(), on: jest.fn() })) }));
 jest.mock('@crimfig/shared', () => ({
   FINANCIAL_PRIVATE_ROUTES: jest.requireActual('../../../shared/src/financial-security/private-api').FINANCIAL_PRIVATE_ROUTES,
+  trustedWorkloads: jest.requireActual('../../../shared/src/financial-security/private-api').trustedWorkloads,
   FINANCIAL_SECURITY_POLICY: jest.requireActual('../../../shared/src/financial-security/policy.config').FINANCIAL_SECURITY_POLICY,
   PostgresFinancialAuthority: class {}, IndependentWithdrawalExecutor: class {}, IsolatedPaystackAdapter: class {}, FinancialPrivateApi: class {},
   ProviderApprovalGate: class {}, FinancialIncidentOperations: class {},
