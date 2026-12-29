@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { safeApiError } from '../../../api/ads-api/src/contracts/api-error';
 import { CampaignsService } from '../../../api/ads-api/src/modules/campaigns/campaigns.service';
 
 describe('Global-only campaign authoring', () => {
@@ -29,5 +30,18 @@ describe('Global-only campaign authoring', () => {
     const s = new CampaignsService(db as any, escrow as any, { resolveTargetsByIds: async () => [] } as any);
     await expect(s.createCampaign({ advertiserId: 'owner', title: 'Test', budgetUsd: 5, targetCountries: ['NG'] })).rejects.toBeInstanceOf(BadRequestException);
     expect(db.transaction).not.toHaveBeenCalled(); expect(escrow.lockCampaignBudget).not.toHaveBeenCalled();
+  });
+
+  it('says why countries were refused, in one fixed sentence, and keeps other refusals general', async () => {
+    const reply = async (work: Promise<unknown>) => { const e: any = await work.catch((error) => error); return safeApiError(e.getStatus(), e.getResponse()); };
+    const s = service() as any;
+    expect(await reply(s.resolveGeo('targeted', ['country:NG']))).toMatchObject({
+      statusCode: 400, code: 'LOCATION_TARGETING_UNAVAILABLE', message: 'Choosing countries is not available yet. Select all countries.',
+    });
+    expect(await reply(s.resolveGeo('global', ['country:NG']))).toMatchObject({ statusCode: 400, code: 'VALIDATION_FAILED', message: 'Check the supplied values.' });
+    const code = 'LOCATION_TARGETING_UNAVAILABLE';
+    expect(safeApiError(400, { code, message: 'Database host secret' }).message).toBe('Choosing countries is not available yet. Select all countries.');
+    expect(safeApiError(409, { code, message: 'Database host secret' }).code).toBe('CONFLICT');
+    expect(safeApiError(400, { code: 'SOMETHING_ELSE', message: 'Database host secret' })).toMatchObject({ code: 'VALIDATION_FAILED', message: 'Check the supplied values.' });
   });
 });
