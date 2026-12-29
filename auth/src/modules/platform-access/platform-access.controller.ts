@@ -60,11 +60,11 @@ class ComputerRequestDto {
 }
 class ComputerDecisionDto {
   @IsIn(["approve", "refuse"]) decision!: "approve" | "refuse";
-  @IsString() @Length(6, 6) code!: string;
+  @IsOptional() @IsString() @Length(6, 6) code?: string;
   @IsOptional() @IsString() @MaxLength(20) keyIdEnding?: string;
 }
 class ComputerRemovalDto {
-  @IsString() @Length(6, 6) code!: string;
+  @IsOptional() @IsString() @Length(6, 6) code?: string;
 }
 class MfaResetDecisionDto extends DecisionDto {
   @IsString() @MinLength(3) @MaxLength(500) reason!: string;

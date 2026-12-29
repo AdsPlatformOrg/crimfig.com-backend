@@ -12,11 +12,12 @@ import * as schema from '@crimfig/database/schema';
 import { adminActionMessage, computerKey, computerRequestMessage, financialKeyId, FINANCIAL_SECURITY_POLICY as policy, FinancialIncidentOperations, PostgresFinancialAuthority } from '@crimfig/shared';
 import { assertRegistrarRole, ComputerRegistrar } from '../../../api/billing-api/src/financial-security/computer-registration';
 import { PostgresEvidenceSource } from '../../../api/billing-api/src/financial-security/evidence-source';
+import { requireComputerWait } from '../../../api/billing-api/src/financial-security-main';
 import { config } from '../../src/config/config';
 import { MfaService } from '../../src/modules/mfa/mfa.service';
 import { ApprovalComputersService } from '../../src/modules/platform-access/approval-computers.service';
 const { generateSync } = require('otplib');
-const setup = require('../../../scripts/financial-reviewer-setup.cjs');
+const setup = require('../../../scripts/financial-reviewer-setup.cjs'), prepare = require('../../../scripts/approval-computers-setup.cjs');
 
 const run = process.env.PLAN0009_PG_URL ? describe : describe.skip;
 run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () => {
@@ -47,7 +48,10 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
     for (const file of ['authority-schema.sql', 'authority-schema-002-pilot.sql']) await admin.query(readFileSync(resolve(folder, file), 'utf8'));
     // A computer registered before this change.
     await q("INSERT INTO financial_authority.admin_devices VALUES('device-old','old','old','old',true)");
-    for (const file of ['authority-schema-003-computers.sql', 'authority-grants.sql']) await admin.query(readFileSync(resolve(folder, file), 'utf8'));
+    // The order of a real environment: permissions are already there when the wait is added.
+    await admin.query(readFileSync(resolve(folder, 'authority-grants.sql'), 'utf8'));
+    expect((await prepare.inspectAuthority(admin)).wait).toBe(false); await expect(requireComputerWait(admin)).rejects.toThrow('approval-computers-setup');
+    await prepare.addWait(admin); expect((await prepare.inspectAuthority(admin)).wait).toBe(true); await requireComputerWait(admin);
     await q(`CREATE SCHEMA ${model}`);
     const tables = [schema.users, schema.individualProfiles, schema.mfaDevices, schema.billingBankAccounts] as any[], known = tables.map(getTableName);
     const enums = new Map(tables.flatMap(t => Object.values(getTableColumns(t)) as any[]).filter(c => c.enum).map(c => [c.enum.enumName, c.enum.enumValues]));
@@ -132,12 +136,12 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
   });
   test('a wrong, reused or too new code approves nothing', async () => {
     const id = await ask(), good = await code(); await expect(computers.decide(ben, id, { decision: 'approve', code: good === '000000' ? '000001' : '000000', keyIdEnding: ending(laptop.id) })).rejects.toThrow('not accepted');
-    const second = await ask(cat, pair()); await computers.decide(ben, second, { decision: 'refuse', code: good });
+    const other = pair(), second = await ask(cat, other); await computers.decide(ben, second, { decision: 'approve', code: good, keyIdEnding: ending(other.id) });
     await expect(computers.decide(ben, id, { decision: 'approve', code: good, keyIdEnding: ending(laptop.id) })).rejects.toThrow('not accepted');
     // The temporary 15-minute wait for other admin actions does not apply here.
     await q("UPDATE mfa_devices SET confirmed_at=now()-interval '47 hours' WHERE user_id=$1", [ben]); await expect(approve(id)).rejects.toThrow('48 hours');
     await q('DELETE FROM mfa_devices WHERE user_id=$1', [ben]); await expect(approve(id)).rejects.toThrow('Set up an authenticator');
-    expect(await state(id)).toBe('waiting'); await nothingRegistered();
+    expect(await state(id)).toBe('waiting'); await registrar.tick(); expect(await device(laptop.id)).toBeUndefined();
   });
   test('the wrong key ID ending approves nothing, and the fifth try closes the request', async () => {
     const id = await ask(), wrong = async () => computers.decide(ben, id, { decision: 'approve', code: await code(), keyIdEnding: laptop.id.endsWith('00000000') ? '11111111' : '00000000' });
@@ -204,6 +208,28 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
   });
   test('admins who cannot open the Billing screen are not emailed or counted', async () => {
     await q("DELETE FROM platform_user_role_grants WHERE user_id=$1 AND scope='billing'", [ben]); await ask(); expect(await emails()).toEqual(['computer_waiting:3']); expect((await computers.list(ada)).otherApprovers).toBe(1);
+  });
+  test('the setup command makes a login that can only register computers, and never sends its password', async () => {
+    const client = await admin.connect(), stored = async () => (await one("SELECT rolpassword FROM pg_authid WHERE rolname='crimfig_registrar'")).rolpassword as string;
+    try {
+      const seen: string[] = [], real = client.query.bind(client); (client as any).query = (text: any, values?: any) => { seen.push(JSON.stringify([text, values])); return real(text, values); };
+      await prepare.saveLogin(client, 'made-up-one'); await prepare.saveLogin(client, 'made-up-two'); expect(seen.join()).not.toContain('made-up'); delete (client as any).query;
+      await q("ALTER ROLE crimfig_registrar PASSWORD 'made-up-three'"); const salt = Buffer.from((await stored()).split(/[:$]/)[2], 'base64'); expect(prepare.storedPassword('made-up-three', salt)).toBe(await stored());
+      const url = new URL(process.env.PLAN0009_PG_URL!); url.username = 'crimfig_registrar'; const login = new Pool({ connectionString: url.href, max: 1 });
+      try { await prepare.checkLogin(login); await assertRegistrarRole(login); } finally { await login.end(); }
+      await expect(prepare.checkLogin(pools.gateway)).rejects.toThrow('wrong permissions');
+      await q('GRANT crimfig_gateway TO crimfig_registrar'); await expect(prepare.saveLogin(client, 'x')).rejects.toThrow('another group');
+    } finally { client.release(); await q('DROP ROLE crimfig_registrar'); }
+  });
+  test('a wrong key ID keeps the code, and stopping needs no code', async () => {
+    const id = await ask(), kept = await code(), wrong = laptop.id.endsWith('00000000') ? '11111111' : '00000000';
+    await expect(computers.decide(ben, id, { decision: 'approve', code: kept, keyIdEnding: wrong })).rejects.toThrow('does not match');
+    await expect(computers.decide(ben, id, { decision: 'approve', keyIdEnding: ending(laptop.id) })).rejects.toThrow('authenticator app');
+    expect((await computers.decide(ben, id, { decision: 'approve', code: kept, keyIdEnding: ending(laptop.id) })).state).toBe('approved'); await registrar.tick();
+    await expect(computers.remove(ben, id)).rejects.toThrow('authenticator app'); expect(await state(id)).toBe('registered');
+    expect(await computers.remove(ada, id)).toEqual({ id, state: 'removing' }); await registrar.tick(); expect((await device(laptop.id)).active).toBe(false);
+    const next = pair(), again = await ask(ada, next); await expect(computers.decide(ada, again, { decision: 'refuse' })).rejects.toThrow('different person'); await expect(computers.decide(dan, again, { decision: 'refuse' })).rejects.toThrow('Platform Admin');
+    expect(await computers.decide(ben, again, { decision: 'refuse' })).toEqual({ id: again, state: 'refused' });
   });
   test('a removal signed with an old Auth key can be signed again', async () => {
     const id = await ask(); await approve(id); await registrar.tick(); const old = pair(); Object.assign(config.FINANCIAL_AUTH, { SIGNING_PRIVATE_KEY: old.private }); await computers.remove(ben, id, await code());
