@@ -19,6 +19,6 @@ describe('MfaService setup rule (PLAN-0188)', () => {
     admin.mockResolvedValue(allowed);
     const db = { query: { mfaDevices: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) } } };
     await expect(new MfaService(db as any, {} as any).getMfaStatus('usr_1')).resolves.toEqual({
-      mfaEnabled: false, totpConfigured: false, backupCodesRemaining: 0, enrollmentAvailable: allowed, approvalsFrom: null });
+      mfaEnabled: false, totpConfigured: false, backupCodesRemaining: 0, enrollmentAvailable: allowed, approvalsFrom: null, adminActionsFrom: null });
   });
 });
