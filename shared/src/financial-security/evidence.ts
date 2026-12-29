@@ -68,7 +68,7 @@ export class FinancialEvidenceService {
         VALUES($1,$2,true,now(),now()+interval '30 seconds') ON CONFLICT(actor_id) DO UPDATE
         SET person_id=EXCLUDED.person_id,active=true,observed_at=EXCLUDED.observed_at,valid_until=EXCLUDED.valid_until`, [admin.actorId, admin.personId]);
       const ready = await query(`SELECT 1 FROM financial_authority.admin_devices d JOIN financial_authority.platform_admins a
-        ON a.actor_id=d.actor_id AND a.person_id=d.person_id WHERE d.active AND a.active LIMIT 1`);
+        ON a.actor_id=d.actor_id AND a.person_id=d.person_id WHERE d.active AND d.usable_from<=clock_timestamp() AND a.active LIMIT 1`);
       return ready.rows.length > 0;
     });
   }

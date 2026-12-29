@@ -14,8 +14,8 @@ export type AuthorityNotice = 'payouts_approved' | 'withdrawals_frozen' | 'withd
 export interface GatewayTransaction extends AuthorityTransaction {
   waiting(references: string[], reviewedOnly: boolean): Promise<string[]>;
   devicePublicKey(keyId: string, actorId: string, personId: string): Promise<string | null>;
-  /** Registered computers of one account that are still active. */
-  deviceKeyIds(actorId: string): Promise<string[]>;
+  /** Registered computers of one account. Each has a wait before it can approve. */
+  computers(actorId: string): Promise<{ keyIds: string[]; waiting: { keyId: string; usableFrom: string }[] }>;
   consumeStepUp(nonce: string): Promise<void>;
   /** When the evidence checks last completed. */
   checksSeenAt(): Promise<string | null>;
@@ -102,7 +102,7 @@ export class PostgresFinancialAuthority implements ExecutionAuthorityStore, Prio
             platformHourUsdCents: Number(t.platform_hour), platformDayUsdCents: Number(t.platform_day), outstandingUsdCents: Number(t.outstanding) };
         },
         platformAdmins: async () => new Map((await db.query('SELECT actor_id,person_id FROM financial_authority.platform_admins WHERE active=true AND observed_at <= clock_timestamp() AND valid_until > clock_timestamp()')).rows.map(r => [r.actor_id, r.person_id])),
-        reviewKeys: async () => Object.fromEntries((await db.query('SELECT key_id,public_key FROM financial_authority.admin_devices WHERE active=true')).rows.map(r=>[r.key_id,r.public_key])),
+        reviewKeys: async () => Object.fromEntries((await db.query('SELECT key_id,public_key FROM financial_authority.admin_devices WHERE active=true AND usable_from<=clock_timestamp()')).rows.map(r=>[r.key_id,r.public_key])),
         consumedNonces: async nonces => new Set((await db.query('SELECT nonce FROM financial_authority.used_nonces WHERE nonce=ANY($1::text[])', [nonces])).rows.map(r => r.nonce)),
         claim: async (binding, payout: PayoutTerms, nonces) => {
           const result = await db.query("UPDATE financial_authority.intents SET state='started',payout=$3 WHERE reference=$1 AND digest=$2 AND state='pending' RETURNING reference", [binding.reference, withdrawalDigest(binding), JSON.stringify(payout)]);
@@ -114,8 +114,11 @@ export class PostgresFinancialAuthority implements ExecutionAuthorityStore, Prio
         closeAttempt: async (reference, attempt) => { await db.query("UPDATE financial_authority.intents SET closed_attempt=$2 WHERE reference=$1 AND state='pending' AND closed_attempt<$2", [reference, attempt]); },
         waiting: async (references, reviewedOnly) => (await db.query(`SELECT reference FROM financial_authority.intents WHERE reference=ANY($1::text[]) AND state='pending'
           AND confirmed_at IS NOT NULL AND (NOT $2::boolean OR jsonb_array_length(reviews)>0) ORDER BY confirmed_at`, [references, reviewedOnly])).rows.map(r => r.reference),
-        devicePublicKey: async (keyId, actorId, personId) => (await db.query('SELECT public_key FROM financial_authority.admin_devices WHERE key_id=$1 AND actor_id=$2 AND person_id=$3 AND active=true', [keyId, actorId, personId])).rows[0]?.public_key ?? null,
-        deviceKeyIds: async actorId => (await db.query('SELECT key_id FROM financial_authority.admin_devices WHERE actor_id=$1 AND active=true ORDER BY key_id', [actorId])).rows.map(r => r.key_id),
+        devicePublicKey: async (keyId, actorId, personId) => (await db.query('SELECT public_key FROM financial_authority.admin_devices WHERE key_id=$1 AND actor_id=$2 AND person_id=$3 AND active=true AND usable_from<=clock_timestamp()', [keyId, actorId, personId])).rows[0]?.public_key ?? null,
+        computers: async actorId => {
+          const { rows } = await db.query('SELECT key_id,usable_from,usable_from<=clock_timestamp() AS usable FROM financial_authority.admin_devices WHERE actor_id=$1 AND active=true ORDER BY key_id', [actorId]);
+          return { keyIds: rows.filter(r => r.usable).map(r => r.key_id), waiting: rows.filter(r => !r.usable).map(r => ({ keyId: r.key_id, usableFrom: new Date(r.usable_from).toISOString() })) };
+        },
         consumeStepUp: async nonce => { await db.query("INSERT INTO financial_authority.workload_nonces(key_id,nonce) VALUES('reviewer-code',$1)", [nonce]); },
         checksSeenAt: async () => { const at = (await db.query("SELECT observed_at FROM financial_authority.service_heartbeats WHERE service='evidence'")).rows[0]?.observed_at; return at ? new Date(at).toISOString() : null; },
         attachReview: async (reference, review) => {
