@@ -491,6 +491,13 @@
       "when": 1798553000000,
       "tag": "0075_live_ad_replacements",
       "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1798560000000,
+      "tag": "0076_paid_ads_switch",
+      "breakpoints": true
     }
   ]
 }
