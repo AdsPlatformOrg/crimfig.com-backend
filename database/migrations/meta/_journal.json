@@ -477,6 +477,13 @@
       "when": 1798542000000,
       "tag": "0071_admin_action_confirmations",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1798543800000,
+      "tag": "0072_access_requests_three_days",
+      "breakpoints": true
     }
   ]
 }
