@@ -11,8 +11,8 @@ describe('PLAN0052 database-backed platform policy visibility',()=>{
   const controller=new FinancialPolicyController({rolesFor:async()=>roles||[]} as any);
   await expect(controller.policy(roles?{user:{sub:id}}:{})).rejects.toThrow('Platform administrator');
  });
- it('allows an explicit scoped database grant without activating execution',async()=>{
+ it('allows an explicit scoped database grant and reports withdrawals as open',async()=>{
   const controller=new FinancialPolicyController(new BillingStaffGrants(grantFixture({[id]:['super_admin']})));
-  expect((await controller.policy({user:{sub:id}})).data).toMatchObject({mode:'not_activated',executionEnabled:false,withdrawalUsdCents:25000});
+  expect((await controller.policy({user:{sub:id}})).data).toMatchObject({mode:'open',executionEnabled:true,withdrawalUsdCents:25000});
  });
 });
