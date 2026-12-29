@@ -2157,7 +2157,7 @@ export class DeliveryService {
             site.verificationStatus !== 'verified'
           ) {
             throw new ForbiddenException(
-              'Promoter website is not verified or active for ad delivery',
+              'Publisher website is not verified or active for ad delivery',
             );
           }
 

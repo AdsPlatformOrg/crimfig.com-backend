@@ -242,7 +242,7 @@ export class EmailService {
 
   private buildWelcomeEmail() {
     const campaignsUrl = new URL('/campaigns', config.APP.ADS_WEB_URL).href;
-    const promoterUrl = new URL('/promoter', config.APP.ADS_WEB_URL).href;
+    const promoterUrl = new URL('/publisher', config.APP.ADS_WEB_URL).href;
     const supportUrl = new URL('/support', config.APP.AUTH_WEB_URL).href;
     const intro = 'Your email is verified and you’re ready to get started. We’re glad you’re here!';
     const sections = [
@@ -253,9 +253,9 @@ export class EmailService {
         url: campaignsUrl,
       },
       {
-        title: 'Promoters',
+        title: 'Publishers',
         description: 'Add your website, set up ad slots, and earn from eligible ad activity.',
-        link: 'Open Promoter Hub',
+        link: 'Open Publisher Hub',
         url: promoterUrl,
       },
       {

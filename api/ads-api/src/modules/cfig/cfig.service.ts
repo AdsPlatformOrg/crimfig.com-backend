@@ -115,7 +115,7 @@ export class CfigService {
         sql`SELECT id FROM ads_promoters WHERE user_id=${userId} AND is_active=true`,
       ),
     );
-    if (!p) throw new NotFoundException("Active promoter account required");
+    if (!p) throw new NotFoundException("Active publisher account required");
     return p.id as string;
   }
   async balances(promoterId?: string) {

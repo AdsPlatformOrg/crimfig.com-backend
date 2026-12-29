@@ -9,7 +9,7 @@ const wait = 'Withdrawals wait 48 hours after this change.';
 export function securityNoticeText(kind: SecurityEmailKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string; link?: { label: string; path: string } } {
   const amount = usd(detail.amountUsdCents), bank = `${detail.bankName}, account ending ${detail.bankEnding}`;
   const reason = detail.reason ? ` Reason: ${String(detail.reason).replace(/[.\s]*$/, '')}.` : '';
-  const campaign = `/campaigns/${detail.campaignId}`, website = `/promoter/websites/${detail.websiteId}`;
+  const campaign = `/campaigns/${detail.campaignId}`, website = `/publisher/websites/${detail.websiteId}`;
   switch (kind) {
     case 'password_changed': return { subject: 'Your password was changed', body: `The password for your CrimFig account was changed and you were signed out everywhere. ${wait}`, ignore: NOT_YOU };
     case 'admin_password_changed': return { subject: "An administrator's password was changed", body: `The password for an administrator account was changed and it was signed out everywhere. ${wait}`, ignore: CHECK_ADMINS };

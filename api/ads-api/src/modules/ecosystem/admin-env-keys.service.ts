@@ -8,7 +8,7 @@ import { DATABASE_TOKEN } from '../database/database.module';
 /** Every env key that names admins. `minimum` is how many different admins the code needs before the work can finish. */
 const KEYS: { key: string; service: 'Ads' | 'Billing'; purpose: string; minimum: number; adsRoles?: string[] }[] = [
   { key: 'BILLING_SETTLEMENT_OPERATOR_IDS', service: 'Billing', minimum: 2,
-    purpose: 'Release or reject promoter ad earnings and approve reward funding. One admin prepares, a different one approves.' },
+    purpose: 'Release or reject publisher ad earnings and approve reward funding. One admin prepares, a different one approves.' },
   { key: 'BILLING_REFUND_OPERATOR_IDS', service: 'Billing', minimum: 2,
     purpose: 'Refund failed withdrawals. One admin prepares, a different one approves.' },
   { key: 'BILLING_REWARDS_WORKER_OPERATOR_ID', service: 'Billing', minimum: 1,
