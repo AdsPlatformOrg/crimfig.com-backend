@@ -5,7 +5,7 @@ import { Injectable, Inject, NotFoundException, BadRequestException, ConflictExc
 import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
-import { adstationSlots, adsPromoterWebsites, adsServes, adsInteractions, adsAuctionDecisions, adsSupplyStateHistory } from '@crimfig/database/schema';
+import { adstationSlots, adsPromoterWebsites, adsServes, adsInteractions, adsAuctionDecisions, adsPromoters, adsSupplyStateHistory, queueSecurityEmail } from '@crimfig/database/schema';
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
 import { canShowDirectAds } from '../adstation/network-delivery-mode';
 import { countDirectRenders, lifecycleAfterInstallationCheck } from '../publisher-inventory/installation-evidence';
@@ -154,6 +154,13 @@ export class AdsOperationsService {
         actorRole: 'ads_admin',
         reason: reason || `Website policy set to ${decision}`,
       });
+
+      // Saving the same decision again tells the owner nothing new.
+      if (decision !== existing.policyStatus && (decision === 'approved' || decision === 'rejected')) {
+        const [owner] = await tx.select({ userId: adsPromoters.userId }).from(adsPromoters).where(eq(adsPromoters.id, existing.promoterId)).limit(1);
+        if (owner) await queueSecurityEmail(tx, { key: `website-result:${websiteId}:${updated.policyRevision}`, kind: decision === 'approved' ? 'website_approved' : 'website_rejected',
+          userId: owner.userId, detail: { websiteId, domain: existing.domain, ...(decision === 'rejected' ? { reason: reason!.trim() } : {}) } });
+      }
 
       // A slot installed before approval waits in testing. Nothing else would turn it on.
       const waiting = slots.filter(slot => slot.lifecycleStatus === 'testing' && slot.isActive && !slot.retiredAt &&

@@ -2,7 +2,7 @@
   "service": "ads",
   "contractVersion": 1,
   "dialect": "3.0",
-  "sha256": "81174f6fe703adc1bce96aa1e2c1771a9db17566cd101599797ec457cf49bd2f",
+  "sha256": "676ace5086a45bd9e54800ee5aed0c862d10b893d19bf5d083ad5ce893659515",
   "operations": [
     "DELETE /api/v1/campaigns/{id}/ad-stacks/{stackId}",
     "DELETE /api/v1/campaigns/{id}/ad-stacks/{stackId}/live",
@@ -19,6 +19,8 @@
     "GET /api/v1/admin/ads/moderation/items/{targetType}/{id}/claim",
     "GET /api/v1/admin/ads/moderation/operations-summary",
     "GET /api/v1/admin/ads/moderation/queue",
+    "GET /api/v1/admin/ads/moderation/submissions",
+    "GET /api/v1/admin/ads/moderation/submissions/{submissionId}",
     "GET /api/v1/admin/ads/paid-ads-status",
     "GET /api/v1/admin/ads/websites",
     "GET /api/v1/admin/ads/websites/{websiteId}",
@@ -57,6 +59,7 @@
     "POST /api/v1/admin/ads/moderation/campaigns/{id}/emergency-override",
     "POST /api/v1/admin/ads/moderation/campaigns/{id}/manager-approval",
     "POST /api/v1/admin/ads/moderation/campaigns/{id}/primary-review",
+    "POST /api/v1/admin/ads/moderation/campaigns/{id}/review",
     "POST /api/v1/admin/ads/moderation/creatives/{id}/decision",
     "POST /api/v1/admin/ads/moderation/creatives/{id}/manager-approval",
     "POST /api/v1/admin/ads/moderation/creatives/{id}/primary-review",
@@ -101,6 +104,6 @@
     "PUT /api/v1/campaigns/{id}/creatives/{creativeId}/submit-replacement",
     "PUT /api/v1/campaigns/{id}/status"
   ],
-  "sourceSha256": "a8942475ac902dc0c3f7948bb1e6b38f33af04b26389f529d0e2529828e743df",
+  "sourceSha256": "803c7fd49facc39265e3db489c6ef4f61b0736f292d2ec4d3c666d4344ee20fa",
   "generator": "openapi-typescript@7.13.0"
 }

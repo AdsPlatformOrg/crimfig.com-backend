@@ -226,12 +226,14 @@ export class EmailService {
     } catch { this.logger.warn('Security email was not accepted; it will be tried again', { kind }); return false; }
   }
   private buildSecurityNotice(kind: SecurityEmailKind, detail: Record<string, unknown>, at: Date) {
-    const { subject, body, ignore } = securityNoticeText(kind, detail);
+    const { subject, body, ignore, link } = securityNoticeText(kind, detail);
+    const url = link && new URL(link.path, config.APP.ADS_WEB_URL).href;
     const when = `Time: ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
     const lines = [body, when, ...(ignore ? [ignore] : [])];
-    return { subject: `${config.NODE_ENV === 'production' ? '' : '[Test] '}${subject}`, textContent: lines.join('\n\n'),
+    return { subject: `${config.NODE_ENV === 'production' ? '' : '[Test] '}${subject}`, textContent: [...lines, ...(link ? [`${link.label}: ${url}`] : [])].join('\n\n'),
       htmlContent: `<div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
-        <h2 style="font-weight:700;">${escapeHtml(subject)}</h2>${lines.map(line => `<p>${escapeHtml(line)}</p>`).join('')}</div>` };
+        <h2 style="font-weight:700;">${escapeHtml(subject)}</h2>${lines.map(line => `<p>${escapeHtml(line)}</p>`).join('')}${
+        link ? `<p><a style="color:#A80F32;font-weight:600;" href="${escapeHtml(url!)}">${escapeHtml(link.label)}</a></p>` : ''}</div>` };
   }
 
   async sendWelcomeEmail(to: { email: string }): Promise<void> {
@@ -327,6 +329,7 @@ export class EmailService {
       },
       { id: 'withdrawal-code', name: 'Withdrawal code', ...this.buildWithdrawalCode({ code: '000000', amountUsdCents: 2500, bankName: 'Example Bank', accountEnding: '0000' }) },
       { id: 'security-notice', name: 'Security notice', ...this.buildSecurityNotice('password_changed', {}, new Date('2026-01-01T10:00:00Z')) },
+      { id: 'review-result', name: 'Review result', ...this.buildSecurityNotice('campaign_rejected', { campaignId: '00000000-0000-4000-8000-000000000000', title: 'Example campaign', reason: 'There is a problem with the link people open.' }, new Date('2026-01-01T10:00:00Z')) },
       { id: 'support-ack', name: 'Support request received', ...this.buildSupportEmailContent('ack', ticket) },
       { id: 'support-reply', name: 'Support reply', ...this.buildSupportEmailContent('reply', ticket) },
       { id: 'support-staff', name: 'Staff support notification', ...this.buildSupportEmailContent('staff', ticket) },

@@ -16,6 +16,7 @@ import { AdsAccessGuard } from '../../../api/ads-api/src/modules/security/ads-ac
 import { AdsStaffGrants } from '../../../api/ads-api/src/modules/security/ads-staff-grants';
 import { adsCorsOptions } from '../../../api/ads-api/src/modules/security/ads-cors';
 import { ModerationController } from '../../../api/ads-api/src/modules/moderation/moderation.controller';
+import { SubmissionReviewService } from '../../../api/ads-api/src/modules/moderation/submission-review.service';
 import { ModerationService } from '../../../api/ads-api/src/modules/moderation/moderation.service';
 import { AdsBillingController } from '../../../api/ads-api/src/modules/billing/ads-billing.controller';
 import { AdsEscrowService } from '../../../api/ads-api/src/modules/billing/ads-escrow.service';
@@ -69,7 +70,7 @@ describe('Ads production guards and controllers over HTTP', () => {
           { provide: DATABASE_TOKEN, useValue: database },
           { provide: ConfigService, useValue: { get: () => undefined } }, AdsStaffGrants,
           { provide: APP_GUARD, useClass: AdsAccessGuard },
-          { provide: ModerationService, useValue: moderation }, { provide: AdsEscrowService, useValue: escrow },
+          { provide: ModerationService, useValue: moderation }, { provide: SubmissionReviewService, useValue: {} }, { provide: AdsEscrowService, useValue: escrow },
           { provide: AdsSettlementService, useValue: settlement }, { provide: DeferredAuditService, useValue: {} },
           { provide: ConversionsService, useValue: conversions },
           { provide: UploadsService, useValue: uploads },

@@ -2,7 +2,7 @@ import { BadRequestException, HttpException, HttpStatus, Injectable, Inject, Not
 import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
-import { adsPromoterWebsites, adsPromoterApps,adsSupplyStateHistory } from '@crimfig/database/schema';
+import { adsPromoterWebsites, adsPromoterApps, adsPromoters, adsSupplyStateHistory, queueSecurityEmail } from '@crimfig/database/schema';
 import { and, eq, isNull, lte, or, sql } from 'drizzle-orm';
 import * as dns from 'dns/promises';
 import { deadline, fetchWebsiteProof, hasVerificationMeta, websiteTarget } from './website-proof';
@@ -178,7 +178,9 @@ export class VerificationService {
       const preserveProof = Boolean(!isVerified && current.verificationStatus === 'verified' &&
         current.verificationExpiresAt && (!proofAbsent || alternateMethod));
       // Ownership proof cannot erase a concurrent staff rejection or suspension.
-      const nextPolicyStatus=!automatic&&isVerified&&current.policyStatus==='unverified'?'testing':current.policyStatus;
+      // The first proof sends the website to staff. They still decide.
+      const sendToStaff = !automatic && isVerified && current.policyStatus === 'unverified' && !current.isSuspended;
+      const nextPolicyStatus = sendToStaff ? 'pending_approval' : current.policyStatus;
       const now=new Date();
       const proofHash = proofTokenHash(token);
       // Legacy proofs live on the website row until a successful check switches methods.
@@ -211,6 +213,7 @@ export class VerificationService {
         ...(requestedMethod && isVerified ? { verificationMethod: method } : {}),
         verificationExpiresAt:isVerified?new Date(now.getTime()+30*86400000):preserveProof?current.verificationExpiresAt:null,
         policyStatus:nextPolicyStatus,
+        ...(sendToStaff ? { policyRevision: (current.policyRevision || 1) + 1 } : {}),
         ...(!automatic ? { lastVerificationAttemptAt: now } : {}),
         verificationErrorMessage:errorMessage,
         verificationFailures:isVerified?0:(current.verificationFailures||0)+1,updatedAt:now,
@@ -220,6 +223,16 @@ export class VerificationService {
         : staff ? (isVerified ? 'OWNERSHIP_RETEST_CONFIRMED_' : 'OWNERSHIP_RETEST_FAILED_') + staff.method.toUpperCase()
         : isVerified ? 'OWNERSHIP_PROOF_CONFIRMED' : 'OWNERSHIP_PROOF_FAILED';
       await tx.insert(adsSupplyStateHistory).values({entityType:'website',entityId:websiteId,dimension:'ownership_status',fromState:current.verificationStatus,toState:saved.verificationStatus,actorRole,actorId:staff?.actorId,reason});
+      if (sendToStaff) {
+        await tx.insert(adsSupplyStateHistory).values({ entityType: 'website', entityId: websiteId, dimension: 'policy_status', fromState: 'unverified', toState: 'pending_approval',
+          actorRole, actorId: staff?.actorId, reason: 'Sent for approval when ownership was confirmed' });
+      }
+      // An owner who ran the check already sees the result on the page.
+      if ((automatic || staff) && current.verificationStatus === 'verified' && saved.verificationStatus === 'failed') {
+        const [owner] = await tx.select({ userId: adsPromoters.userId }).from(adsPromoters).where(eq(adsPromoters.id, promoterId)).limit(1);
+        if (owner) await queueSecurityEmail(tx, { key: `website-proof-lost:${websiteId}:${now.getTime()}`, kind: 'website_proof_lost', userId: owner.userId,
+          detail: { websiteId, domain: current.domain } });
+      }
       if (isVerified || proofAbsent || !preserveProof) {
         await tx.insert(adsSupplyStateHistory).values({entityType:'website',entityId:websiteId,dimension:`ownership_check_${method==='dns_txt'?'dns_txt':'html_meta'}`,toState:isVerified?'verified':'not_verified',actorRole,actorId:staff?.actorId,reason:proofHash});
       }
