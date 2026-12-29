@@ -24,6 +24,8 @@ const readinessGate = object({
 const readinessReport = object({
   version: num(), scope: enumeration('campaign','website','slot'), entityId: str(), evaluatedAt: str(), gates: array(readinessGate),
 });
+const categoryRequest = object({ change: nullable(object({ id: str(), campaignId: str(), fromCategory: nullable(str()), toCategory: str(),
+  status: enumeration('pending', 'pending_manager_approval', 'rejected'), reason: nullable(str()), advertiserNote: nullable(str()), createdAt: str() })) });
 const optionalObject = (properties: Record<string, Schema>): Schema => object(properties, []);
 const json = (): Schema => ({ type: 'object', additionalProperties: true });
 export const scheduleSchema: Schema = { oneOf: [
@@ -59,6 +61,7 @@ const campaignProperties = { id: str(), advertiserId: str(), title: str(), descr
   geoLocations: array(json()), startsAt: nullable(str()), endsAt: nullable(str()), createdAt: str(), updatedAt: str(),
   defaultStackId: str(), adStacks: array(stack), creatives: array(creative), formats: array(format),
   impressionsCount: num(), clicksCount: num(), hoversCount: num(), touchesCount: num(), rejectionReason: nullable(str()),
+  reviewFeedback: array(object({ targetType: enumeration('campaign', 'creative', 'stack'), targetId: str(), reasonCode: nullable(str()), advertiserNote: nullable(str()), decidedAt: str() })),
 };
 const campaign = object(campaignProperties, ['id', 'title', 'format', 'status', 'moderationStatus', 'budgetUsdCents', 'remainingBudgetUsdCents']);
 const asset = object({ assetId: str(), cdnUrl: nullable(str()), storageKey: str(), bytes: num(), mimeType: str(),
@@ -114,7 +117,10 @@ const responses: Record<string, Record<string, Schema>> = {
         bidUsdCents: nullable(num()), billingUnit: nullable(enumeration('eligible click', 'eligible viewable impression')),
         clearingBasis: nullable(enumeration('single_group_reserve', 'runner_up_with_floor')),
       })),
-    })), adminCheckSlotInstallation: json(), adminUpdateSlotLifecycle: json(), adminReviewDirectSlot: json(),
+    })), adminGetSlotEmbed: object({
+      slotId: str(), slotTagId: str(), domain: str(), ownershipVerified: bool(), retired: bool(), adsPublicUrl: str(),
+      htmlSnippet: str(), sdkSnippet: str(), slotSnippet: str(), nextJsSnippet: str(), consentInstructions: str(),
+    }), adminCheckSlotInstallation: json(), adminUpdateSlotLifecycle: json(), adminReviewDirectSlot: json(),
   },
   CampaignsController: {
     liveSettings: object(campaignProperties,['id','title','contentRevision']),
@@ -173,6 +179,12 @@ const responses: Record<string, Record<string, Schema>> = {
     managerApprovalCampaign: reviewResult,
     reviewCampaign: reviewResult, emergencyOverride: reviewResult,
     suspendPromoter: object({ id: str(), isSuspended: bool() }),
+  },
+  CategoryChangesController: { categoryChange: categoryRequest, requestCategoryChange: categoryRequest, withdrawCategoryChange: categoryRequest },
+  StaffCategoryChangesController: {
+    listCategoryChanges: object({ reasons: array(object({ code: str(), label: str() })), items: array(object({ id: str(), campaignId: str(), campaignTitle: str(),
+      contentRevision: { type: 'integer' }, currentCategory: nullable(str()), toCategory: str(), status: enumeration('pending', 'pending_manager_approval'), createdAt: str() })) }),
+    reviewCategoryChange: object({ id: str(), campaignId: str(), status: enumeration('pending_manager_approval', 'approved', 'rejected'), toCategory: str() }),
   },
   AdvertiserMilestonesController: {
     getAchievements: json(),

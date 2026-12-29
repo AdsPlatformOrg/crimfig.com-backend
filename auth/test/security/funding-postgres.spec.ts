@@ -111,7 +111,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await pool.query('create table apps(id uuid primary key)');
     // Actual Drizzle columns/defaults/enums/unique constraints/FKs, not the serialized mock adapter.
     // User identity is a minimal FK fixture; no production migrations or existing records are used.
-    const tables = [schema.billingExchangeRates, schema.billingWallets, schema.billingTransactions, schema.billingSavedCards, schema.billingProviderEvents, schema.refreshTokens, schema.adsCampaigns, schema.adsCampaignEscrows, schema.billingBankAccounts, schema.billingWithdrawalRequests, schema.securityEmails, schema.billingSubscriptions, schema.adsCreativeStacks, schema.adsCreatives, schema.adsCampaignSubmissions, schema.adsCampaignMutations, schema.adsCampaignChanges, schema.adsPromoters, schema.adsReelsConsents, schema.adsPromoterWebsites, schema.adsPromoterApps, schema.adstationSlots, schema.adstationDirectCampaigns, schema.adsSupplyStateHistory, schema.adsTrafficControls, schema.adsEvidenceRecords, schema.adsPlacements, schema.adsServes, schema.adsInteractions, schema.adsPublisherTrafficAssessments, schema.adsClickQuarantineCohorts, schema.adsClickHoldEvents, schema.adsClicks, schema.adsAuctionDecisions, schema.adsOpportunityReservations, schema.adsEventAssessments, schema.adsSettlementBatches, schema.adsPromoterSettlementItems, schema.adsSettlementClaims, schema.adsSettlementCarries, schema.adsDeepAuditRuns, schema.adsSettlementRebates, schema.adsPromoterPenalties, schema.oauthClients];
+    const tables = [schema.billingExchangeRates, schema.billingWallets, schema.billingTransactions, schema.billingSavedCards, schema.billingProviderEvents, schema.refreshTokens, schema.adsCampaigns, schema.adsCampaignEscrows, schema.billingBankAccounts, schema.billingWithdrawalRequests, schema.securityEmails, schema.billingSubscriptions, schema.adsCreativeStacks, schema.adsCreatives, schema.adsCampaignSubmissions, schema.adsCampaignMutations, schema.adsCampaignChanges, schema.adsPromoters, schema.adsReelsConsents, schema.adsPromoterWebsites, schema.adsPromoterApps, schema.adstationSlots, schema.adstationDirectCampaigns, schema.adsSupplyStateHistory, schema.adsTrafficControls, schema.adsEvidenceRecords, schema.adsPlacements, schema.adsServes, schema.adsInteractions, schema.adsPublisherTrafficAssessments, schema.adsClickQuarantineCohorts, schema.adsClickHoldEvents, schema.adsClicks, schema.adsAuctionDecisions, schema.adsOpportunityReservations, schema.adsEventAssessments, schema.adsSettlementBatches, schema.adsPromoterSettlementItems, schema.adsSettlementClaims, schema.adsSettlementCarries, schema.adsDeepAuditRuns, schema.adsSettlementRebates, schema.adsPromoterPenalties, schema.oauthClients, schema.bonusPromoImpressions];
     const enums = new Set<string>();
     tables.splice(tables.indexOf(schema.adstationDirectCampaigns) + 1, 0, schema.adstationAdEvents as any);
     tables.splice(tables.indexOf(schema.adsCreatives), 0, schema.adsMediaAssets as any, schema.crimfigGeoTargets as any, schema.adsHouseCreatives as any);
@@ -150,6 +150,8 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
   test('PLAN0096 matched Android iOS and desktop delivery traverses real HTTP and Billing reservation', async () => {
     const prior = { ...process.env };
     const key = 'plan0096-isolated-authority';
+    // House ads read this switch. No reward program is part of this test.
+    await pool.query("insert into program_feature_switches(key, enabled) values('house_cfig_earning', false) on conflict (key) do update set enabled = false");
     Object.assign(process.env, { INTERNAL_ECOSYSTEM_KEY:key,
       ADS_IMPRESSION_SIGNING_KEY:'plan0096-local-impression-secret-32-bytes', ADS_EVIDENCE_HASH_SECRET:'plan0096-local-evidence-secret-32-bytes' });
     const f = await settlementFixture();
@@ -1393,15 +1395,21 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       env: { ...process.env }, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
     });
     const exited = new Promise<void>(done => child.once('exit', () => done()));
+    const ready = new Promise<void>((done, reject) => {
+      child.on('message', (message: any) => { if (message.ready) done(); });
+      child.once('exit', () => reject(Error('Crash fixture child stopped before it was ready')));
+    });
     const committed = new Promise<void>((done, reject) => {
-      child.once('message', (message: any) => message.committed ? done() : reject(Error('Crash fixture child failed')));
+      child.on('message', (message: any) => { if (message.committed) done(); if (message.failed) reject(Error('Crash fixture child failed')); });
       child.once('error', reject);
     });
     // A pre-commit child is killed before it can acknowledge. Observe errors without
     // treating absence of an acknowledgement as successful completion.
     void committed.catch(() => {});
-    child.send!({ transactionId: row.id, proof: proof(row) });
     try {
+      // Loading the source can be slow on a busy computer; the limits below time only the payment.
+      await ready;
+      child.send!({ transactionId: row.id, proof: proof(row) });
       if (phase === 'before-commit') {
         let paused = false;
         for (let attempt = 0; attempt < 100; attempt++) {
@@ -1426,7 +1434,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     if (phase === 'before-commit') expect((await pool.query('select count(*)::int count from billing_wallets')).rows[0].count).toBe(0);
     await Promise.all([service().completeSuccessfulFunding(row.id, proof(row)), service().completeSuccessfulFunding(row.id, proof(row))]);
     expect((await pool.query('select balance_usd_cents,version from billing_wallets')).rows).toEqual([{ balance_usd_cents: 500, version: 1 }]);
-  }, 20000);
+  }, 90000);
   test('subscription checkout race initializes once and webhook/recovery completion grants one paid period', async () => {
     const psp: any = provider();
     const payments = () => new SubscriptionPaymentsService(db, fx() as any, psp);
@@ -1567,9 +1575,6 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     };
     return {campaign,publisher,promoter,creative,placement,add,svc:new AdSettlementService(db)};
   }
-  test('PLAN0104 expired click opportunities release only when no timely payable event is pending', async () => {
-    const fixture = await settlementFixture();
-    const timely = await fixture.add();
   test('ad feedback saves a signed serve rating and summarizes it without financial writes', async () => {
     const fixture = await settlementFixture(undefined, 'cpc', false);
     const { serve } = await fixture.add();
@@ -1590,6 +1595,9 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect((await pool.query('select id from billing_transactions')).rows).toEqual([]);
   });
 
+  test('PLAN0104 expired click opportunities release only when no timely payable event is pending', async () => {
+    const fixture = await settlementFixture();
+    const timely = await fixture.add();
     const late = await fixture.add();
     const now = Date.now();
     const eventDeadline = new Date(now - 60000);
@@ -1899,10 +1907,11 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
         ...report.breakdown.map(({ campaignId, creativeId, campaign, creative, ...metrics }: any) => metrics),
       ];
       for (const values of metricsOnly(earnings)) {
-        expect(Object.keys(values).sort()).toEqual(['adjustments','billableClicks','billableImpressions','confirmed','pending']);
+        expect(Object.keys(values).sort()).toEqual(['adjustments','billableClicks','billableImpressions','confirmed','pending',
+          'promoConfirmed','promoImpressions','promoPending']);
       }
       for (const values of metricsOnly(advertiser.body.data)) {
-        expect(Object.keys(values).sort()).toEqual(['billableClicks','billableImpressions','billedClicks','clicks',
+        expect(Object.keys(values).sort()).toEqual(['billableClicks','billableImpressions','billedClicks','bonusImpressions','bonusSpend','clicks',
           'cpcSpend','cpmSpend','credits','impressions','posted','spend','validClicks']);
       }
       expect(earnings.totals).toMatchObject({billableImpressions:cpm?'2':'0',billableClicks:cpm?'0':'2',
@@ -3645,22 +3654,32 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await replica1.onModuleInit();
 
     // 1. Three replicas race on the same job against real PostgreSQL: only 1 wins the lease
-    let executionCount = 0;
+    // The winner keeps the lease until both others have been refused. Without that, a slow
+    // replica can ask after the winner has finished and correctly get its own turn.
+    let executionCount = 0, refused = 0, bothRefused = () => {};
+    const othersRefused = new Promise<void>((done) => { bothRefused = done; });
+    const holdLease = () => Promise.race([othersRefused, new Promise((r) => setTimeout(r, 3000))]);
+    const countRefusal = <T extends { status: string }>(outcome: T) => {
+      if (outcome.status === 'SKIPPED_LOCKED' && ++refused === 2) bothRefused();
+      return outcome;
+    };
     const raceOutcomes = await Promise.all([
       replica1.run('ads.cpc.processing', async (ctx) => {
         executionCount++;
-        await new Promise((r) => setTimeout(r, 40));
+        await holdLease();
         await ctx.assertLeaseOwnership();
         return { processedCount: 7, summary: { winner: ctx.instanceId } };
-      }),
+      }).then(countRefusal),
       replica2.run('ads.cpc.processing', async () => {
         executionCount++;
+        await holdLease();
         return { processedCount: 99 };
-      }),
+      }).then(countRefusal),
       replica3.run('ads.cpc.processing', async () => {
         executionCount++;
+        await holdLease();
         return { processedCount: 99 };
-      }),
+      }).then(countRefusal),
     ]);
 
     expect(raceOutcomes.filter((o) => o.status === 'COMPLETED')).toHaveLength(1);

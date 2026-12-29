@@ -39,8 +39,8 @@ describe('PLAN-0055 evidence keys', () => {
 });
 
 describe('PLAN-0055 installation requires render evidence', () => {
-  function service(serveCount: number, renderCount: number, websiteOverrides = {}, lifecycleStatus = 'testing') {
-    const slot = { id: 'slot', websiteId: 'site', slotTagId: 'cf-slot-test', lifecycleStatus, isConsiderationSlot: false };
+  function service(serveCount: number, renderCount: number, websiteOverrides = {}, lifecycleStatus = 'testing', installationStatus = 'unchecked') {
+    const slot = { id: 'slot', websiteId: 'site', slotTagId: 'cf-slot-test', lifecycleStatus, installationStatus, isConsiderationSlot: false };
     let selected = 0;
     const results = [[slot], [{ id: 'site', domain: 'example.com', policyStatus: 'testing', promoterId: 'owner', verificationStatus: 'verified', verificationExpiresAt: new Date(Date.now() + 86400000), ...websiteOverrides }], [{ serveCount }], [{ renderCount, impressionCount: 0 }]];
     const saved: any = {};
@@ -62,6 +62,11 @@ describe('PLAN-0055 installation requires render evidence', () => {
     expect(result.isInstalled).toBe(false);
     expect(result.installationStatus).toBe('missing');
     expect(result.diagnostic).toContain('no render receipt');
+  });
+  it.each([0, 2])('leaves an installed slot as it was when no ad view is found (%i requests)', async serves => {
+    const instance = service(serves, 0, { policyStatus: 'approved' }, 'active', 'verified');
+    expect(await instance.checkSlotInstallation('owner', 'slot')).toMatchObject({ isInstalled: false, changed: false, installationStatus: 'verified', lifecycleStatus: 'active' });
+    expect((instance as any).db.update).not.toHaveBeenCalled();
   });
   it('certifies observed render plus serve without promoting a testing website to paid-active', async () => {
     const result = await service(2, 1).checkSlotInstallation('owner', 'slot');

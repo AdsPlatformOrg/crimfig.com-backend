@@ -27,8 +27,8 @@ function loadControllers() {
       if (!services.has(exportName)) services.set(exportName, { [exportName]: class {} });
       return services.get(exportName);
     }
-    if (['./setup-checks.service','./publisher-slots.service','./ads-operations.service','../verification/verification.service','../promoters/promoters.service'].includes(id)) {
-      const name = {'./setup-checks.service':'SetupChecksService','./publisher-slots.service':'PublisherSlotsService','./ads-operations.service':'AdsOperationsService','../verification/verification.service':'VerificationService','../promoters/promoters.service':'PromotersService'}[id];
+    if (['./category-changes.service','./setup-checks.service','./publisher-slots.service','./ads-operations.service','../verification/verification.service','../promoters/promoters.service'].includes(id)) {
+      const name = {'./category-changes.service':'CategoryChangesService','./setup-checks.service':'SetupChecksService','./publisher-slots.service':'PublisherSlotsService','./ads-operations.service':'AdsOperationsService','../verification/verification.service':'VerificationService','../promoters/promoters.service':'PromotersService'}[id];
       if (!services.has(name)) services.set(name, { [name]: class {} });
       return services.get(name);
     }
@@ -41,7 +41,9 @@ function loadControllers() {
       const exported = require(filename);
       return exported[name[0].toUpperCase() + name.slice(1) + 'Controller'];
     });
+    const categoryChanges = require('../api/ads-api/src/modules/moderation/category-changes.controller.ts');
     controllers.push(
+      categoryChanges.CategoryChangesController, categoryChanges.StaffCategoryChangesController,
       require('../api/ads-api/src/modules/publisher-inventory/publisher-inventory.controller.ts').PublisherInventoryController,
       require('../api/ads-api/src/modules/ads-operations/ads-operations.controller.ts').AdsOperationsController,
     );
