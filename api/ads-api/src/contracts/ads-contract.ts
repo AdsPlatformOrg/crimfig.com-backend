@@ -24,6 +24,8 @@ const readinessGate = object({
 const readinessReport = object({
   version: num(), scope: enumeration('campaign','website','slot'), entityId: str(), evaluatedAt: str(), gates: array(readinessGate),
 });
+const categoryRequest = object({ change: nullable(object({ id: str(), campaignId: str(), fromCategory: nullable(str()), toCategory: str(),
+  status: enumeration('pending', 'pending_manager_approval', 'rejected'), reason: nullable(str()), advertiserNote: nullable(str()), createdAt: str() })) });
 const optionalObject = (properties: Record<string, Schema>): Schema => object(properties, []);
 const json = (): Schema => ({ type: 'object', additionalProperties: true });
 export const scheduleSchema: Schema = { oneOf: [
@@ -177,6 +179,12 @@ const responses: Record<string, Record<string, Schema>> = {
     managerApprovalCampaign: reviewResult,
     reviewCampaign: reviewResult, emergencyOverride: reviewResult,
     suspendPromoter: object({ id: str(), isSuspended: bool() }),
+  },
+  CategoryChangesController: { categoryChange: categoryRequest, requestCategoryChange: categoryRequest, withdrawCategoryChange: categoryRequest },
+  StaffCategoryChangesController: {
+    listCategoryChanges: object({ reasons: array(object({ code: str(), label: str() })), items: array(object({ id: str(), campaignId: str(), campaignTitle: str(),
+      contentRevision: { type: 'integer' }, currentCategory: nullable(str()), toCategory: str(), status: enumeration('pending', 'pending_manager_approval'), createdAt: str() })) }),
+    reviewCategoryChange: object({ id: str(), campaignId: str(), status: enumeration('pending_manager_approval', 'approved', 'rejected'), toCategory: str() }),
   },
   AdvertiserMilestonesController: {
     getAchievements: json(),

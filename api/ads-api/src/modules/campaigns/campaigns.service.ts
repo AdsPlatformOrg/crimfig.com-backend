@@ -5,6 +5,7 @@ import { campaignListOrder } from './campaign-list-sort';
 import { paidAdsStatus } from '../delivery/paid-ads-status';
 import { OpportunityClient } from '../billing/opportunity-client';
 import { CampaignWorkflow, campaignCapabilities, assertEditableCampaign, currentApproval, controlRequired, fingerprint, type MutationControl } from './campaign-workflow';
+import { withdrawCategoryChange } from './category-change';
 import { imageSpecsView } from "../uploads/prepared-image";
 import {validateCreativeSizePolicy,type CreativeSizePolicy} from '../uploads/creative-size-policy';
 import {isApprovedImagePreset} from '../uploads/image-ad-presets';
@@ -1059,6 +1060,7 @@ export class CampaignsService {
       const [updated] = await tx.update(adsCampaigns).set({ status:'draft', moderationStatus:'draft', currentSubmissionId:null,
         approvedSubmissionId:null, approvedRevision:null, primaryReviewerId:null, managerReviewerId:null, primaryReviewedAt:null, managerReviewedAt:null, updatedAt:new Date() }).where(eq(adsCampaigns.id,id)).returning();
       await tx.update(adsCreatives).set({ reviewStatus:'pending', rejectionReason:null, reviewedAt:null, primaryReviewerId:null, managerReviewerId:null, primaryReviewedAt:null, managerReviewedAt:null }).where(eq(adsCreatives.campaignId,id));
+      await withdrawCategoryChange(tx, id);
       // Drop waiting replacements, so a full review cannot approve both versions of one ad.
       await tx.update(adsCreatives).set({ status:'archived', updatedAt:new Date() }).where(and(eq(adsCreatives.campaignId,id),isNotNull(adsCreatives.replacesCreativeId)));
       await tx.update(adsCreativeStacks).set({reviewStatus:'pending',rejectionReason:null,primaryReviewerId:null,managerReviewerId:null,primaryReviewedAt:null,managerReviewedAt:null,updatedAt:new Date()}).where(eq(adsCreativeStacks.campaignId,id));
