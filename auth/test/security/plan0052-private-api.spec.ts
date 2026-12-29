@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'crypto';
 jest.mock('../../../shared/src/financial-security/policy.config', () => {
   const actual = jest.requireActual('../../../shared/src/financial-security/policy.config');
-  return { ...actual, withdrawalReleased: (environment: string) => actual.withdrawalReleased(environment, { ...actual.FINANCIAL_SECURITY_POLICY, executionEnabled: true }) };
+  return { ...actual, withdrawalReleased: (environment: string) => actual.withdrawalReleased(environment, { ...actual.FINANCIAL_SECURITY_POLICY, executionEnabled: true, releasedEnvironments: ['test'] }) };
 });
 import { FINANCIAL_PRIVATE_ROUTES, FinancialPrivateApi } from '../../../shared/src/financial-security/private-api';
 import { readPrivateResponse, signPrivateRequest } from '../../../shared/src/financial-security/private-transport';
