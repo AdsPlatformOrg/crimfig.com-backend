@@ -6,6 +6,7 @@ import { CronJobStateRepository } from './cron-job-state.repository';
 import { CronExecutionCoordinator } from './cron-execution-coordinator.service';
 import { AdsCronSchedulerService } from './ads-cron-scheduler.service';
 import { SchedulingMonitorController } from './scheduling-monitor.controller';
+import { WithdrawalChecksSchedule } from './withdrawal-checks.schedule';
 import { CpcProcessingJob } from './jobs/cpc-processing.job';
 import { TrafficQualityJob } from './jobs/traffic-quality.job';
 import { RollingFraudAuditJob } from './jobs/rolling-fraud-audit.job';
@@ -28,6 +29,7 @@ import { AdvertiserMilestonesModule } from '../advertiser-milestones/advertiser-
     Day30AuditJob,
     RewardsReconciliationJob,
     AdsCronSchedulerService,
+    WithdrawalChecksSchedule,
   ],
   exports: [
     CronJobRegistry,

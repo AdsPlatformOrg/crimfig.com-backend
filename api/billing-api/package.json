@@ -8,7 +8,6 @@
     "dev": "nest start --watch",
     "start": "node dist/api/billing-api/src/main",
     "start:financial-authority": "node dist/api/billing-api/src/financial-security-main",
-    "start:financial-worker": "node dist/api/billing-api/src/financial-worker-main",
     "lint": "eslint \"{src,test}/**/*.ts\"",
     "typecheck": "tsc --noEmit"
   },

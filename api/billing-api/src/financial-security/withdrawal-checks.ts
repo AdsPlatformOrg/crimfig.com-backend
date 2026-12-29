@@ -1,19 +1,21 @@
-/** Separate process with its own database login. It records facts, sends alerts and can freeze. It cannot approve or send a withdrawal. */
+/** Withdrawal checks with their own limited database logins. They record facts, send alerts and can freeze. They cannot approve or send a withdrawal.
+ * The Ads API runs them on its NestJS schedule, so Billing, which asks for payouts, does not also vouch for them. */
 import { createPrivateKey } from 'crypto';
 import { Pool } from 'pg';
 import { BrevoUrgentEmailTransport, FinancialAlertMonitor, FinancialEvidenceService, FinancialNoticeWorker, PostgresFinancialAuthority } from '@crimfig/shared';
-import { GatewayEvidenceProvider, PostgresEvidenceSource } from './financial-security/evidence-source';
-import { assertLimitedRole, requiredSetting, startWorker } from './financial-security/worker-runtime';
+import { GatewayEvidenceProvider, PostgresEvidenceSource } from './evidence-source';
+import { assertLimitedRole, requiredSetting } from './worker-runtime';
 
 const WRITE = 'INSERT,UPDATE,DELETE,TRUNCATE';
-export async function startFinancialWorker() {
+export interface WithdrawalChecks { evidence(): Promise<unknown>; alerts(): Promise<unknown>; notices(): Promise<unknown>; close(): Promise<unknown> }
+export async function createWithdrawalChecks(): Promise<WithdrawalChecks> {
   const environment = requiredSetting('FINANCIAL_PROVIDER_ENVIRONMENT');
   if (environment !== 'test' && environment !== 'live') throw new Error('Invalid provider environment');
   const authorityUrl = new URL(requiredSetting('FINANCIAL_AUTHORITY_DATABASE_URL')), sourceUrl = new URL(requiredSetting('FINANCIAL_READ_MODEL_DATABASE_URL'));
   if (authorityUrl.host === sourceUrl.host && (authorityUrl.pathname === sourceUrl.pathname || authorityUrl.username === sourceUrl.username)) throw new Error('Separate authority database and runtime identities are required');
   const gateway = new URL(requiredSetting('FINANCIAL_AUTHORITY_URL'));
   if (gateway.protocol !== 'https:' || gateway.username || gateway.password || gateway.search || gateway.hash || gateway.pathname !== '/') throw new Error('Invalid gateway address');
-  // This process has its own key. The gateway gives it the read-only "evidence" role.
+  // These checks have their own key. The gateway gives it the read-only "evidence" role.
   const privateKey = requiredSetting('BILLING_FINANCIAL_WORKLOAD_PRIVATE_KEY'), keys = JSON.parse(requiredSetting('FINANCIAL_AUTHORITY_PUBLIC_KEYS'));
   if (createPrivateKey(privateKey).asymmetricKeyType !== 'ed25519' || !keys || Array.isArray(keys) || !Object.keys(keys).length) throw new Error('Valid trust keys are required');
   const transport = new BrevoUrgentEmailTransport(requiredSetting('BREVO_API_KEY'), requiredSetting('EMAIL_FROM'));
@@ -29,11 +31,6 @@ export async function startFinancialWorker() {
       new GatewayEvidenceProvider(gateway.origin, requiredSetting('BILLING_FINANCIAL_WORKLOAD_KEY_ID'), privateKey, keys, environment), environment);
     const monitor = new FinancialAlertMonitor(alerts, new PostgresFinancialAuthority(alerts), transport, environment);
     const notices = new FinancialNoticeWorker(alerts, transport, id => source.emailOf(id), environment);
-    return startWorker('financial-worker', [
-      { name: 'evidence', everyMs: 10_000, run: () => evidence.tick() },
-      { name: 'alerts', everyMs: 5_000, run: () => monitor.tick() },
-      { name: 'notices', everyMs: 15_000, run: () => notices.tick() },
-    ], close);
+    return { evidence: () => evidence.tick(), alerts: () => monitor.tick(), notices: () => notices.tick(), close };
   } catch (error) { await close(); throw error; }
 }
-if (require.main === module) void startFinancialWorker().catch(() => { console.error('Financial worker startup failed; inspect protected configuration and database grants.'); process.exitCode = 1; });
