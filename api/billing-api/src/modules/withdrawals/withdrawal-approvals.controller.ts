@@ -32,6 +32,11 @@ export class WithdrawalApprovalsController {
     const actor = await this.reviewer(req);
     return { status: 'success', data: { ...await this.authority.queue(actor), actorId: actor } };
   }
+  @Get('computers')
+  @ApiOperation({ summary: 'Which of your computers are registered to approve withdrawals' })
+  async computers(@Req() req: Request) {
+    return { status: 'success', data: await this.authority.computers(await this.reviewer(req)) };
+  }
   @Post('approvals')
   @ApiOperation({ summary: 'Approve the selected withdrawals with one authenticator code' })
   async approve(@Req() req: Request, @Body() dto: ApproveWithdrawalsDto) {

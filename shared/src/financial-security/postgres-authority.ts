@@ -14,6 +14,8 @@ export type AuthorityNotice = 'payouts_approved' | 'withdrawals_frozen' | 'withd
 export interface GatewayTransaction extends AuthorityTransaction {
   waiting(references: string[], reviewedOnly: boolean): Promise<string[]>;
   devicePublicKey(keyId: string, actorId: string, personId: string): Promise<string | null>;
+  /** Registered computers of one account that are still active. */
+  deviceKeyIds(actorId: string): Promise<string[]>;
   consumeStepUp(nonce: string): Promise<void>;
   /** When the evidence checks last completed. */
   checksSeenAt(): Promise<string | null>;
@@ -113,6 +115,7 @@ export class PostgresFinancialAuthority implements ExecutionAuthorityStore, Prio
         waiting: async (references, reviewedOnly) => (await db.query(`SELECT reference FROM financial_authority.intents WHERE reference=ANY($1::text[]) AND state='pending'
           AND confirmed_at IS NOT NULL AND (NOT $2::boolean OR jsonb_array_length(reviews)>0) ORDER BY confirmed_at`, [references, reviewedOnly])).rows.map(r => r.reference),
         devicePublicKey: async (keyId, actorId, personId) => (await db.query('SELECT public_key FROM financial_authority.admin_devices WHERE key_id=$1 AND actor_id=$2 AND person_id=$3 AND active=true', [keyId, actorId, personId])).rows[0]?.public_key ?? null,
+        deviceKeyIds: async actorId => (await db.query('SELECT key_id FROM financial_authority.admin_devices WHERE actor_id=$1 AND active=true ORDER BY key_id', [actorId])).rows.map(r => r.key_id),
         consumeStepUp: async nonce => { await db.query("INSERT INTO financial_authority.workload_nonces(key_id,nonce) VALUES('reviewer-code',$1)", [nonce]); },
         checksSeenAt: async () => { const at = (await db.query("SELECT observed_at FROM financial_authority.service_heartbeats WHERE service='evidence'")).rows[0]?.observed_at; return at ? new Date(at).toISOString() : null; },
         attachReview: async (reference, review) => {

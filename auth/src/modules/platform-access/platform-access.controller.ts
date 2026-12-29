@@ -6,6 +6,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Req,
   UseGuards,
 } from "@nestjs/common";
@@ -88,6 +89,14 @@ export class PlatformAccessController {
     return {
       status: "success",
       data: await this.access.overview(req.user.sub),
+    };
+  }
+  @Get("accounts")
+  @Header("Cache-Control", "no-store")
+  async accounts(@Req() req: any, @Query("search") search?: string) {
+    return {
+      status: "success",
+      data: await this.access.findAccounts(req.user.sub, search),
     };
   }
   @Post("proposals")

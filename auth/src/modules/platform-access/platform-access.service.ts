@@ -130,6 +130,26 @@ export class PlatformAccessService {
       };
     });
   }
+  /** Finds any account by name, email or exact ID. An empty search returns the newest accounts. */
+  async findAccounts(actor: string, search: unknown) {
+    if (search !== undefined && (typeof search !== "string" || search.length > 200))
+      throw new BadRequestException("Search with up to 200 characters");
+    const text = (search ?? "").trim().toLowerCase();
+    return this.db.transaction(async (tx: any) => {
+      await tx.execute(sql`SET LOCAL statement_timeout='5s'`);
+      await this.administrator(tx, actor);
+      const name = sql`COALESCE(NULLIF(TRIM(p.full_name),''),NULLIF(TRIM(p.display_name),''))`;
+      return rows(
+        await tx.execute(
+          sql`SELECT u.id,u.email,u.status,${name} AS name FROM users u LEFT JOIN individual_profiles p ON p.user_id=u.id WHERE ${
+            text
+              ? sql`(u.id::text=${text} OR strpos(lower(u.email),${text})>0 OR strpos(lower(${name}),${text})>0)`
+              : sql`true`
+          } ORDER BY (lower(u.email)=${text}) DESC,u.created_at DESC,u.id LIMIT 20`,
+        ),
+      );
+    });
+  }
   async propose(actor: string, input: RoleProposal) {
     if (
       !uuid(input.requestId) ||

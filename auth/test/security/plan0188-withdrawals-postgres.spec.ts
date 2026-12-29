@@ -180,6 +180,9 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     const w = await ask();
     expect(w.result).toMatchObject({ status: 'pending', confirmation: 'waiting_for_approval' }); expect(await wallet()).toEqual({ available: 45000, locked: 5000 });
     await evidence.tick(); await worker.tick(); expect(submit).not.toHaveBeenCalled(); expect(await status(w.reference)).toBe('pending');
+    expect(await client.computers(reviewer)).toEqual({ keyIds: [deviceId(reviewer)], canReview: true });
+    // Someone who cannot approve yet still learns what is missing, and never sees another person's computers.
+    expect(await client.computers(owner)).toEqual({ keyIds: [], canReview: false });
     const queue = await client.queue(reviewer);
     expect(queue).toMatchObject({ total: 1, items: [{ reference: w.reference, digest: w.digest, amountUsdCents: 5000, reviews: 0, reviewersRequired: 1, reason: null, blocked: null, approved: false,
       details: { ownerEmail: '1@example.test', bankName: 'Test Bank', accountEnding: '4567', accountName: 'Pat Owner', availableUsdCents: 50000 } }] });
