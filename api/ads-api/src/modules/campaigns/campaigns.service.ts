@@ -1260,34 +1260,32 @@ export class CampaignsService {
     let receipt:any;
     if (isBonusCampaign) {
       if (!this.milestones) throw new ServiceUnavailableException('Bonus credit service unavailable.');
-      return this.db.transaction(async(tx)=>{
+      try { return await this.db.transaction(async(tx)=>{
         const c=await this.workflow.lock(tx,campaignId,advertiserId);
         const [submission]=await tx.select().from(adsCampaignSubmissions).where(eq(adsCampaignSubmissions.id,intent.id)).limit(1);
         if(submission.state==='submitted' && c.currentSubmissionId===intent.id) return c;
         if(c.contentRevision!==intent.contentRevision || c.submissionIntentId!==intent.id || ['suspended','trash','completed','cancelled'].includes(c.status)) throw new ConflictException('This revision cannot enter review.');
-        await this.milestones!.reserveBonusForCampaignTx(tx, advertiserId, campaignId, snapshot.campaign.budgetUsdCents, control.requestId);
+        // Credit from an earlier submission is still held, so hold only the unspent budget (PLAN-0204).
+        const bonusReservedCents=Math.max(c.budgetUsdCents,c.bonusSpentCents);
+        await this.milestones!.setBonusHoldForCampaignTx(tx, advertiserId, campaignId, bonusReservedCents-c.bonusSpentCents, control.requestId);
         const before=await this.workflow.snapshot(tx,c), now=new Date();
-        const [updated]=await tx.update(adsCampaigns).set({bonusReservedCents:snapshot.campaign.budgetUsdCents,isBonusDelivery:true,status:'paused',moderationStatus:'pending_primary_review',currentSubmissionId:intent.id,submissionIntentId:null,submittedAt:now,approvedSubmissionId:null,approvedRevision:null,primaryReviewerId:null,managerReviewerId:null,primaryReviewedAt:null,managerReviewedAt:null,updatedAt:now}).where(eq(adsCampaigns.id,campaignId)).returning();
+        const [updated]=await tx.update(adsCampaigns).set({bonusReservedCents,isBonusDelivery:true,status:'paused',moderationStatus:'pending_primary_review',currentSubmissionId:intent.id,submissionIntentId:null,submittedAt:now,approvedSubmissionId:null,approvedRevision:null,primaryReviewerId:null,managerReviewerId:null,primaryReviewedAt:null,managerReviewedAt:null,updatedAt:now}).where(eq(adsCampaigns.id,campaignId)).returning();
         await tx.update(adsCreatives).set({reviewStatus:'pending',rejectionReason:null,reviewedAt:null,primaryReviewerId:null,managerReviewerId:null,primaryReviewedAt:null,managerReviewedAt:null}).where(and(eq(adsCreatives.campaignId,campaignId),sql`${adsCreatives.status} <> 'archived'`));
         await tx.update(adsCreativeStacks).set({reviewStatus:'pending',rejectionReason:null,primaryReviewerId:null,managerReviewerId:null,primaryReviewedAt:null,managerReviewedAt:null,updatedAt:new Date()}).where(eq(adsCreativeStacks.campaignId,campaignId));
         await tx.update(adsCampaignSubmissions).set({state:'submitted',submittedAt:now,updatedAt:now,fundingReference:{kind:'bonus_credit',amountCents:snapshot.campaign.budgetUsdCents}}).where(eq(adsCampaignSubmissions.id,intent.id));
         await this.workflow.audit(tx,before,await this.workflow.snapshot(tx,updated),advertiserId,'submit_review',control.requestId,['currentSubmissionId','moderationStatus','bonusReservedCents']);
         return updated;
-      });
+      }); } catch(error) {
+        await this.recordFundingFailure(campaignId,advertiserId,intent.id,error);
+        throw error;
+      }
     }
     try {
       // Billing validates its durable receipt even when the same campaign was funded before.
       receipt=await this.escrowService.lockCampaignBudget({campaignId,userId:advertiserId,amountUsdCents:snapshot.campaign.budgetUsdCents,campaignTitle:snapshot.campaign.title});
       if(!receipt?.transactionId || !receipt?.operationId || receipt?.escrow?.status!=='active') throw new ServiceUnavailableException('Funding needs reconciliation.');
     } catch(error) {
-      const confirmed=error instanceof ConflictException || error instanceof BadRequestException;
-      await this.db.transaction(async(tx)=>{
-        const c=await this.workflow.lock(tx,campaignId,advertiserId);
-        const [record]=await tx.select().from(adsCampaignSubmissions).where(eq(adsCampaignSubmissions.id,intent.id)).limit(1);
-        if(record?.state==='submitted') return;
-        await tx.update(adsCampaignSubmissions).set({state:confirmed?'funding_rejected':'funding_unknown',updatedAt:new Date()}).where(eq(adsCampaignSubmissions.id,intent.id));
-        if(confirmed && c.submissionIntentId===intent.id) await tx.update(adsCampaigns).set({submissionIntentId:null}).where(eq(adsCampaigns.id,campaignId));
-      });
+      await this.recordFundingFailure(campaignId,advertiserId,intent.id,error);
       throw error;
     }
     return this.db.transaction(async(tx)=>{
@@ -1296,12 +1294,26 @@ export class CampaignsService {
       if(submission.state==='submitted' && c.currentSubmissionId===intent.id) return c;
       if(c.contentRevision!==intent.contentRevision || c.submissionIntentId!==intent.id || ['suspended','trash','completed','cancelled'].includes(c.status)) throw new ConflictException('Funding is retained for reconciliation; this revision cannot enter review.');
       const before=await this.workflow.snapshot(tx,c), now=new Date();
-      const [updated]=await tx.update(adsCampaigns).set({status:'paused',moderationStatus:'pending_primary_review',currentSubmissionId:intent.id,submissionIntentId:null,submittedAt:now,approvedSubmissionId:null,approvedRevision:null,primaryReviewerId:null,managerReviewerId:null,primaryReviewedAt:null,managerReviewedAt:null,updatedAt:now}).where(eq(adsCampaigns.id,campaignId)).returning();
+      // Wallet money now pays for this campaign, so return any bonus credit it still holds (PLAN-0204).
+      if(this.milestones) await this.milestones.setBonusHoldForCampaignTx(tx,advertiserId,campaignId,0,control.requestId);
+      const [updated]=await tx.update(adsCampaigns).set({bonusReservedCents:c.bonusSpentCents,status:'paused',moderationStatus:'pending_primary_review',currentSubmissionId:intent.id,submissionIntentId:null,submittedAt:now,approvedSubmissionId:null,approvedRevision:null,primaryReviewerId:null,managerReviewerId:null,primaryReviewedAt:null,managerReviewedAt:null,updatedAt:now}).where(eq(adsCampaigns.id,campaignId)).returning();
       await tx.update(adsCreatives).set({reviewStatus:'pending',rejectionReason:null,reviewedAt:null,primaryReviewerId:null,managerReviewerId:null,primaryReviewedAt:null,managerReviewedAt:null}).where(and(eq(adsCreatives.campaignId,campaignId),sql`${adsCreatives.status} <> 'archived'`));
       await tx.update(adsCreativeStacks).set({reviewStatus:'pending',rejectionReason:null,primaryReviewerId:null,managerReviewerId:null,primaryReviewedAt:null,managerReviewedAt:null,updatedAt:new Date()}).where(eq(adsCreativeStacks.campaignId,campaignId));
       await tx.update(adsCampaignSubmissions).set({state:'submitted',submittedAt:now,updatedAt:now,fundingReference:{transactionId:receipt.transactionId,operationId:receipt.operationId,escrowId:receipt.escrow.id}}).where(eq(adsCampaignSubmissions.id,intent.id));
       await this.workflow.audit(tx,before,await this.workflow.snapshot(tx,updated),advertiserId,'submit_review',control.requestId,['currentSubmissionId','moderationStatus']);
       return updated;
+    });
+  }
+
+  /** A confirmed refusal frees the campaign for editing. An unknown result keeps it locked until checked. */
+  private async recordFundingFailure(campaignId:string,advertiserId:string,submissionId:string,error:unknown) {
+    const confirmed=error instanceof ConflictException || error instanceof BadRequestException;
+    await this.db.transaction(async(tx)=>{
+      const c=await this.workflow.lock(tx,campaignId,advertiserId);
+      const [record]=await tx.select().from(adsCampaignSubmissions).where(eq(adsCampaignSubmissions.id,submissionId)).limit(1);
+      if(record?.state==='submitted') return;
+      await tx.update(adsCampaignSubmissions).set({state:confirmed?'funding_rejected':'funding_unknown',updatedAt:new Date()}).where(eq(adsCampaignSubmissions.id,submissionId));
+      if(confirmed && c.submissionIntentId===submissionId) await tx.update(adsCampaigns).set({submissionIntentId:null}).where(eq(adsCampaigns.id,campaignId));
     });
   }
 
