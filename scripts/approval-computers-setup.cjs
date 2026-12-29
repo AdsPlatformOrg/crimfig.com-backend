@@ -35,6 +35,8 @@ async function saveLogin(db, password) {
     const extra = await one(db, 'SELECT count(*)::integer AS count FROM pg_auth_members m JOIN pg_roles g ON g.oid=m.roleid JOIN pg_roles r ON r.oid=m.member WHERE r.rolname=$1 AND g.rolname<>$2', [LOGIN, GROUP]);
     if (extra.count) throw Error('The registration login already belongs to another group');
     await db.query(`GRANT ${GROUP} TO ${LOGIN}`);
+    // The authority database lets in only the logins that are named.
+    const { name } = await one(db, 'SELECT quote_ident(current_database()) AS name'); await db.query(`GRANT CONNECT ON DATABASE ${name} TO ${LOGIN}`);
     await db.query(`ALTER ROLE ${LOGIN} PASSWORD '${storedPassword(password)}'`);
     await db.query('COMMIT');
   } catch (error) { await db.query('ROLLBACK'); throw error; }
@@ -117,15 +119,16 @@ async function main([environment, flag], token) {
     }
 
     // 3. The registration login and its settings.
-    let password = null;
-    if (ads[SETTING]) password = decodeURIComponent(new URL(ads[SETTING]).password);
-    else if (apply) {
-      password = randomBytes(32).toString('hex'); await saveLogin(authority.db, password);
-      const url = new URL(authorityUrl.href); url.username = LOGIN; url.password = password; await save(SETTING, url.href); say(`Saved the registration login as ${SETTING} on ADS-API`);
-    } else need(`a registration login, saved as ${SETTING} on ADS-API`);
-    if (password) {
-      const url = new URL(authority.url.href); url.username = ads[SETTING] ? decodeURIComponent(new URL(ads[SETTING]).username) : LOGIN; url.password = password;
+    const saved = ads[SETTING] ? new URL(ads[SETTING]) : null, own = !saved || decodeURIComponent(saved.username) === LOGIN;
+    if (!saved && !apply) need(`a registration login, saved as ${SETTING} on ADS-API`);
+    else {
+      const password = saved ? decodeURIComponent(saved.password) : randomBytes(32).toString('hex');
+      // Safe to repeat: it also finishes a run that stopped part way.
+      if (apply && own) await saveLogin(authority.db, password);
+      const url = new URL(authority.url.href); url.username = own ? LOGIN : saved.username; url.password = password;
       const db = await connect(url.href, false); clients.push(db); await checkLogin(db); say('Registration login: works, and cannot reach withdrawals');
+      // Saved only once it is known to work.
+      if (!saved) { const value = new URL(authorityUrl.href); value.username = LOGIN; value.password = password; await save(SETTING, value.href); say(`Saved the registration login as ${SETTING} on ADS-API`); }
     }
     if (ads.FINANCIAL_AUTH_PUBLIC_KEYS) { if (ads.FINANCIAL_AUTH_PUBLIC_KEYS !== gateway.FINANCIAL_AUTH_PUBLIC_KEYS) throw Error('ADS-API and the gateway have different FINANCIAL_AUTH_PUBLIC_KEYS'); say('Approval check key: already on ADS-API'); }
     else if (apply) { await save('FINANCIAL_AUTH_PUBLIC_KEYS', `\${{${gatewayName}.FINANCIAL_AUTH_PUBLIC_KEYS}}`); say('Linked FINANCIAL_AUTH_PUBLIC_KEYS on ADS-API to the gateway'); }

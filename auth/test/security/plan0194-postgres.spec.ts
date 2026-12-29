@@ -212,6 +212,7 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
   test('the setup command makes a login that can only register computers, and never sends its password', async () => {
     const client = await admin.connect(), stored = async () => (await one("SELECT rolpassword FROM pg_authid WHERE rolname='crimfig_registrar'")).rolpassword as string;
     try {
+      await q('REVOKE CONNECT ON DATABASE plan0009_test FROM PUBLIC');
       const seen: string[] = [], real = client.query.bind(client); (client as any).query = (text: any, values?: any) => { seen.push(JSON.stringify([text, values])); return real(text, values); };
       await prepare.saveLogin(client, 'made-up-one'); await prepare.saveLogin(client, 'made-up-two'); expect(seen.join()).not.toContain('made-up'); delete (client as any).query;
       await q("ALTER ROLE crimfig_registrar PASSWORD 'made-up-three'"); const salt = Buffer.from((await stored()).split(/[:$]/)[2], 'base64'); expect(prepare.storedPassword('made-up-three', salt)).toBe(await stored());
@@ -219,7 +220,7 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
       try { await prepare.checkLogin(login); await assertRegistrarRole(login); } finally { await login.end(); }
       await expect(prepare.checkLogin(pools.gateway)).rejects.toThrow('wrong permissions');
       await q('GRANT crimfig_gateway TO crimfig_registrar'); await expect(prepare.saveLogin(client, 'x')).rejects.toThrow('another group');
-    } finally { client.release(); await q('DROP ROLE crimfig_registrar'); }
+    } finally { client.release(); await q('GRANT CONNECT ON DATABASE plan0009_test TO PUBLIC; REVOKE CONNECT ON DATABASE plan0009_test FROM crimfig_registrar; DROP ROLE crimfig_registrar'); }
   });
   test('a wrong key ID keeps the code, and stopping needs no code', async () => {
     const id = await ask(), kept = await code(), wrong = laptop.id.endsWith('00000000') ? '11111111' : '00000000';
