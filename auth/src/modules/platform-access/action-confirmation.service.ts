@@ -16,11 +16,11 @@ export class ActionConfirmationService {
   constructor(private readonly mfa: MfaService) {}
 
   async status(userId: string) {
-    const { totpConfigured, enrollmentAvailable, approvalsFrom } = await this.mfa.getMfaStatus(userId);
-    const ready = !!approvalsFrom && Date.parse(approvalsFrom) <= Date.now();
+    const { totpConfigured, enrollmentAvailable, adminActionsFrom } = await this.mfa.getMfaStatus(userId);
+    const ready = !!adminActionsFrom && Date.parse(adminActionsFrom) <= Date.now();
     return {
       authenticator: !totpConfigured ? (enrollmentAvailable ? "missing" : "not_allowed") : ready ? "ready" : "waiting",
-      readyFrom: approvalsFrom,
+      readyFrom: adminActionsFrom,
     };
   }
 

@@ -13,6 +13,7 @@ import {
   readPlatformRoles,
   type PlatformScope,
 } from "@crimfig/database/schema";
+import { FINANCIAL_SECURITY_POLICY } from "@crimfig/shared";
 import { MfaService } from "../mfa/mfa.service";
 const rows = (r: any): any[] => r.rows ?? r;
 const uuid = (v: unknown) =>
@@ -202,6 +203,7 @@ export class PlatformAccessService {
           actor,
           input.code,
           new Date(clock.now).getTime(),
+          FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs,
         ))
       )
         throw new ForbiddenException(
@@ -287,6 +289,7 @@ export class PlatformAccessService {
           actor,
           input.code,
           now.getTime(),
+          FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs,
         ))
       )
         throw new ForbiddenException(
@@ -405,6 +408,7 @@ export class PlatformAccessService {
           actor,
           input.code,
           now.getTime(),
+          FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs,
         ))
       )
         throw new ForbiddenException(

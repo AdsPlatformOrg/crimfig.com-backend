@@ -207,7 +207,7 @@ export class MfaService {
   // ── Approving money ───────────────────────────────────────────────────────
 
   /** Financial authorization uses a fresh TOTP only and consumes its device/time step in the caller's transaction. */
-  async consumeFinancialTotp(tx: any, userId: string, code: string, now: number): Promise<boolean> {
+  async consumeFinancialTotp(tx: any, userId: string, code: string, now: number, waitMs: number = FINANCIAL_SECURITY_POLICY.recoveryCooldownMs): Promise<boolean> {
     if (!/^\d{6}$/.test(code) || !Number.isSafeInteger(now) || now <= 0) return false;
     const devices = await tx.select().from(schema.mfaDevices).where(and(
       eq(schema.mfaDevices.userId, userId), eq(schema.mfaDevices.type, 'TOTP'),
@@ -217,7 +217,7 @@ export class MfaService {
     for (const device of devices) {
       // An MFA reset/new device cannot immediately authorize a money movement.
       const enrolledAt = device.confirmedAt ? new Date(device.confirmedAt).getTime() : NaN;
-      if (!Number.isFinite(enrolledAt) || now - enrolledAt < FINANCIAL_SECURITY_POLICY.recoveryCooldownMs) continue;
+      if (!Number.isFinite(enrolledAt) || now - enrolledAt < waitMs) continue;
       if (!validTotp(code, this.decryptSecret(device.secretOrPublicKey), now)) continue;
       const inserted = await tx.insert(schema.financialTotpUses).values({ deviceId: device.id, step })
         .onConflictDoNothing().returning({ deviceId: schema.financialTotpUses.deviceId });
@@ -242,15 +242,15 @@ export class MfaService {
       const devices = await this.devices(tx, userId, 'TOTP');
       if (!devices.length) return { blocked: 'missing' };
       if (!devices.some((device: any) => device.confirmedAt
-        && now - new Date(device.confirmedAt).getTime() >= FINANCIAL_SECURITY_POLICY.recoveryCooldownMs)) return { blocked: 'waiting' };
-      if (!await this.consumeFinancialTotp(tx, userId, code, now)) return { failure: 'code' };
+        && now - new Date(device.confirmedAt).getTime() >= FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs)) return { blocked: 'waiting' };
+      if (!await this.consumeFinancialTotp(tx, userId, code, now, FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs)) return { failure: 'code' };
       return { saved: await save(tx) };
     });
     if ('saved' in result) return result.saved;
     if (result.blocked === 'role') throw new ForbiddenException('Only a Platform Admin can confirm this action.');
     throw new ForbiddenException(result.blocked === 'missing'
       ? { statusCode: 403, code: 'AUTHENTICATOR_REQUIRED', message: 'Set up an authenticator app before you use this action.' }
-      : { statusCode: 403, code: 'AUTHENTICATOR_WAITING', message: 'A new authenticator app can confirm money actions 48 hours after setup.' });
+      : { statusCode: 403, code: 'AUTHENTICATOR_WAITING', message: `A new authenticator app can confirm money actions ${FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs / 60_000} minutes after setup.` });
   }
 
   // ── Turning off and resetting ─────────────────────────────────────────────
@@ -327,6 +327,8 @@ export class MfaService {
       // A new authenticator can approve money only after this time.
       approvalsFrom: activeDevice?.confirmedAt
         ? new Date(new Date(activeDevice.confirmedAt).getTime() + FINANCIAL_SECURITY_POLICY.recoveryCooldownMs).toISOString() : null,
+      adminActionsFrom: activeDevice?.confirmedAt
+        ? new Date(new Date(activeDevice.confirmedAt).getTime() + FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs).toISOString() : null,
     };
   }
 
