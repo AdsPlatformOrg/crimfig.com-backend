@@ -53,9 +53,10 @@ describe('PLAN-0052 independent withdrawal authorization', () => {
     expect(independentReviewQuorum(binding, [a], keys, now, 1, new Map(), new Set())).toBe(false);
     expect(independentReviewQuorum(binding, [a], keys, now, 1, grants, new Set(['nonce']))).toBe(false);
   });
-  test('configuration cannot be mutated and execution defaults disabled', () => {
+  test('configuration cannot be mutated and withdrawals are open in both environments', () => {
     expect(Object.isFrozen(policy)).toBe(true); expect(Object.isFrozen(policy.recipients)).toBe(true);
-    expect(policy.executionEnabled).toBe(false);
+    expect(policy.executionEnabled).toBe(true); expect(Object.isFrozen(policy.releasedEnvironments)).toBe(true);
+    expect(policy.releasedEnvironments).toEqual(['test', 'live']);
     expect(policy.recipients).toEqual(['jed@crimfig.com', 'jedacctwo@gmail.com']);
   });
   test('valid proof verifies and policy requires review, never authorizes execution itself', () => {

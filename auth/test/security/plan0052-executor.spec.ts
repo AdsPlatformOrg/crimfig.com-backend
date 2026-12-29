@@ -1,6 +1,6 @@
 jest.mock('../../../shared/src/financial-security/policy.config', () => {
   const actual = jest.requireActual('../../../shared/src/financial-security/policy.config');
-  const released = { ...actual.FINANCIAL_SECURITY_POLICY, executionEnabled: true };
+  const released = { ...actual.FINANCIAL_SECURITY_POLICY, executionEnabled: true, releasedEnvironments: ['test'] };
   return { ...actual, FINANCIAL_SECURITY_POLICY: released, withdrawalReleased: (environment: string) => actual.withdrawalReleased(environment, released) };
 });
 import { generateKeyPairSync, sign } from 'crypto';

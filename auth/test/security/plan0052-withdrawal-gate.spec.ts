@@ -1,5 +1,7 @@
 jest.mock('@crimfig/shared', () => ({
   ...jest.requireActual('../../../shared/src/financial-security/policy.config'),
+  // These tests check a release where withdrawals are switched off.
+  FINANCIAL_SECURITY_POLICY: { ...jest.requireActual('../../../shared/src/financial-security/policy.config').FINANCIAL_SECURITY_POLICY, executionEnabled: false },
   ...jest.requireActual('../../../shared/src/financial-security/private-transport'),
 }));
 import { WithdrawalAuthorityClient } from '../../../api/billing-api/src/modules/withdrawals/withdrawal-authority.client';

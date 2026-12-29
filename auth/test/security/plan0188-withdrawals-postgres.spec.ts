@@ -1,7 +1,7 @@
 // Release settings are changed only inside this test.
 jest.mock('../../../shared/src/financial-security/policy.config', () => {
   const actual = jest.requireActual('../../../shared/src/financial-security/policy.config');
-  const released = { ...actual.FINANCIAL_SECURITY_POLICY, executionEnabled: true };
+  const released = { ...actual.FINANCIAL_SECURITY_POLICY, executionEnabled: true, releasedEnvironments: ['test'] };
   return { ...actual, FINANCIAL_SECURITY_POLICY: released, withdrawalReleased: (environment: string) => actual.withdrawalReleased(environment, released) };
 });
 jest.mock('../../src/config/config', () => ({ config: { NODE_ENV: 'test', ENCRYPTION: { KEY: 'ab'.repeat(32) }, JWT: {}, EMAIL: {}, APP: {}, FINANCIAL_AUTH: {} } }));

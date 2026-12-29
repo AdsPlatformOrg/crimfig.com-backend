@@ -2,8 +2,8 @@
 export const FINANCIAL_SECURITY_POLICY = Object.freeze({
   version: 'withdrawal-requests-2026-12-28-v1',
   // Master switch. When true, every eligible account in the released environments can ask; an admin approves each payout.
-  executionEnabled: false as boolean,
-  releasedEnvironments: Object.freeze(['test']) as readonly string[],
+  executionEnabled: true as boolean,
+  releasedEnvironments: Object.freeze(['test', 'live']) as readonly string[],
   rail: 'paystack', currency: 'NGN',
   minimumWithdrawalUsdCents: 500,
   withdrawalUsdCents: 25_000,
