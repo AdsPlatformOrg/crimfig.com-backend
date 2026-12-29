@@ -6,6 +6,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core';
 import * as schema from '@crimfig/database/schema';
 import { ProgramControlsService } from '../../../api/ads-api/src/modules/advertiser-milestones/program-controls.service';
+import { ConfirmedControls } from './fixtures/confirmed-controls';
 import { AdvertiserMilestonesService } from '../../../api/ads-api/src/modules/advertiser-milestones/advertiser-milestones.service';
 import { REWARDS_LAUNCH_CUTOFF_UTC } from '../../../api/ads-api/src/modules/advertiser-milestones/milestone-evidence';
 import { DeliveryService } from '../../../api/ads-api/src/modules/delivery/delivery.service';
@@ -129,6 +130,7 @@ run('PLAN-0155 isolated PostgreSQL 17 accounting, concurrency, carry, pause & re
       '0053_plan0154_rewards_and_bonus_credit.sql',
       '0056_cfig_conversion_reserve.sql',
       '0057_plan0155_rewards_accounting_invariants.sql',
+      '0071_admin_action_confirmations.sql',
     ]) {
       await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations', mig), 'utf8'));
     }
@@ -145,7 +147,7 @@ run('PLAN-0155 isolated PostgreSQL 17 accounting, concurrency, carry, pause & re
       { append: async () => {} } as any,
     );
     payouts = new BonusPromoPayoutService(db);
-    controls = new ProgramControlsService(db);
+    controls = new ConfirmedControls(db);
     milestones = new AdvertiserMilestonesService(db, controls);
     reports = new ReportsService(db);
     adminReports = new AdminReportsController(db);

@@ -229,6 +229,30 @@ export class MfaService {
   }
 
 
+  /**
+   * PLAN-0191. Checks a fresh authenticator code for one money action and saves the result in the same transaction.
+   * Wrong codes count towards the shared limit. Backup codes are never accepted.
+   */
+  async confirmMoneyAction<T extends object>(userId: string, code: string, save: (tx: any) => Promise<T>): Promise<T> {
+    const result = await this.attempt<{ saved: T } | { blocked: 'missing' | 'waiting' | 'role' }>(userId, async (tx, now) => {
+      const user = await this.activeUser(tx, userId);
+      if (user?.status !== 'ACTIVE') return { failure: 'account' };
+      // Not 401: the browser session is still valid, and 401 would drop it.
+      if (!await isPlatformAdministrator(tx, userId)) return { blocked: 'role' };
+      const devices = await this.devices(tx, userId, 'TOTP');
+      if (!devices.length) return { blocked: 'missing' };
+      if (!devices.some((device: any) => device.confirmedAt
+        && now - new Date(device.confirmedAt).getTime() >= FINANCIAL_SECURITY_POLICY.recoveryCooldownMs)) return { blocked: 'waiting' };
+      if (!await this.consumeFinancialTotp(tx, userId, code, now)) return { failure: 'code' };
+      return { saved: await save(tx) };
+    });
+    if ('saved' in result) return result.saved;
+    if (result.blocked === 'role') throw new ForbiddenException('Only a Platform Admin can confirm this action.');
+    throw new ForbiddenException(result.blocked === 'missing'
+      ? { statusCode: 403, code: 'AUTHENTICATOR_REQUIRED', message: 'Set up an authenticator app before you use this action.' }
+      : { statusCode: 403, code: 'AUTHENTICATOR_WAITING', message: 'A new authenticator app can confirm money actions 48 hours after setup.' });
+  }
+
   // ── Turning off and resetting ─────────────────────────────────────────────
 
   private async revokeAll(tx: any, userId: string, now: number) {

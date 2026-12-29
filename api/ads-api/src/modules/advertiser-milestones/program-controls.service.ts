@@ -1,12 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { DATABASE_TOKEN } from '../database/database.module';
+import { MONEY_ACTION_POLICY, moneyActionDigest, type MoneyActionDetails, type MoneyActionKind } from '@crimfig/shared';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
 import { BonusPromoPayoutService } from '../../../../billing-api/src/modules/ecosystem/bonus-promo-payout.service';
@@ -43,6 +45,51 @@ export class ProgramControlsService {
   private assertReason(reason: unknown) {
     if (typeof reason !== 'string' || reason.trim().length < 3 || reason.length > 500) {
       throw new BadRequestException('Reason must be between 3 and 500 characters');
+    }
+  }
+
+  /** PLAN-0191. Uses the administrator's authenticator confirmation in the caller's transaction, so a failed action keeps it. */
+  private async useConfirmation(tx: any, actorId: string, requestId: string, kind: MoneyActionKind, details: MoneyActionDetails) {
+    const digest = moneyActionDigest(kind, details);
+    const used = digest && rows(
+      await tx.execute(
+        sql`UPDATE admin_action_confirmations SET used_at = clock_timestamp()
+            WHERE request_id = ${requestId}::uuid AND user_id = ${actorId}::uuid AND kind = ${kind} AND digest = ${digest}
+              AND used_at IS NULL AND expires_at > clock_timestamp()
+            RETURNING request_id`,
+      ),
+    )[0];
+    if (!used) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        code: 'CONFIRMATION_REQUIRED',
+        message: 'Confirm this action with a new code from your authenticator app.',
+      });
+    }
+  }
+
+  private assertWithinActionLimit(amountCents: number) {
+    if (amountCents > MONEY_ACTION_POLICY.perActionUsdCents) {
+      throw new BadRequestException(`One entry can be at most $${MONEY_ACTION_POLICY.perActionUsdCents / 100}.`);
+    }
+  }
+
+  /** Callers hold the 'platform-reserves-transfer' lock, so two requests cannot pass this together. */
+  private async assertWithinDailyLimit(tx: any, amountCents: number) {
+    const moved = Number(
+      rows(
+        await tx.execute(
+          sql`SELECT coalesce(sum(amount_cents), 0) AS moved_cents FROM platform_reserve_transfers
+              WHERE from_reserve <> 'realized_platform_proceeds' AND created_at > clock_timestamp() - interval '24 hours'`,
+        ),
+      )[0]?.moved_cents,
+    );
+    if (!Number.isSafeInteger(moved)) throw new ConflictException('The 24-hour limit could not be checked. Nothing was changed.');
+    if (moved + amountCents > MONEY_ACTION_POLICY.perDayUsdCents) {
+      const left = Math.max(0, MONEY_ACTION_POLICY.perDayUsdCents - moved);
+      throw new ConflictException(
+        `This passes the $${MONEY_ACTION_POLICY.perDayUsdCents / 100} limit for 24 hours. $${(left / 100).toFixed(2)} is left.`,
+      );
     }
   }
 
@@ -123,6 +170,12 @@ export class ProgramControlsService {
         canManualSeedCommitment: isSuperAdmin,
         canTransferReserves: isSuperAdmin,
         canRecordOperatingProceeds: isSuperAdmin,
+        canTurnSwitchesOn: isSuperAdmin,
+      },
+      limits: {
+        perActionCents: MONEY_ACTION_POLICY.perActionUsdCents,
+        perDayCents: MONEY_ACTION_POLICY.perDayUsdCents,
+        confirmationRequired: true,
       },
       switches: rows(switchesRes).map((r: any) => ({
         key: r.key,
@@ -225,12 +278,16 @@ export class ProgramControlsService {
     actorId: string,
     key: string,
     input: { enabled: boolean; reason: string; requestId: string },
+    isSuperAdmin = false,
   ) {
     this.assertUuid(actorId, 'actorId');
     this.assertUuid(input?.requestId, 'requestId');
     this.assertReason(input?.reason);
     if (typeof input?.enabled !== 'boolean') {
       throw new BadRequestException('enabled must be a boolean');
+    }
+    if (input.enabled && !isSuperAdmin) {
+      throw new ForbiddenException('Only a super admin can turn this on.');
     }
 
     return this.db.transaction(async (tx: any) => {
@@ -272,6 +329,9 @@ export class ProgramControlsService {
         throw new ConflictException(
           'This feature switch is locked OFF pending separate funding and launch authorization.',
         );
+      }
+      if (input.enabled) {
+        await this.useConfirmation(tx, actorId, input.requestId, 'switch_on', { key, reason: input.reason });
       }
 
       const [updated] = rows(
@@ -337,6 +397,7 @@ export class ProgramControlsService {
     if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
       throw new BadRequestException('Transfer amountCents must be a positive integer');
     }
+    this.assertWithinActionLimit(input.amountCents);
 
     return this.db.transaction(async (tx: any) => {
       await tx.execute(sql`set local lock_timeout = '5s'`);
@@ -377,6 +438,8 @@ export class ProgramControlsService {
         }
         return prior;
       }
+      await this.assertWithinDailyLimit(tx, input.amountCents);
+      await this.useConfirmation(tx, actorId, input.requestId, 'reserve_transfer', { ...input });
 
       const amount = input.amountCents;
       const opRow = rows(
@@ -631,6 +694,7 @@ export class ProgramControlsService {
     if (!Number.isSafeInteger(input?.amountCents) || input.amountCents <= 0) {
       throw new BadRequestException('amountCents must be a positive integer');
     }
+    this.assertWithinActionLimit(input.amountCents);
 
     const formattedReason = `${input.commitmentRef.trim()}: ${input.reason.trim()}`;
 
@@ -664,6 +728,8 @@ export class ProgramControlsService {
         }
         return prior;
       }
+      await this.assertWithinDailyLimit(tx, input.amountCents);
+      await this.useConfirmation(tx, actorId, input.requestId, 'seed_commitment', { ...input });
 
       const [opRes, promoRes, fundRes, cfigRes] = await Promise.all([
         tx.execute(
@@ -754,6 +820,7 @@ export class ProgramControlsService {
         }
         return prior;
       }
+      await this.useConfirmation(tx, actorId, input.requestId, 'operating_proceeds', { ...input });
 
       // Verify sourceRef against actual completed settlement batch and compute platform retained revenue
       const batchRow = rows(

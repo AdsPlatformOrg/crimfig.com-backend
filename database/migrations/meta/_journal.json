@@ -470,6 +470,13 @@
       "when": 1798464600000,
       "tag": "0070_withdrawal_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1798542000000,
+      "tag": "0071_admin_action_confirmations",
+      "breakpoints": true
     }
   ]
 }

@@ -79,7 +79,8 @@ export class AdminRewardsControlsController {
   ) {
     return {
       status: 'success',
-      data: await this.controls.toggleSwitch(req.user.sub, key, body),
+      data: await this.controls.toggleSwitch(
+        req.user.sub, key, body, Array.isArray(req?.platformRoles) && req.platformRoles.includes('super_admin')),
     };
   }
 

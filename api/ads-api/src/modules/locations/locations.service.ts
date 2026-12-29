@@ -90,8 +90,11 @@ export class LocationsService {
 
   // ── Session and limits ─────────────────────────────────────────────────────
 
-  private sessionSecret(): string {
-    return process.env.LOCATION_SESSION_SECRET || process.env.HMAC_SECRET || 'crimfig-location-session-v1';
+  /** A separate key made from the sign-in secret, so a location session can never pass as a sign-in token or the reverse. */
+  private sessionSecret(): Buffer {
+    const secret = process.env.JWT_ACCESS_SECRET;
+    if (!secret) throw new Error('JWT_ACCESS_SECRET is required for location sessions');
+    return Buffer.from(crypto.hkdfSync('sha256', secret, 'crimfig', 'location-session-v2', 32));
   }
 
   createSession(userId: string): { sessionToken: string; expiresAt: string } {
