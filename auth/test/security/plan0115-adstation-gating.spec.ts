@@ -205,11 +205,14 @@ describe('PLAN-0115 / PLAN-0182: AdStation slot eligibility', () => {
       expect(insertCalled).toBe(false);
     });
 
-    it('rejects AdsOperationsService.adminReviewDirectSlot when reason is missing/short', async () => {
-      const svc = new AdsOperationsService({ transaction: jest.fn() } as any);
-      await expect(
-        svc.adminReviewDirectSlot('direct-slot-1', 'approved', 'ok', 'admin-1'),
-      ).rejects.toThrow(BadRequestException);
+    it('refuses to reject a direct slot without a reason, or to accept an unknown decision', async () => {
+      const transaction = jest.fn();
+      const svc = new AdsOperationsService({ transaction } as any);
+      for (const [decision, reason] of [['rejected', undefined], ['rejected', '   '], ['maybe', 'A reason']] as const) {
+        await expect(svc.adminReviewDirectSlot('direct-slot-1', decision as 'rejected', reason, 'admin-1'))
+          .rejects.toThrow(BadRequestException);
+      }
+      expect(transaction).not.toHaveBeenCalled();
     });
   });
 

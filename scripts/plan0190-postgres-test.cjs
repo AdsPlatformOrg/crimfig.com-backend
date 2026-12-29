@@ -1,5 +1,5 @@
 /* global require, process, console, __dirname */
-// Temporary local PostgreSQL built from the real migrations. Add --plan0191 for the money action tests or --plan0198 for live ad replacements. Never reads .env files or existing databases.
+// Temporary local PostgreSQL built from the real migrations. Add --plan0191 for the money action tests, --plan0198 for live ad replacements or --plan0201 for the website review tests. Never reads .env files or existing databases.
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -7,8 +7,9 @@ const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const root = path.resolve(__dirname, '..');
 const bin = 'C:\\Program Files\\PostgreSQL\\17\\bin';
-const plan = ['plan0191', 'plan0198'].find(name => process.argv.includes('--' + name)) || 'plan0190';
-const port = { plan0190: '25453', plan0191: '25454', plan0198: '25455' }[plan];
+const ports = { plan0190: '25453', plan0191: '25454', plan0198: '25455', plan0201: '25461' };
+const plan = Object.keys(ports).find(name => process.argv.includes('--' + name)) || 'plan0190';
+const port = ports[plan];
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), `crimfig-${plan}-pg-`));
 const data = path.join(temp, 'data'), log = path.join(temp, 'postgres.log'), passwordFile = path.join(temp, 'password');
 const password = randomBytes(32).toString('hex');
