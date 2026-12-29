@@ -48,13 +48,13 @@ export function installationReadiness(report: ReturnType<typeof readinessReport>
 }, now: Date) {
   const active = slot.lifecycleStatus === 'active' && slot.isActive === true;
   report.add('SLOT_ACTIVE', active ? 'eligible' : 'blocked',
-    active ? 'Slot is active.' : 'Slot must be active for paid delivery.', 'Publisher', 'Slot lifecycle');
+    active ? 'Slot is active.' : 'Slot must be active for paid delivery.', 'Publisher', 'Slot status');
   const verified = slot.installationStatus === 'verified';
   const checked = new Date(String(slot.installationCheckedAt ?? ''));
   const hasTime = Number.isFinite(checked.getTime()) && checked <= now;
   const fresh = hasTime && now.getTime() - checked.getTime() < 24 * 60 * 60 * 1000;
   report.add('SLOT_INSTALLATION', !verified ? 'action_required' : fresh ? 'observed' : 'stale',
-    !verified ? 'Run Test Installation from the owning publisher account.'
+    !verified ? 'No ad has been seen on the website yet. Add the ad code, open the page, then check it.'
       : fresh ? 'Installation was confirmed by a recent check.' : 'The prior installation result needs a fresh check.',
     'Publisher', 'Slot installation record', 'open_slot', hasTime ? checked : undefined);
 }

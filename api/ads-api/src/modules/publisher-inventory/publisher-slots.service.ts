@@ -79,6 +79,45 @@ function slotPresetPolicy(ids?: string[]) {
   }
 }
 
+/** The code for one slot. The owner's page and the admin page must hand out the same code. */
+export function buildSlotEmbed(slot: typeof adstationSlots.$inferSelect, website: typeof adsPromoterWebsites.$inferSelect) {
+  const adsPublicUrl = (
+    process.env.ADS_PUBLIC_URL ||
+    process.env.NEXT_PUBLIC_ADS_API_URL ||
+    'https://api.ads.crimfig.com'
+  ).replace(/\/$/, '');
+
+  const slotSnippet = [
+    `<!-- CrimFig Ad Slot: ${slot.name} (${slot.slotTagId}) -->`,
+    `<!-- If you have a visitor consent choice, supply it before loading the SDK. The default is unknown. -->`,
+    `<ins class="crimfig-pub-slot"`,
+    `     style="display:block;min-height:0;"`,
+    `     data-cf-height="${slot.height ?? (slot.format === 'general' ? 0 : 90)}"`,
+    `     data-cf-consent="unknown"`,
+    `     data-cf-api-base="${adsPublicUrl}"`,
+    `     data-ad-slot="${slot.slotTagId}"`,
+    `     data-ad-format="${slot.format || 'banner'}"`,
+    `     data-full-width-responsive="${slot.responsive ? 'true' : 'false'}"></ins>`,
+  ].join('\n');
+  const sdkSnippet = `<script async crossorigin="anonymous" src="${adsPublicUrl}/api/v1/delivery/embed.js"></script>`;
+  const htmlSnippet = [slotSnippet, "<!-- Load this SDK only once per page, not once per slot. -->", sdkSnippet].join("\n");
+  const consentInstructions = "If your site collects a measurement consent choice, pass it before the SDK requests an ad. Only after genuine visitor consent, set data-cf-consent to granted on each slot; unknown or denied does not disqualify paid delivery. Load one SDK for all slots. Changing consent after initialization does not retry that slot: save the decision and reload, or defer SDK initialization until consent is resolved. Consent does not replace website approval or guarantee paid fill.";
+
+  const nextJsSnippet = [
+    `// Next.js / React Component Usage (${website?.domain || 'your-domain.com'})`,
+    `// measurementConsent must come from your visitor consent manager before mounting.`,
+    `<CrimFigAdSlot`,
+    `  slotTagId="${slot.slotTagId}"`,
+    `  publisherKey="${website?.id || slot.websiteId}"`,
+    `  apiBaseUrl="${adsPublicUrl}"`,
+    `  measurementConsent="unknown"`,
+    ...(slot.format === 'general' ? ['  responsiveSizing'] : []),
+    `/>`,
+  ].join('\n');
+
+  return { adsPublicUrl, htmlSnippet, sdkSnippet, slotSnippet, consentInstructions, nextJsSnippet };
+}
+
 @Injectable()
 export class PublisherSlotsService {
   constructor(@Inject(DATABASE_TOKEN) protected readonly db: NodePgDatabase<typeof schema>) {}
@@ -471,40 +510,6 @@ export class PublisherSlotsService {
     if(!website)throw new NotFoundException('Website not found');
     if(website.promoterId!==promoterId)throw new ForbiddenException('Website ownership changed');
 
-    const adsPublicUrl = (
-      process.env.ADS_PUBLIC_URL ||
-      process.env.NEXT_PUBLIC_ADS_API_URL ||
-      'https://api.ads.crimfig.com'
-    ).replace(/\/$/, '');
-
-    const slotSnippet = [
-      `<!-- CrimFig Ad Slot: ${slot.name} (${slot.slotTagId}) -->`,
-      `<!-- If you have a visitor consent choice, supply it before loading the SDK. The default is unknown. -->`,
-      `<ins class="crimfig-pub-slot"`,
-      `     style="display:block;min-height:0;"`,
-      `     data-cf-height="${slot.height ?? (slot.format === 'general' ? 0 : 90)}"`,
-      `     data-cf-consent="unknown"`,
-      `     data-cf-api-base="${adsPublicUrl}"`,
-      `     data-ad-slot="${slot.slotTagId}"`,
-      `     data-ad-format="${slot.format || 'banner'}"`,
-      `     data-full-width-responsive="${slot.responsive ? 'true' : 'false'}"></ins>`,
-    ].join('\n');
-    const sdkSnippet = `<script async crossorigin="anonymous" src="${adsPublicUrl}/api/v1/delivery/embed.js"></script>`;
-    const htmlSnippet = [slotSnippet, "<!-- Load this SDK only once per page, not once per slot. -->", sdkSnippet].join("\n");
-    const consentInstructions = "If your site collects a measurement consent choice, pass it before the SDK requests an ad. Only after genuine visitor consent, set data-cf-consent to granted on each slot; unknown or denied does not disqualify paid delivery. Load one SDK for all slots. Changing consent after initialization does not retry that slot: save the decision and reload, or defer SDK initialization until consent is resolved. Consent does not replace website approval or guarantee paid fill.";
-
-    const nextJsSnippet = [
-      `// Next.js / React Component Usage (${website?.domain || 'your-domain.com'})`,
-      `// measurementConsent must come from your visitor consent manager before mounting.`,
-      `<CrimFigAdSlot`,
-      `  slotTagId="${slot.slotTagId}"`,
-      `  publisherKey="${website?.id || slot.websiteId}"`,
-      `  apiBaseUrl="${adsPublicUrl}"`,
-      `  measurementConsent="unknown"`,
-      ...(slot.format === 'general' ? ['  responsiveSizing'] : []),
-      `/>`,
-    ].join('\n');
-
     const evaluatedAt = new Date();
     const readiness = readinessReport('slot', slot.id, evaluatedAt);
     websiteReadiness(readiness, website, evaluatedAt, false);
@@ -518,18 +523,15 @@ export class PublisherSlotsService {
       installationStatus: slot.installationStatus,
       deliveryReadiness:slotDeliveryDiagnostics(slot, website, paidDeliveryReadiness(await paidAdsSwitchedOn(this.db)).ready),
       readiness: readiness.result(),
-      adsPublicUrl,
-      htmlSnippet,
-      sdkSnippet,
-      slotSnippet,
-      consentInstructions,
-      nextJsSnippet,
+      ...buildSlotEmbed(slot, website),
     };
   }
 
   /**
    * Evidence-driven installation check for a canonical slot (`POST /api/v1/adstation/slots/:id/check-installation`).
    * Inspects recent serves and render/impression receipts from the registered website domain.
+   * No views can mean a quiet website, so a slot already seen working is left exactly as it was.
+   * A slot whose code was never seen is still marked as missing.
    */
   async checkSlotInstallation(promoterId: string, slotId: string) {
     return this.db.transaction(async tx => {
@@ -600,6 +602,20 @@ export class PublisherSlotsService {
         ? `Ad requests detected on ${website.domain}, but no render receipt has been received. Check delivery errors and load the publisher page again.`
         : `No ad requests received yet for slot tag "${slot.slotTagId}" on https://${website.domain}. Install the snippet and load the page once, then re-run this check.`;
 
+    if (!isInstalled && slot.installationStatus === 'verified') {
+      return {
+        isInstalled,
+        changed: false,
+        installationStatus: slot.installationStatus,
+        lifecycleStatus: slot.lifecycleStatus,
+        serveCount: totalServes,
+        renderBeaconCount: totalRenders,
+        lastServedAt: serveStats?.lastServedAt || null,
+        diagnostic,
+        slot,
+      };
+    }
+
     const [updatedSlot] = await tx
       .update(adstationSlots)
       .set({
@@ -629,6 +645,7 @@ export class PublisherSlotsService {
 
     return {
       isInstalled,
+      changed: true,
       installationStatus: updatedSlot.installationStatus,
       lifecycleStatus: updatedSlot.lifecycleStatus,
       serveCount: totalServes,

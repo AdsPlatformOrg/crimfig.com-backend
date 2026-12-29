@@ -171,6 +171,13 @@ export class AdsOperationsController {
     return { status: 'success', data: decision };
   }
 
+  @AdsRoles('ads_admin', 'super_admin')
+  @Get('admin/ads/slots/:id/embed')
+  @ApiOperation({ summary: 'Admin: Read the ad code of a slot to send to its website' })
+  async adminGetSlotEmbed(@Param('id', ParseUUIDPipe) id: string) {
+    return { status: 'success', data: await this.operations.adminGetSlotEmbed(id) };
+  }
+
   @AdsRoles('ads_admin', 'super_admin', 'ads_reviewer')
   @Post(['adstation/admin/slots/:id/check-installation', 'admin/ads/slots/:id/check-installation'])
   @ApiOperation({
