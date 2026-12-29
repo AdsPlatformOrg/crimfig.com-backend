@@ -78,9 +78,9 @@ run('PLAN-0198 live ad replacements on PostgreSQL', () => {
   test('refuses another owner, another stack and an archived ad, and changes nothing', async () => {
     const f = await fixture(), stranger = await user();
     await expect(campaigns.replaceLiveCreative(f.campaign.id, f.old.id, stranger, { ...await f.control(), adType: 'image' })).rejects.toThrow('not found');
-    await expect(f.replace(f.old.id, { adStackId: f.stacks[1].id })).rejects.toThrow('same stack');
+    await expect(f.replace(f.old.id, { adStackId: f.stacks[1].id })).rejects.toThrow('same ad group');
     await f.setStatus(f.other.id, 'archived');
-    await expect(f.replace(f.other.id)).rejects.toThrow('current stack');
+    await expect(f.replace(f.other.id)).rejects.toThrow('current ad group');
     expect(await f.running()).toEqual([f.old.id]);
     expect((await pool.query('select count(*)::int n from ads_creatives where campaign_id=$1', [f.campaign.id])).rows[0].n).toBe(2);
   });
@@ -250,7 +250,7 @@ run('PLAN-0198 live ad replacements on PostgreSQL', () => {
     await pool.query("update ads_creative_stacks set review_status='pending' where campaign_id=$1", [f.campaign.id]);
     await f.setStatus(f.old.id, 'paused');
     expect(await f.running()).toEqual([f.other.id]);
-    await expect(f.setStatus(f.old.id, 'active', f.stacks[1].id)).rejects.toThrow('approved active stack');
+    await expect(f.setStatus(f.old.id, 'active', f.stacks[1].id)).rejects.toThrow('approved active ad group');
   });
 
   test('staff can stop an approved ad, and only a reviewed replacement brings it back', async () => {

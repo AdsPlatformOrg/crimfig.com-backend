@@ -2,7 +2,7 @@
   "service": "ads",
   "contractVersion": 1,
   "dialect": "3.0",
-  "sha256": "a4203bae772175731b3f191aba0cf99509afed77d06288941f7311a3736ab802",
+  "sha256": "81174f6fe703adc1bce96aa1e2c1771a9db17566cd101599797ec457cf49bd2f",
   "operations": [
     "DELETE /api/v1/campaigns/{id}/ad-stacks/{stackId}",
     "DELETE /api/v1/campaigns/{id}/ad-stacks/{stackId}/live",
@@ -101,6 +101,6 @@
     "PUT /api/v1/campaigns/{id}/creatives/{creativeId}/submit-replacement",
     "PUT /api/v1/campaigns/{id}/status"
   ],
-  "sourceSha256": "ef1869857ba705dbcd60099c8f0b28765b245afdd9e5c9f933bfebd6ef9c974b",
+  "sourceSha256": "a8942475ac902dc0c3f7948bb1e6b38f33af04b26389f529d0e2529828e743df",
   "generator": "openapi-typescript@7.13.0"
 }
