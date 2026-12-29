@@ -87,7 +87,7 @@ export class MfaService {
    * Runs one attempt at a time per account. Work returns a failure instead of throwing, so the failed attempt is
    * saved with the transaction and still counts towards the limit.
    */
-  private async attempt<T extends object>(userId: string, work: (tx: any, now: number) => Promise<T | Failure>): Promise<T> {
+  async attempt<T extends object>(userId: string, work: (tx: any, now: number) => Promise<T | Failure>): Promise<T> {
     const result = await this.db.transaction(async tx => {
       await tx.execute(sql`set local lock_timeout = '3s'`);
       await tx.execute(sql`set local statement_timeout = '8s'`);
@@ -111,7 +111,7 @@ export class MfaService {
     throw new ForbiddenException({ statusCode: 403, code: result.failure === 'password' ? 'PASSWORD_REJECTED' : 'CODE_REJECTED',
       message: result.failure === 'password' ? 'Password was not accepted' : 'That code was not accepted' });
   }
-  private async activeUser(tx: any, userId: string) {
+  async activeUser(tx: any, userId: string) {
     const [user] = await tx.select().from(schema.users).where(eq(schema.users.id, userId)).for('update');
     return user && user.status !== 'SUSPENDED' && user.status !== 'DELETED' ? user : null;
   }

@@ -215,6 +215,21 @@ export class EmailService {
         <p>This code works once and expires in 10 minutes.</p><p>${warning}</p></div>` };
   }
 
+  /** For staff sign-in only. The code is only in the body, never in the subject or a log. */
+  async sendSignInCode(to: { email: string }, details: { code: string; minutes: number }): Promise<boolean> {
+    return this.send({ to, ...this.buildSignInCode(details) });
+  }
+  private buildSignInCode({ code, minutes }: { code: string; minutes: number }) {
+    const use = `It works once and expires in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`;
+    const warning = 'Never share this code. CrimFig staff will never ask for it. If you are not signing in, someone knows your password: change it right away.';
+    return { subject: 'Your CrimFig sign-in code',
+      textContent: `Your code is ${code}\n\nUse it to finish signing in to CrimFig. ${use}\n\n${warning}`,
+      htmlContent: `<div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
+        <h2 style="font-weight:700;">Finish signing in</h2>
+        <p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:24px 0;">${code}</p>
+        <p>${use}</p><p>${warning}</p></div>` };
+  }
+
   /** Same content for every address. Returns false when it should be tried again. */
   async sendSecurityNotice(recipients: readonly string[], kind: SecurityEmailKind, detail: Record<string, unknown>, at: Date): Promise<boolean> {
     if (!recipients.length || !this.client) return false;
@@ -326,6 +341,7 @@ export class EmailService {
         })
       },
       { id: 'withdrawal-code', name: 'Withdrawal code', ...this.buildWithdrawalCode({ code: '000000', amountUsdCents: 2500, bankName: 'Example Bank', accountEnding: '0000' }) },
+      { id: 'sign-in-code', name: 'Staff sign-in code', ...this.buildSignInCode({ code: '000000', minutes: 10 }) },
       { id: 'security-notice', name: 'Security notice', ...this.buildSecurityNotice('password_changed', {}, new Date('2026-01-01T10:00:00Z')) },
       { id: 'support-ack', name: 'Support request received', ...this.buildSupportEmailContent('ack', ticket) },
       { id: 'support-reply', name: 'Support reply', ...this.buildSupportEmailContent('reply', ticket) },

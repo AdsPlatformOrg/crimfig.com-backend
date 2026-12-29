@@ -498,6 +498,13 @@
       "when": 1798560000000,
       "tag": "0076_paid_ads_switch",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1798567200000,
+      "tag": "0078_sign_in_email_codes",
+      "breakpoints": true
     }
   ]
 }
