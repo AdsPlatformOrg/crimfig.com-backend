@@ -15,8 +15,9 @@ import {
   adsCampaignChanges,
   adsModerationClaims,
   adsModerationClaimEvents,
+  adsPlacements,
 } from '@crimfig/database/schema';
-import { eq, desc, and, sql } from 'drizzle-orm';
+import { eq, desc, and, ne, sql } from 'drizzle-orm';
 import { CampaignWorkflow, controlRequired, fingerprint, uuidPattern, type ReviewControl } from '../campaigns/campaign-workflow';
 import { pendingModerationWork, queueMembership, queueClock, queueSubmission, matchesReviewSubmission, elapsedSeconds } from './moderation-reporting';
 import { reviewOptions, knownReviewReason } from './review-policy';
@@ -517,7 +518,8 @@ export class ModerationService {
             })
             .where(eq(adsCreatives.id, targetId))
             .returning();
-          creativeResult = updated;
+          creativeResult = nextStatus === 'approved' && crt.replacesCreativeId
+            ? await this.switchToReplacement(tx, updated, crt.replacesCreativeId) : updated;
         }
       }
 
@@ -699,6 +701,21 @@ export class ModerationService {
 
       return output;
     });
+  }
+
+  /** The approved replacement takes over in the decision's transaction. The campaign lock already orders it against pauses. */
+  private async switchToReplacement(tx: any, replacement: typeof adsCreatives.$inferSelect, replacedId: string) {
+    const [replaced] = await tx.update(adsCreatives)
+      .set({ supersededAt: sql`clock_timestamp()`, updatedAt: new Date() })
+      .where(and(eq(adsCreatives.id, replacedId), ne(adsCreatives.status, 'archived'))).returning();
+    if (!replaced) throw new ConflictException('The ad this replaces is no longer in the campaign.');
+    await tx.update(adsCreatives).set({ status: 'archived' }).where(eq(adsCreatives.id, replacedId));
+    // A paused ad stays paused after its replacement is approved.
+    const [current] = await tx.update(adsCreatives)
+      .set({ status: replaced.status, adStackId: replaced.adStackId, replacesCreativeId: null })
+      .where(eq(adsCreatives.id, replacement.id)).returning();
+    await tx.update(adsPlacements).set({ creativeId: current.id }).where(eq(adsPlacements.creativeId, replacedId));
+    return current;
   }
 
   // Creative Review Handlers
