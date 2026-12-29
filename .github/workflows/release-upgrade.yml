@@ -1,7 +1,5 @@
 name: Previous release migration upgrade
 on:
-  push:
-    branches: [dev, main, production]
   pull_request:
     branches: [dev, main, production]
   workflow_dispatch:
@@ -11,7 +9,27 @@ on:
         required: true
         type: string
 jobs:
+  # Production requires both jobs below by name. A skipped job counts as passed, but a workflow that never starts does not,
+  # so this decides per job instead of filtering the whole workflow by path.
+  changes:
+    name: Find migration changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      upgrade: ${{ steps.files.outputs.upgrade }}
+      fx: ${{ steps.files.outputs.fx }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: files
+        run: bash scripts/ci-migration-changes.sh >> "$GITHUB_OUTPUT"
+
   upgrade:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.upgrade != 'false' }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -42,7 +60,7 @@ jobs:
       - run: node scripts/validate-migration-registry.cjs
       - name: Extract previously released migrations
         env:
-          PREVIOUS_RELEASE: ${{ inputs.previous_release || github.event.pull_request.base.sha || github.event.before }}
+          PREVIOUS_RELEASE: ${{ inputs.previous_release || github.event.pull_request.base.sha }}
         run: |
           git rev-parse --verify "$PREVIOUS_RELEASE^{commit}"
           mkdir -p /tmp/previous-release
@@ -68,6 +86,8 @@ jobs:
 
   fx-migration:
     name: Isolated legacy FX migration
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.fx != 'false' }}
     runs-on: ubuntu-latest
     services:
       postgres:
