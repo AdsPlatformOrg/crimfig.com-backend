@@ -96,10 +96,12 @@ describe("PLAN-0035 ad stacks and geography", () => {
   beforeEach(() => {
     process.env.GEO_TARGETING_ENABLED = "true";
     process.env.TRUST_PROXY_GEO = "true";
+    process.env.CLOUDFLARE_EDGE_SECRET = "plan0035-made-up-edge-secret-value-1";
   });
   afterEach(() => {
     delete process.env.GEO_TARGETING_ENABLED;
     delete process.env.TRUST_PROXY_GEO;
+    delete process.env.CLOUDFLARE_EDGE_SECRET;
     delete process.env.CREATIVE_VIDEO_AUTHORING_ENABLED;
     jest.restoreAllMocks();
   });
