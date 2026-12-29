@@ -13,15 +13,32 @@ const knownMessages: Record<string, { code: string; message: string }> = {
 
 const verificationCooldownPattern = /^Verification was attempted recently\. Please wait ([1-9]|10) seconds? before retrying\.$/;
 
+/** PLAN-0191: fixed reasons a money action was refused, so an administrator knows what to change. */
+const moneyActionMessages: Record<number, RegExp[]> = {
+  400: [/^One entry can be at most \$\d+\.$/],
+  403: [/^Confirm this action with a new code from your authenticator app\.$/, /^Only a super admin can turn this on\.$/],
+  409: [
+    /^This passes the \$\d+ limit for 24 hours\. \$\d+\.\d{2} is left\.$/,
+    /^The 24-hour limit could not be checked\. Nothing was changed\.$/,
+    /^Insufficient Platform Operating Reserve balance$/,
+    /^Insufficient \$cfig Conversion Reserve balance$/,
+    /^Insufficient unreserved Promotional Ad Reserve balance \(pending, carry, or in-flight obligations locked\)$/,
+    /^Transfer would breach the Rewards Fund reserve floor or available balance$/,
+    /^Realized platform proceeds for this settlement batch have already been consumed$/,
+  ],
+};
+
 /** Deliberately never echoes exception text, raw URLs, query values, tokens or request bodies. */
 export function safeApiError(status: number, payload: unknown, route?: string, incomingId?: unknown) {
   const source = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
   const rawMessage = typeof payload === 'string' ? payload : source.message;
-  const known = status === 409 && typeof rawMessage === 'string'
+  const known = status === 409 && typeof rawMessage === 'string' && knownMessages[rawMessage]
     ? knownMessages[rawMessage]
     : status === 429 && typeof rawMessage === 'string' && verificationCooldownPattern.test(rawMessage)
       ? { code: 'RATE_LIMITED', message: rawMessage }
-      : undefined;
+      : typeof rawMessage === 'string' && moneyActionMessages[status]?.some((pattern) => pattern.test(rawMessage))
+        ? { code: source.code === 'CONFIRMATION_REQUIRED' ? 'CONFIRMATION_REQUIRED' : 'MONEY_ACTION_REFUSED', message: rawMessage }
+        : undefined;
   const fieldErrors: Record<string, string[]> = {};
   if ([400, 422].includes(status) && Array.isArray(rawMessage)) {
     for (const item of rawMessage.slice(0, 30)) {

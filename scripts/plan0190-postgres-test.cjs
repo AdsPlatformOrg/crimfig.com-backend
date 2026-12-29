@@ -1,5 +1,5 @@
 /* global require, process, console, __dirname */
-// Temporary local PostgreSQL built from the real migrations. Never reads .env files or existing databases.
+// Temporary local PostgreSQL built from the real migrations. Add --plan0191 for the money action tests. Never reads .env files or existing databases.
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -7,8 +7,9 @@ const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const root = path.resolve(__dirname, '..');
 const bin = 'C:\\Program Files\\PostgreSQL\\17\\bin';
-const port = '25453';
-const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'crimfig-plan0190-pg-'));
+const plan = process.argv.includes('--plan0191') ? 'plan0191' : 'plan0190';
+const port = plan === 'plan0191' ? '25454' : '25453';
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), `crimfig-${plan}-pg-`));
 const data = path.join(temp, 'data'), log = path.join(temp, 'postgres.log'), passwordFile = path.join(temp, 'password');
 const password = randomBytes(32).toString('hex');
 let started = false, exitCode = 1;
@@ -30,7 +31,7 @@ try {
     env: { ...process.env, DATABASE_URL: url, DB_SSL: 'false', RAILWAY_ENVIRONMENT_NAME: 'staging' } });
   if (migrated.status) throw new Error('Migrations failed');
   exitCode = spawnSync(process.execPath, ['node_modules/jest/bin/jest.js', '--config', 'auth/jest.config.js', '--runInBand', '--runTestsByPath',
-    'auth/test/security/plan0190-postgres.spec.ts', ...process.argv.slice(2)], { cwd: root, windowsHide: true, stdio: 'inherit', env: { ...process.env, PLAN0190_PG_URL: url } }).status ?? 1;
+    `auth/test/security/${plan}-postgres.spec.ts`, ...process.argv.slice(2).filter(arg => arg !== '--plan0191')], { cwd: root, windowsHide: true, stdio: 'inherit', env: { ...process.env, [`${plan.toUpperCase()}_PG_URL`]: url } }).status ?? 1;
 } catch (error) { console.error(error.message); }
 finally {
   if (started) try { pg('pg_ctl', ['-D', data, '-m', 'fast', '-w', 'stop']); } catch { console.error('Shutdown unconfirmed; files kept at ' + temp); }
