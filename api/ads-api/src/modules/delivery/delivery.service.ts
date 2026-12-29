@@ -3409,8 +3409,7 @@ export class DeliveryService {
                   sql`UPDATE ads_campaigns
                       SET bonus_spent_cents = ${consumedCents},
                           remaining_budget_usd_cents = ${nextRemainingBudget},
-                          status = CASE WHEN ${fullyExhausted} AND status = 'active' THEN 'completed' ELSE status END,
-                          updated_at = now()
+                          status = CASE WHEN ${fullyExhausted} AND status = 'active' THEN 'completed' ELSE status END
                       WHERE id = ${bonusServeRecord.campaignId}::uuid`,
                 );
                 const reservedCents = Math.ceil(nextLiabilityMicroUsd / 10000);
