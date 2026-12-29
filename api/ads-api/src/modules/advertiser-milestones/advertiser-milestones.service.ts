@@ -631,6 +631,40 @@ export class AdvertiserMilestonesService {
     return released;
   }
 
+  /**
+   * Make this campaign hold exactly `targetCents` of unspent bonus credit: reserve the shortfall or release the excess.
+   * Call with the campaign row locked. Repeating it changes nothing (PLAN-0204).
+   */
+  async setBonusHoldForCampaignTx(
+    tx: any,
+    advertiserId: string,
+    campaignId: string,
+    targetCents: number,
+    requestId: string,
+  ) {
+    if (!Number.isSafeInteger(targetCents) || targetCents < 0) {
+      throw new BadRequestException('Bonus credit hold must be a whole number of USD cents');
+    }
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${'advertiser-claim:' + advertiserId}, 0))`,
+    );
+    const [current] = rows(
+      await tx.execute(
+        sql`SELECT coalesce(sum(reserved_cents), 0)::int AS held
+            FROM advertiser_bonus_campaign_allocations
+            WHERE campaign_id = ${campaignId}::uuid AND advertiser_id = ${advertiserId}::uuid`,
+      ),
+    );
+    const held = Number(current?.held ?? 0);
+    if (held < targetCents) {
+      await this.reserveBonusForCampaignTx(tx, advertiserId, campaignId, targetCents - held, requestId);
+    } else if (held > targetCents) {
+      await this.releaseUnusedBonusForCampaignTx(
+        tx, advertiserId, campaignId, held - targetCents, 'Campaign submitted with a smaller bonus credit need', requestId,
+      );
+    }
+  }
+
   async reconcile(after: string | null, persist: boolean, assertLease: () => Promise<void>) {
     const result = await this.db.execute<{ advertiser_id: string }>(sql`SELECT advertiser_id FROM (
       SELECT advertiser_id FROM ads_campaigns UNION SELECT advertiser_id FROM advertiser_recognition_awards

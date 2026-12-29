@@ -1,0 +1,196 @@
+import { randomUUID } from 'crypto';
+import { eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
+import * as schema from '@crimfig/database/schema';
+import { CampaignsService } from '../../../api/ads-api/src/modules/campaigns/campaigns.service';
+import { ModerationService } from '../../../api/ads-api/src/modules/moderation/moderation.service';
+import { AdSettlementService } from '../../../api/billing-api/src/modules/ecosystem/ad-settlement.service';
+import { CampaignEscrowService } from '../../../api/billing-api/src/modules/ecosystem/campaign-escrow.service';
+
+const run = process.env.PLAN0198_PG_URL ? describe : describe.skip;
+
+/** Real migrations and real services. Only the staff role lookup is replaced. */
+run('PLAN-0198 live ad replacements on PostgreSQL', () => {
+  let pool: Pool, db: any, campaigns: CampaignsService, moderation: ModerationService, settlement: AdSettlementService;
+  let reviewer: string, manager: string;
+
+  beforeAll(async () => {
+    const url = new URL(process.env.PLAN0198_PG_URL!);
+    if (url.hostname !== '127.0.0.1' || url.port !== '25455' || url.pathname !== '/plan0009_test' || url.username !== 'plan0009test') throw Error('Refusing non-disposable database');
+    pool = new Pool({ connectionString: url.href, max: 12 });
+    db = drizzle(pool, { schema });
+    reviewer = await user();
+    manager = await user();
+    const roles: Record<string, string[]> = { [reviewer]: ['ads_reviewer'], [manager]: ['ads_manager'] };
+    campaigns = new CampaignsService(db, {} as any, { getPlacesByIds: async () => [] } as any);
+    moderation = new ModerationService(db, { rolesFor: async (id: string) => roles[id] ?? [] } as any);
+    settlement = new AdSettlementService(db);
+  }, 30000);
+  afterAll(async () => { await pool?.end(); });
+
+  async function user() {
+    const id = randomUUID();
+    await pool.query("insert into users(id,email,status) values($1,$2,'ACTIVE')", [id, `${id}@example.test`]);
+    return id;
+  }
+  async function image(ownerId: string) {
+    const key = randomUUID();
+    const [asset] = await db.insert(schema.adsMediaAssets).values({ ownerId, storageKey: key, cdnUrl: `https://cdn.example.test/${key}.png`,
+      fileName: 'ad.png', mimeType: 'image/png', bytes: 1000, sha256: 'a'.repeat(64), width: 300, height: 250, status: 'ready' }).returning();
+    return asset;
+  }
+  async function fixture() {
+    const owner = await user(), submissionId = randomUUID();
+    await db.insert(schema.billingWallets).values({ userId: owner, balanceUsdCents: 5000 });
+    const [campaign] = await db.insert(schema.adsCampaigns).values({ advertiserId: owner, title: 'Fixture', budgetUsdCents: 1000, remainingBudgetUsdCents: 1000,
+      status: 'paused', moderationStatus: 'approved', pricingVersion: 2, pricingModel: 'cpc', contentRevision: 1, approvedRevision: 1,
+      currentSubmissionId: submissionId, approvedSubmissionId: submissionId }).returning();
+    await db.insert(schema.adsCampaignSubmissions).values({ id: submissionId, campaignId: campaign.id, actorId: owner, requestId: randomUUID(), contentRevision: 1,
+      fingerprint: 'x', snapshot: {}, snapshotHash: 'x', state: 'submitted', submittedAt: new Date() });
+    await new CampaignEscrowService(db).change(owner, campaign.id, 'reserve', undefined, 'active');
+    const stacks = await db.insert(schema.adsCreativeStacks).values([1, 2].map(position => ({ campaignId: campaign.id, name: `Stack ${position}`, position, reviewStatus: 'approved' }))).returning();
+    const ad = async () => {
+      const asset = await image(owner);
+      const [row] = await db.insert(schema.adsCreatives).values({ campaignId: campaign.id, adStackId: stacks[0].id, adType: 'image', adFormat: 'card', sizePolicy: 'legacy',
+        mediaAssetId: asset.id, imageUrl: asset.cdnUrl, destinationUrl: 'https://old.example.test/', status: 'active', reviewStatus: 'approved' }).returning();
+      return row;
+    };
+    const old = await ad(), other = await ad();
+    const control = async () => {
+      const [row] = await db.select().from(schema.adsCampaigns).where(eq(schema.adsCampaigns.id, campaign.id));
+      return { requestId: randomUUID(), expectedRevision: row.contentRevision, expectedUpdatedAt: row.updatedAt.toISOString() };
+    };
+    const replace = async (id = old.id, extra: any = {}) => campaigns.replaceLiveCreative(campaign.id, id, owner,
+      { ...await control(), adType: 'image', adFormat: 'card', mediaAssetId: (await image(owner)).id, destinationUrl: 'https://new.example.test/', ...extra });
+    const setStatus = async (id: string, status: string, adStackId?: string) => campaigns.updateLiveCreativeStatus(campaign.id, id, owner, { ...await control(), status, ...(adStackId ? { adStackId } : {}) });
+    const decide = async (id: string, stage: 'primary' | 'manager', decision: 'approved' | 'rejected') => {
+      const { rows: [scope] } = await pool.query("select id from ads_campaign_submissions where campaign_id=$1 and snapshot->'scope'->'creativeIds' ? $2", [campaign.id, id]);
+      const params: any = { requestId: randomUUID(), expectedRevision: 1, submissionId: scope.id, decision, reviewerId: stage === 'primary' ? reviewer : manager, ...(decision === 'rejected' ? { reasonCode: 'LOW_QUALITY' } : {}) };
+      return stage === 'primary' ? moderation.reviewCreativePrimary(id, params) : moderation.reviewCreativeManager(id, params);
+    };
+    const get = async (id: string) => (await db.select().from(schema.adsCreatives).where(eq(schema.adsCreatives.id, id)))[0];
+    /** The same filter delivery uses to choose ads. */
+    const running = async () => (await pool.query("select id from ads_creatives where campaign_id=$1 and status='active' and review_status='approved'", [campaign.id])).rows.map(row => row.id).sort();
+    return { owner, campaign, stacks, old, other, control, replace, setStatus, decide, get, running };
+  }
+
+  test('refuses another owner, another stack and an archived ad, and changes nothing', async () => {
+    const f = await fixture(), stranger = await user();
+    await expect(campaigns.replaceLiveCreative(f.campaign.id, f.old.id, stranger, { ...await f.control(), adType: 'image' })).rejects.toThrow('not found');
+    await expect(f.replace(f.old.id, { adStackId: f.stacks[1].id })).rejects.toThrow('same stack');
+    await f.setStatus(f.other.id, 'archived');
+    await expect(f.replace(f.other.id)).rejects.toThrow('current stack');
+    expect(await f.running()).toEqual([f.old.id]);
+    expect((await pool.query('select count(*)::int n from ads_creatives where campaign_id=$1', [f.campaign.id])).rows[0].n).toBe(2);
+  });
+
+  test('the old ad runs until approval, then exactly one version runs', async () => {
+    const f = await fixture(), both = [f.old.id, f.other.id].sort();
+    const next = await f.replace();
+    expect(await f.running()).toEqual(both);
+    await f.decide(next.id, 'primary', 'approved');
+    expect(await f.running()).toEqual(both);
+    await f.decide(next.id, 'manager', 'approved');
+    expect(await f.running()).toEqual([next.id, f.other.id].sort());
+    expect(await f.get(f.old.id)).toMatchObject({ status: 'archived', supersededAt: expect.any(Date) });
+    expect((await f.get(next.id)).replacesCreativeId).toBeNull();
+  });
+
+  test.each(['primary', 'manager'] as const)('a rejection at the %s review leaves the old ad running, and it can be withdrawn', async (stage) => {
+    const f = await fixture(), next = await f.replace();
+    if (stage === 'manager') await f.decide(next.id, 'primary', 'approved');
+    await f.decide(next.id, stage, 'rejected');
+    expect(await f.running()).toEqual([f.old.id, f.other.id].sort());
+    await expect(f.setStatus(next.id, 'active')).rejects.toThrow('approved creative');
+    await f.setStatus(next.id, 'archived');
+    expect((await f.get(next.id)).status).toBe('archived');
+    expect(await f.running()).toEqual([f.old.id, f.other.id].sort());
+  });
+
+  test('a newer replacement takes the place of the waiting one, and a repeated request changes nothing', async () => {
+    const f = await fixture(), first = await f.replace(), second = await f.replace();
+    const third = await f.replace(second.id);
+    expect((await f.get(first.id)).status).toBe('archived');
+    expect((await f.get(second.id)).status).toBe('archived');
+    expect((await f.get(third.id)).replacesCreativeId).toBe(f.old.id);
+    await expect(f.decide(second.id, 'primary', 'approved')).rejects.toThrow('not found');
+    const body = { ...await f.control(), adType: 'image', adFormat: 'card', mediaAssetId: (await image(f.owner)).id, destinationUrl: 'https://again.example.test/' };
+    const a = await campaigns.replaceLiveCreative(f.campaign.id, f.old.id, f.owner, body);
+    const b = await campaigns.replaceLiveCreative(f.campaign.id, f.old.id, f.owner, body);
+    expect(b.id).toBe(a.id);
+    expect((await pool.query("select count(*)::int n from ads_creatives where replaces_creative_id=$1 and status<>'archived'", [f.old.id])).rows[0].n).toBe(1);
+  });
+
+  test('a paused or moved ad keeps its state after approval, and archiving it drops the replacement', async () => {
+    const f = await fixture(), next = await f.replace();
+    await f.setStatus(f.old.id, 'paused', f.stacks[1].id);
+    await f.decide(next.id, 'primary', 'approved');
+    await f.decide(next.id, 'manager', 'approved');
+    expect(await f.get(next.id)).toMatchObject({ status: 'paused', adStackId: f.stacks[1].id, reviewStatus: 'approved' });
+    expect(await f.running()).toEqual([f.other.id]);
+    const waiting = await f.replace(f.other.id);
+    await f.setStatus(f.other.id, 'archived');
+    expect((await f.get(waiting.id)).status).toBe('archived');
+    await expect(f.decide(waiting.id, 'primary', 'approved')).rejects.toThrow('not found');
+  });
+
+  test('approval and a pause at the same moment never leave two versions running or restart the ad', async () => {
+    for (let round = 0; round < 8; round++) {
+      const f = await fixture(), next = await f.replace();
+      await f.decide(next.id, 'primary', 'approved');
+      const [pause] = await Promise.allSettled([f.setStatus(f.old.id, 'paused'), f.decide(next.id, 'manager', 'approved')]);
+      const versions = (await f.running()).filter(id => id !== f.other.id);
+      if (pause.status === 'fulfilled') expect(versions).toEqual([]); // paused first, so the new version starts paused
+      else expect(versions).toEqual([next.id]); // approved first, so the old ad can no longer be paused
+    }
+  }, 60000);
+
+  test('restarting the full review leaves one version of the ad', async () => {
+    const f = await fixture(), next = await f.replace();
+    await campaigns.beginEdit(f.campaign.id, f.owner, { ...await f.control(), submissionId: f.campaign.currentSubmissionId });
+    expect((await f.get(next.id)).status).toBe('archived');
+    expect(await f.get(f.old.id)).toMatchObject({ status: 'active', reviewStatus: 'pending' });
+  });
+
+  test('a click from before the switch is paid once, fixed placements follow the new version, and a charge does not block a live save', async () => {
+    const f = await fixture(), publisher = await user();
+    const [promoter] = await db.insert(schema.adsPromoters).values({ userId: publisher, type: 'INDIVIDUAL' }).returning();
+    const [placement] = await db.insert(schema.adsPlacements).values({ campaignId: f.campaign.id, creativeId: f.old.id, promoterId: promoter.id, placementToken: randomUUID() }).returning();
+    const click = async (creativeId: string) => {
+      const [serve] = await db.insert(schema.adsServes).values({ campaignId: f.campaign.id, creativeId, promoterId: promoter.id, placementId: placement.id,
+        slotHandle: 'fixture', pricingModel: 'cpc', pricingVersion: 2, billingPriceNanos: 100_000_000n }).returning();
+      await db.insert(schema.adsInteractions).values({ placementId: placement.id, promoterId: promoter.id, serveId: serve.id, type: 'click', verificationVersion: 2, isValid: true });
+      await pool.query('select pg_sleep(0.01)');
+    };
+    await click(f.old.id);
+    const next = await f.replace();
+    await f.decide(next.id, 'primary', 'approved');
+    await f.decide(next.id, 'manager', 'approved');
+    expect((await pool.query('select creative_id from ads_placements where id=$1', [placement.id])).rows[0].creative_id).toBe(next.id);
+    await click(next.id);
+    await click(f.old.id); // served after the switch, so it is not paid
+    const openedBeforeCharge = await f.control();
+    const request = randomUUID();
+    const first = await settlement.settle(f.campaign.id, request, new Date());
+    expect(first.billedUsdCents).toBe(20);
+    expect((await settlement.settle(f.campaign.id, randomUUID(), new Date())).billedUsdCents).toBe(0);
+    await campaigns.saveCampaign(f.campaign.id, f.owner, { ...openedBeforeCharge, title: 'Renamed while charging' }, true);
+    // A real edit still protects the other tab.
+    await expect(campaigns.saveCampaign(f.campaign.id, f.owner, { ...openedBeforeCharge, requestId: randomUUID(), title: 'Stale tab' }, true)).rejects.toThrow('changed');
+    const details = await campaigns.getCampaignDetails(f.campaign.id, f.owner);
+    expect(details).toMatchObject({ title: 'Renamed while charging', budgetReserved: true, remainingBudgetUsdCents: 980 });
+  });
+
+  test('a manually archived ad is still not paid', async () => {
+    const f = await fixture(), publisher = await user();
+    const [promoter] = await db.insert(schema.adsPromoters).values({ userId: publisher, type: 'INDIVIDUAL' }).returning();
+    const [placement] = await db.insert(schema.adsPlacements).values({ campaignId: f.campaign.id, creativeId: f.old.id, promoterId: promoter.id, placementToken: randomUUID() }).returning();
+    const [serve] = await db.insert(schema.adsServes).values({ campaignId: f.campaign.id, creativeId: f.old.id, promoterId: promoter.id, placementId: placement.id,
+      slotHandle: 'fixture', pricingModel: 'cpc', pricingVersion: 2, billingPriceNanos: 100_000_000n }).returning();
+    await db.insert(schema.adsInteractions).values({ placementId: placement.id, promoterId: promoter.id, serveId: serve.id, type: 'click', verificationVersion: 2, isValid: true });
+    await f.setStatus(f.old.id, 'archived');
+    await pool.query('select pg_sleep(0.01)');
+    expect((await settlement.settle(f.campaign.id, randomUUID(), new Date())).billedUsdCents).toBe(0);
+  });
+});

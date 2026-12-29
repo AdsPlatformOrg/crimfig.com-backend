@@ -738,6 +738,10 @@
                                 "nullable": true,
                                 "type": "string"
                               },
+                              "replacesCreativeId": {
+                                "nullable": true,
+                                "type": "string"
+                              },
                               "reviewStatus": {
                                 "enum": [
                                   "pending",
@@ -1123,6 +1127,9 @@
                     "nullable": true,
                     "type": "string"
                   },
+                  "budgetReserved": {
+                    "type": "boolean"
+                  },
                   "budgetUsd": {
                     "type": "number"
                   },
@@ -1299,6 +1306,10 @@
                           "type": "string"
                         },
                         "rejectionReason": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "replacesCreativeId": {
                           "nullable": true,
                           "type": "string"
                         },
@@ -1757,6 +1768,10 @@
                                       "nullable": true,
                                       "type": "string"
                                     },
+                                    "replacesCreativeId": {
+                                      "nullable": true,
+                                      "type": "string"
+                                    },
                                     "reviewStatus": {
                                       "enum": [
                                         "pending",
@@ -2142,6 +2157,9 @@
                           "nullable": true,
                           "type": "string"
                         },
+                        "budgetReserved": {
+                          "type": "boolean"
+                        },
                         "budgetUsd": {
                           "type": "number"
                         },
@@ -2318,6 +2336,10 @@
                                 "type": "string"
                               },
                               "rejectionReason": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "replacesCreativeId": {
                                 "nullable": true,
                                 "type": "string"
                               },
@@ -2791,6 +2813,10 @@
                                 "nullable": true,
                                 "type": "string"
                               },
+                              "replacesCreativeId": {
+                                "nullable": true,
+                                "type": "string"
+                              },
                               "reviewStatus": {
                                 "enum": [
                                   "pending",
@@ -3176,6 +3202,9 @@
                     "nullable": true,
                     "type": "string"
                   },
+                  "budgetReserved": {
+                    "type": "boolean"
+                  },
                   "budgetUsd": {
                     "type": "number"
                   },
@@ -3352,6 +3381,10 @@
                           "type": "string"
                         },
                         "rejectionReason": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "replacesCreativeId": {
                           "nullable": true,
                           "type": "string"
                         },
@@ -3876,6 +3909,10 @@
                                 "nullable": true,
                                 "type": "string"
                               },
+                              "replacesCreativeId": {
+                                "nullable": true,
+                                "type": "string"
+                              },
                               "reviewStatus": {
                                 "enum": [
                                   "pending",
@@ -4261,6 +4298,9 @@
                     "nullable": true,
                     "type": "string"
                   },
+                  "budgetReserved": {
+                    "type": "boolean"
+                  },
                   "budgetUsd": {
                     "type": "number"
                   },
@@ -4437,6 +4477,10 @@
                           "type": "string"
                         },
                         "rejectionReason": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "replacesCreativeId": {
                           "nullable": true,
                           "type": "string"
                         },
@@ -4889,6 +4933,10 @@
                               "nullable": true,
                               "type": "string"
                             },
+                            "replacesCreativeId": {
+                              "nullable": true,
+                              "type": "string"
+                            },
                             "reviewStatus": {
                               "enum": [
                                 "pending",
@@ -5274,6 +5322,9 @@
                   "nullable": true,
                   "type": "string"
                 },
+                "budgetReserved": {
+                  "type": "boolean"
+                },
                 "budgetUsd": {
                   "type": "number"
                 },
@@ -5450,6 +5501,10 @@
                         "type": "string"
                       },
                       "rejectionReason": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "replacesCreativeId": {
                         "nullable": true,
                         "type": "string"
                       },
@@ -5902,6 +5957,10 @@
                                 "nullable": true,
                                 "type": "string"
                               },
+                              "replacesCreativeId": {
+                                "nullable": true,
+                                "type": "string"
+                              },
                               "reviewStatus": {
                                 "enum": [
                                   "pending",
@@ -6287,6 +6346,9 @@
                     "nullable": true,
                     "type": "string"
                   },
+                  "budgetReserved": {
+                    "type": "boolean"
+                  },
                   "budgetUsd": {
                     "type": "number"
                   },
@@ -6463,6 +6525,10 @@
                           "type": "string"
                         },
                         "rejectionReason": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "replacesCreativeId": {
                           "nullable": true,
                           "type": "string"
                         },
@@ -7052,6 +7118,10 @@
                     "nullable": true,
                     "type": "string"
                   },
+                  "replacesCreativeId": {
+                    "nullable": true,
+                    "type": "string"
+                  },
                   "reviewStatus": {
                     "enum": [
                       "pending",
@@ -7224,6 +7294,10 @@
                                 "type": "string"
                               },
                               "rejectionReason": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "replacesCreativeId": {
                                 "nullable": true,
                                 "type": "string"
                               },
@@ -7612,6 +7686,9 @@
                     "nullable": true,
                     "type": "string"
                   },
+                  "budgetReserved": {
+                    "type": "boolean"
+                  },
                   "budgetUsd": {
                     "type": "number"
                   },
@@ -7788,6 +7865,10 @@
                           "type": "string"
                         },
                         "rejectionReason": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "replacesCreativeId": {
                           "nullable": true,
                           "type": "string"
                         },
@@ -8229,6 +8310,10 @@
                           "type": "string"
                         },
                         "rejectionReason": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "replacesCreativeId": {
                           "nullable": true,
                           "type": "string"
                         },
@@ -8801,6 +8886,10 @@
                                 "nullable": true,
                                 "type": "string"
                               },
+                              "replacesCreativeId": {
+                                "nullable": true,
+                                "type": "string"
+                              },
                               "reviewStatus": {
                                 "enum": [
                                   "pending",
@@ -9186,6 +9275,9 @@
                     "nullable": true,
                     "type": "string"
                   },
+                  "budgetReserved": {
+                    "type": "boolean"
+                  },
                   "budgetUsd": {
                     "type": "number"
                   },
@@ -9362,6 +9454,10 @@
                           "type": "string"
                         },
                         "rejectionReason": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "replacesCreativeId": {
                           "nullable": true,
                           "type": "string"
                         },
@@ -11083,6 +11179,10 @@
                           "nullable": true,
                           "type": "string"
                         },
+                        "replacesCreativeId": {
+                          "nullable": true,
+                          "type": "string"
+                        },
                         "reviewClock": {
                           "additionalProperties": true,
                           "nullable": true,
@@ -11381,6 +11481,10 @@
                                     "type": "string"
                                   },
                                   "rejectionReason": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "replacesCreativeId": {
                                     "nullable": true,
                                     "type": "string"
                                   },
@@ -11769,6 +11873,9 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "budgetReserved": {
+                        "type": "boolean"
+                      },
                       "budgetUsd": {
                         "type": "number"
                       },
@@ -11945,6 +12052,10 @@
                               "type": "string"
                             },
                             "rejectionReason": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "replacesCreativeId": {
                               "nullable": true,
                               "type": "string"
                             },
@@ -12656,6 +12767,10 @@
                                     "nullable": true,
                                     "type": "string"
                                   },
+                                  "replacesCreativeId": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
                                   "reviewStatus": {
                                     "enum": [
                                       "pending",
@@ -13041,6 +13156,9 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "budgetReserved": {
+                        "type": "boolean"
+                      },
                       "budgetUsd": {
                         "type": "number"
                       },
@@ -13217,6 +13335,10 @@
                               "type": "string"
                             },
                             "rejectionReason": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "replacesCreativeId": {
                               "nullable": true,
                               "type": "string"
                             },
@@ -13724,6 +13846,10 @@
                                     "nullable": true,
                                     "type": "string"
                                   },
+                                  "replacesCreativeId": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
                                   "reviewStatus": {
                                     "enum": [
                                       "pending",
@@ -14109,6 +14235,9 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "budgetReserved": {
+                        "type": "boolean"
+                      },
                       "budgetUsd": {
                         "type": "number"
                       },
@@ -14285,6 +14414,10 @@
                               "type": "string"
                             },
                             "rejectionReason": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "replacesCreativeId": {
                               "nullable": true,
                               "type": "string"
                             },
@@ -14707,6 +14840,10 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "replacesCreativeId": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "reviewStatus": {
                         "enum": [
                           "pending",
@@ -14937,6 +15074,10 @@
                                     "type": "string"
                                   },
                                   "rejectionReason": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "replacesCreativeId": {
                                     "nullable": true,
                                     "type": "string"
                                   },
@@ -15325,6 +15466,9 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "budgetReserved": {
+                        "type": "boolean"
+                      },
                       "budgetUsd": {
                         "type": "number"
                       },
@@ -15501,6 +15645,10 @@
                               "type": "string"
                             },
                             "rejectionReason": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "replacesCreativeId": {
                               "nullable": true,
                               "type": "string"
                             },
@@ -15963,6 +16111,10 @@
                               "type": "string"
                             },
                             "rejectionReason": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "replacesCreativeId": {
                               "nullable": true,
                               "type": "string"
                             },
@@ -16491,6 +16643,10 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "replacesCreativeId": {
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "reviewStatus": {
                         "enum": [
                           "pending",
@@ -16712,6 +16868,10 @@
                                         "type": "string"
                                       },
                                       "rejectionReason": {
+                                        "nullable": true,
+                                        "type": "string"
+                                      },
+                                      "replacesCreativeId": {
                                         "nullable": true,
                                         "type": "string"
                                       },
@@ -17100,6 +17260,9 @@
                             "nullable": true,
                             "type": "string"
                           },
+                          "budgetReserved": {
+                            "type": "boolean"
+                          },
                           "budgetUsd": {
                             "type": "number"
                           },
@@ -17276,6 +17439,10 @@
                                   "type": "string"
                                 },
                                 "rejectionReason": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "replacesCreativeId": {
                                   "nullable": true,
                                   "type": "string"
                                 },
@@ -17798,6 +17965,10 @@
                                     "nullable": true,
                                     "type": "string"
                                   },
+                                  "replacesCreativeId": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
                                   "reviewStatus": {
                                     "enum": [
                                       "pending",
@@ -18183,6 +18354,9 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "budgetReserved": {
+                        "type": "boolean"
+                      },
                       "budgetUsd": {
                         "type": "number"
                       },
@@ -18359,6 +18533,10 @@
                               "type": "string"
                             },
                             "rejectionReason": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "replacesCreativeId": {
                               "nullable": true,
                               "type": "string"
                             },
@@ -18798,6 +18976,10 @@
                                         "nullable": true,
                                         "type": "string"
                                       },
+                                      "replacesCreativeId": {
+                                        "nullable": true,
+                                        "type": "string"
+                                      },
                                       "reviewStatus": {
                                         "enum": [
                                           "pending",
@@ -19183,6 +19365,9 @@
                             "nullable": true,
                             "type": "string"
                           },
+                          "budgetReserved": {
+                            "type": "boolean"
+                          },
                           "budgetUsd": {
                             "type": "number"
                           },
@@ -19359,6 +19544,10 @@
                                   "type": "string"
                                 },
                                 "rejectionReason": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "replacesCreativeId": {
                                   "nullable": true,
                                   "type": "string"
                                 },
@@ -19782,6 +19971,10 @@
                               "nullable": true,
                               "type": "string"
                             },
+                            "replacesCreativeId": {
+                              "nullable": true,
+                              "type": "string"
+                            },
                             "reviewStatus": {
                               "enum": [
                                 "pending",
@@ -19934,6 +20127,10 @@
                                     "type": "string"
                                   },
                                   "rejectionReason": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "replacesCreativeId": {
                                     "nullable": true,
                                     "type": "string"
                                   },
