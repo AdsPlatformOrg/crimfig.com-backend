@@ -12,6 +12,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { resolve } from 'path';
 import * as schema from '@crimfig/database/schema';
 import { ModerationService } from '../../../api/ads-api/src/modules/moderation/moderation.service';
+import { SubmissionReviewService } from '../../../api/ads-api/src/modules/moderation/submission-review.service';
 import { ModerationController } from '../../../api/ads-api/src/modules/moderation/moderation.controller';
 import { AdsAccessGuard } from '../../../api/ads-api/src/modules/security/ads-access.guard';
 import { AdsStaffGrants } from '../../../api/ads-api/src/modules/security/ads-staff-grants';
@@ -20,7 +21,7 @@ import { CampaignsService } from '../../../api/ads-api/src/modules/campaigns/cam
 import { CampaignsController } from '../../../api/ads-api/src/modules/campaigns/campaigns.controller';
 let campaignService: CampaignsService;
 let service:ModerationService;
-@Module({controllers:[ModerationController,CampaignsController],providers:[{provide:CampaignsService,useFactory:()=>campaignService},{provide:ModerationService,useFactory:()=>service}]})class LocalModule{}
+@Module({controllers:[ModerationController,CampaignsController],providers:[{provide:CampaignsService,useFactory:()=>campaignService},{provide:ModerationService,useFactory:()=>service},{provide:SubmissionReviewService,useValue:{}}]})class LocalModule{}
 const run=process.env.PLAN0009_PG_URL?describe:describe.skip;
 run('PLAN0077 real local HTTP + PostgreSQL moderation (no Redis/provider boundary)',()=>{
  let pool:Pool,db:any,app:any,origin:string,owner:string,reviewer:string,manager:string,outsider:string,ids:any;

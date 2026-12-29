@@ -16,11 +16,12 @@ import {
   adsModerationClaims,
   adsModerationClaimEvents,
   adsPlacements,
+  queueSecurityEmail,
 } from '@crimfig/database/schema';
 import { eq, desc, and, ne, sql } from 'drizzle-orm';
 import { CampaignWorkflow, controlRequired, fingerprint, uuidPattern, type ReviewControl } from '../campaigns/campaign-workflow';
 import { pendingModerationWork, queueMembership, queueClock, queueSubmission, matchesReviewSubmission, elapsedSeconds } from './moderation-reporting';
-import { reviewOptions, knownReviewReason } from './review-policy';
+import { reviewOptions, knownReviewReason, advertiserReason } from './review-policy';
 import { AdsStaffGrants } from '../security/ads-staff-grants';
 
 export interface ReviewDecisionParams extends ReviewControl {
@@ -32,6 +33,11 @@ export interface ReviewDecisionParams extends ReviewControl {
   reviewerId: string;
   overrideReason?: string;
 }
+
+export type ReviewTransaction = Parameters<Parameters<NodePgDatabase<typeof schema>['transaction']>[0]>[0];
+
+/** Several decisions in one transaction that already holds the campaign lock. Reads that cannot change are made once. */
+export interface SharedReview { tx: ReviewTransaction; roles: string[]; content?: any }
 
 export interface ClaimParams extends ReviewControl {stage:'reviewer'|'manager';claimId?:string;reason?:string;}
 
@@ -423,14 +429,16 @@ export class ModerationService {
    * - No campaign approved with 0 approved stacks.
    * - Dual-reviewer approval required (Review 1 and Review 2).
    * - Auto-live (status = 'active') upon Review 2 campaign approval.
-   * - Platform Admin can act as Reviewer 1 and Reviewer 2 sequentially (not in one skip).
+   * - Platform Admin can act as Reviewer 1 and Reviewer 2. Both decisions are always recorded.
+   * Pass `shared` to decide several items in one transaction.
    */
-  private async decide(
+  async decide(
     campaignId: string,
     targetType: 'creative' | 'stack' | 'campaign',
     targetId: string,
     stage: 'primary' | 'manager' | 'override',
     params: ReviewDecisionParams,
+    shared?: SharedReview,
   ) {
     controlRequired(params);
     if (!params.submissionId || !uuidPattern.test(params.submissionId)) {
@@ -451,15 +459,15 @@ export class ModerationService {
       throw new BadRequestException('Review text is too long.');
     }
 
-    const actorRoles = await this.staffGrants.rolesFor(params.reviewerId);
+    const actorRoles: string[] = shared?.roles ?? await this.staffGrants.rolesFor(params.reviewerId);
     const permitted = stage === 'override' ? actorRoles.includes('super_admin') :
       actorRoles.some(role => role === 'super_admin' || role === 'ads_admin' || role === (stage === 'primary' ? 'ads_reviewer' : 'ads_manager'));
     if (!permitted) throw new ForbiddenException('Your Ads staff role cannot perform this review.');
-        const hash = fingerprint({ stage, targetType, targetId, ...params });
+    const hash = fingerprint({ stage, targetType, targetId, ...params });
 
-    return this.db.transaction(async (tx) => {
+    const work = async (tx: ReviewTransaction) => {
       const c = await this.workflow.lock(tx, campaignId);
-      const currentRoles = await this.staffGrants.rolesFor(params.reviewerId, tx);
+      const currentRoles: string[] = shared?.roles ?? await this.staffGrants.rolesFor(params.reviewerId, tx);
       if (!(stage === 'override' ? currentRoles.includes('super_admin') : currentRoles.some(role => role === 'super_admin' || role === 'ads_admin' || role === (stage === 'primary' ? 'ads_reviewer' : 'ads_manager')))) throw new ForbiddenException('Your staff permission changed before this review');
       if (c.advertiserId === params.reviewerId) {
         throw new BadRequestException('Owners cannot review their own campaigns.');
@@ -518,12 +526,12 @@ export class ModerationService {
 
       // Check Reviewer separation: Platform admin (super_admin / ads_admin) can approve as both Reviewer 1 and Reviewer 2,
       // but must do so in two separate review actions. Standard reviewers must be distinct persons.
-      const reviewerRoles = await this.staffGrants.rolesFor(params.reviewerId);
-      const isPlatformAdmin = reviewerRoles.includes('super_admin') || reviewerRoles.includes('ads_admin');
+      const isPlatformAdmin = currentRoles.includes('super_admin') || currentRoles.includes('ads_admin');
 
-      const before = await this.workflow.snapshot(tx, c);
+      const before = shared?.content ?? await this.workflow.snapshot(tx, c);
 
       let creativeResult: any = null;
+      let replaced = false;
       let stackResult: any = null;
 
       // 1. Creative Review
@@ -571,8 +579,9 @@ export class ModerationService {
             })
             .where(eq(adsCreatives.id, targetId))
             .returning();
-          creativeResult = nextStatus === 'approved' && crt.replacesCreativeId
-            ? await this.switchToReplacement(tx, updated, crt.replacesCreativeId) : updated;
+          replaced = nextStatus === 'approved' && !!crt.replacesCreativeId;
+          creativeResult = replaced
+            ? await this.switchToReplacement(tx, updated, crt.replacesCreativeId!) : updated;
         }
       }
 
@@ -720,7 +729,10 @@ export class ModerationService {
         })
         .returning();
 
-      const after = await this.workflow.snapshot(tx, updatedCampaign);
+      // A snapshot leaves out review states, so only a campaign decision or a replacement changes it.
+      const same = shared && targetType !== 'campaign' && !replaced;
+      const after = same ? before : await this.workflow.snapshot(tx, updatedCampaign);
+      if (shared) shared.content = after;
       await this.workflow.audit(
         tx,
         before,
@@ -752,7 +764,23 @@ export class ModerationService {
         result: output,
       });
 
+      if (targetType === 'campaign' && (params.decision === 'rejected' || stage !== 'primary')) {
+        await this.emailResult(tx, updatedCampaign, params, stage === 'override');
+      }
       return output;
+    };
+    return shared ? work(shared.tx) : this.db.transaction(work);
+  }
+
+  /** One email for each result of a submission, saved with the decision. It never carries internal notes or reason codes. */
+  private async emailResult(tx: ReviewTransaction, campaign: typeof adsCampaigns.$inferSelect, params: ReviewDecisionParams, override: boolean) {
+    const rejected = params.decision === 'rejected';
+    const ads = rejected ? [] : await tx.select({ state: adsCreatives.reviewStatus }).from(adsCreatives)
+      .where(and(eq(adsCreatives.campaignId, campaign.id), eq(adsCreatives.status, 'active')));
+    const reason = rejected && !override ? advertiserReason(params.reasonCode, params.advertiserNote) : '';
+    await queueSecurityEmail(tx, {
+      key: `campaign-result:${params.submissionId}:${params.decision}`, kind: rejected ? 'campaign_rejected' : 'campaign_approved', userId: campaign.advertiserId,
+      detail: { campaignId: campaign.id, title: campaign.title, ...(reason ? { reason } : {}), rejectedAds: ads.filter(ad => ad.state === 'rejected').length },
     });
   }
 
