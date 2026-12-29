@@ -172,6 +172,77 @@
         ],
         "type": "object"
       },
+      "AdsOperations_adminGetSlotEmbedResponse": {
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "adsPublicUrl": {
+                    "type": "string"
+                  },
+                  "consentInstructions": {
+                    "type": "string"
+                  },
+                  "domain": {
+                    "type": "string"
+                  },
+                  "htmlSnippet": {
+                    "type": "string"
+                  },
+                  "nextJsSnippet": {
+                    "type": "string"
+                  },
+                  "ownershipVerified": {
+                    "type": "boolean"
+                  },
+                  "retired": {
+                    "type": "boolean"
+                  },
+                  "sdkSnippet": {
+                    "type": "string"
+                  },
+                  "slotId": {
+                    "type": "string"
+                  },
+                  "slotSnippet": {
+                    "type": "string"
+                  },
+                  "slotTagId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "slotId",
+                  "slotTagId",
+                  "domain",
+                  "ownershipVerified",
+                  "retired",
+                  "adsPublicUrl",
+                  "htmlSnippet",
+                  "sdkSnippet",
+                  "slotSnippet",
+                  "nextJsSnippet",
+                  "consentInstructions"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "success"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ],
+        "type": "object"
+      },
       "AdsOperations_adminGetWebsiteResponse": {
         "properties": {
           "data": {
@@ -27059,6 +27130,146 @@
           "ads_admin",
           "super_admin",
           "ads_reviewer"
+        ]
+      }
+    },
+    "/api/v1/admin/ads/slots/{id}/embed": {
+      "get": {
+        "operationId": "AdsOperations_adminGetSlotEmbed",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsOperations_adminGetSlotEmbedResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Ads Operations"
+        ],
+        "x-ads-roles": [
+          "ads_admin",
+          "super_admin"
         ]
       }
     },

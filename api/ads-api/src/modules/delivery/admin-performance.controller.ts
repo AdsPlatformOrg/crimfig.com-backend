@@ -173,12 +173,32 @@ export class AdminPerformanceController {
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   }
 
+  /** The website and owner a slot belongs to now, whatever the link asked for. */
+  private async subjects(tx: any, q: Record<string, string>, slotScope: boolean) {
+    const fields: Record<string, { table: string; columns: any }> = {
+      slotId: { table: "adstation_slots", columns: sql`id,name AS label,slot_tag_id AS "slotTagId",format,lifecycle_status AS "lifecycleStatus",installation_status AS "installationStatus",installation_checked_at AS "installationCheckedAt",is_active AS "isActive",website_id AS "websiteId",promoter_id AS "promoterId",slot_type AS "slotType",width,height,responsive,allowed_preset_ids AS "allowedPresetIds",manual_review_status AS "manualReviewStatus",review_reason AS "reviewReason",retired_at AS "retiredAt"` },
+      websiteId: { table: "ads_promoter_websites", columns: sql`id,domain AS label,verification_status AS "verificationStatus",policy_status AS "policyStatus",verification_expires_at AS "verificationExpiresAt",is_active AS "isActive",is_suspended AS "isSuspended",promoter_id AS "promoterId"` },
+      promoterId: { table: "ads_promoters", columns: sql`id,id::text AS label,display_name AS name,(SELECT email FROM users WHERE users.id=user_id) AS email` },
+      creativeId: { table: "ads_house_creatives", columns: sql`id,title AS label,version,is_archived AS "isArchived"` },
+    };
+    let subject: any = null;
+    for (const [key, { table, columns }] of Object.entries(fields)) {
+      const id = slotScope && subject?.slotId && (key === "websiteId" || key === "promoterId") ? subject.slotId[key] : q[key];
+      if (!id) continue;
+      const found = await tx.execute(sql`SELECT ${columns} FROM ${sql.raw(table)} WHERE id=${id}::uuid LIMIT 1`);
+      if (!found.rows.length) throw new NotFoundException("Reporting object not found");
+      subject = { ...subject, [key]: found.rows[0] };
+    }
+    return subject;
+  }
+
   /** Cohort report: select issued serves in [from,to), count their events before to. */
   async report(
     kind: "creatives" | "websites" | "slots" | "promoters",
     q: Record<string, string>,
     id?: string,
     houseOnly = false,
+    slotScope = false,
   ) {
     const window = performanceWindow(q);
     const filter = sql`AND (${q.websiteId || null}::uuid IS NULL OR s.website_id=${q.websiteId || null}::uuid)
@@ -222,12 +242,21 @@ export class AdminPerformanceController {
         bool_or(type='click') AS clicked, max(created_at) AS last_event, max(created_at) FILTER(WHERE type='render') AS last_render
       FROM ads_interactions WHERE created_at >= ${window.from}::timestamptz AND created_at < ${window.to}::timestamptz
       GROUP BY serve_id
-    ), cohort AS (
-      SELECT s.*, e.rendered, e.impressed, e.viewable, e.measurable, e.clicked, e.last_event, e.last_render FROM ads_serves s
+    ), served AS (
+      SELECT s.id, s.id AS issued_id, s.served_at, s.inventory_class, s.website_id, s.slot_id, s.promoter_id, s.house_creative_id, s.creative_id, s.campaign_id, NULL::uuid AS direct_campaign_id, e.rendered, e.impressed, e.viewable, e.measurable, e.clicked, e.last_event, e.last_render FROM ads_serves s
       LEFT JOIN events e ON e.serve_id=s.id
       WHERE s.served_at >= ${window.from}::timestamptz AND s.served_at < ${window.to}::timestamptz ${filter}
-    )`;
-    const aggregate = sql`count(s.id)::int AS serves, count(s.id) FILTER(WHERE s.rendered)::int AS renders,
+    ), sponsor AS (${slotScope && !q.creativeId && (!q.inventory || q.inventory === "direct") ? sql`
+      SELECT (array_agg(a.id))[1] AS id, NULL::uuid AS issued_id, min(a.created_at) AS served_at, 'direct'::varchar AS inventory_class, NULL::uuid AS website_id, a.slot_id, NULL::uuid AS promoter_id,
+        NULL::uuid AS house_creative_id, NULL::uuid AS creative_id, NULL::uuid AS campaign_id, a.direct_campaign_id, NULL::boolean AS rendered,
+        bool_or(a.event_type IN ('impression', 'viewable_impression')) AS impressed, bool_or(a.event_type='viewable_impression') AS viewable, true AS measurable,
+        bool_or(a.event_type='click') AS clicked, max(a.created_at) AS last_event, NULL::timestamptz AS last_render
+      FROM adstation_ad_events a WHERE a.slot_id=${q.slotId}::uuid AND a.idempotency_key LIKE 'direct:%'
+        AND a.created_at >= ${window.from}::timestamptz AND a.created_at < ${window.to}::timestamptz
+      GROUP BY a.slot_id, a.direct_campaign_id, split_part(a.idempotency_key, ':', 2)` : sql`SELECT * FROM served WHERE false`}
+    ), cohort AS (SELECT * FROM served UNION ALL SELECT * FROM sponsor)`;
+    // Sponsor ads record views and clicks, not serves, so they have no issued_id.
+    const aggregate = sql`count(s.issued_id)::int AS serves, count(s.id) FILTER(WHERE s.rendered)::int AS renders,
       count(s.id) FILTER(WHERE s.impressed)::int AS impressions, count(s.id) FILTER(WHERE s.measurable)::int AS measurable,
       count(s.id) FILTER(WHERE s.viewable AND s.measurable)::int AS viewable,
       count(s.id) FILTER(WHERE s.clicked)::int AS clicks, count(s.id) FILTER(WHERE s.clicked AND s.impressed)::int AS "impressionClicks",
@@ -235,37 +264,21 @@ export class AdminPerformanceController {
     return this.db.transaction(
       async (tx: any) => {
         await tx.execute(sql`SET LOCAL statement_timeout='8s'`);
-        let subject: any = null;
-        for (const [key, objectTable] of Object.entries({
-          websiteId: "ads_promoter_websites",
-          slotId: "adstation_slots",
-          promoterId: "ads_promoters",
-          creativeId: "ads_house_creatives",
-        })) {
-          if (q[key]) {
-            const fields =
-              key === "websiteId"
-                ? sql`id,domain AS label,verification_status AS "verificationStatus",policy_status AS "policyStatus",verification_expires_at AS "verificationExpiresAt",is_active AS "isActive",is_suspended AS "isSuspended",promoter_id AS "promoterId"`
-                : key === "slotId"
-                  ? sql`id,name AS label,slot_tag_id AS "slotTagId",format,lifecycle_status AS "lifecycleStatus",installation_status AS "installationStatus",installation_checked_at AS "installationCheckedAt",is_active AS "isActive",website_id AS "websiteId",promoter_id AS "promoterId"`
-                  : key === "creativeId"
-                    ? sql`id,title AS label,version,is_archived AS "isArchived"`
-                    : sql`id,id::text AS label`;
-            const found = await tx.execute(
-              sql`SELECT ${fields} FROM ${sql.raw(objectTable)} WHERE id=${q[key]}::uuid LIMIT 1`,
-            );
-            if (!found.rows.length)
-              throw new NotFoundException("Reporting object not found");
-            subject = { ...subject, [key]: found.rows[0] };
-          }
-        }
+        const subject = await this.subjects(tx, q, slotScope);
         const summary = (
           await tx.execute(
             sql`${base} SELECT ${aggregate}, count(s.id) FILTER(WHERE s.house_creative_id IS NULL AND s.inventory_class='house')::int AS unattributed FROM cohort s`,
           )
         ).rows[0];
+        // One row for each ad that was shown on the slot: house, paid or sponsor.
+        const ads = sql`SELECT coalesce(s.house_creative_id, s.creative_id, s.direct_campaign_id) AS id, s.inventory_class AS "inventoryClass",
+          coalesce(nullif(h.title, ''), nullif(c.headline, ''), nullif(p.title, ''), nullif(d.campaign_title, '')) AS label,
+          s.campaign_id AS "campaignId", p.title AS "campaignTitle", ${aggregate}
+          FROM cohort s LEFT JOIN ads_house_creatives h ON h.id=s.house_creative_id LEFT JOIN ads_creatives c ON c.id=s.creative_id
+          LEFT JOIN ads_campaigns p ON p.id=s.campaign_id LEFT JOIN adstation_direct_campaigns d ON d.id=s.direct_campaign_id
+          GROUP BY 1, 2, 3, 4, 5`;
         const rows = (
-          await tx.execute(sql`${base} SELECT d.id, ${sql.raw(label)} AS label, ${extra} ${aggregate}
+          await tx.execute(slotScope ? sql`${base} ${ads} ORDER BY impressions DESC, serves DESC, 1 LIMIT ${window.limit} OFFSET ${(window.page - 1) * window.limit}` : sql`${base} SELECT d.id, ${sql.raw(label)} AS label, ${extra} ${aggregate}
         FROM ${sql.raw(table)} d LEFT JOIN cohort s ON s.${sql.raw(dimension)}=d.id
         WHERE (${id || null}::uuid IS NULL OR d.id=${id || null}::uuid)
         ${kind === "websites" && q.promoterId ? sql`AND d.promoter_id=${q.promoterId}::uuid` : sql``}
@@ -276,7 +289,7 @@ export class AdminPerformanceController {
         if (id && !rows.length)
           throw new NotFoundException("Reporting object not found");
         const total = (
-          await tx.execute(sql`SELECT count(*)::int AS total FROM ${sql.raw(table)} d
+          await tx.execute(slotScope ? sql`${base} SELECT count(*)::int AS total FROM (${ads}) shown` : sql`SELECT count(*)::int AS total FROM ${sql.raw(table)} d
         WHERE (${id || null}::uuid IS NULL OR d.id=${id || null}::uuid)
         ${kind === "websites" && q.promoterId ? sql`AND d.promoter_id=${q.promoterId}::uuid` : sql``}
         ${kind === "slots" && q.websiteId ? sql`AND d.website_id=${q.websiteId}::uuid` : sql``}
@@ -351,7 +364,7 @@ export class AdminPerformanceController {
     @Param("id", ParseUUIDPipe) id: string,
     @Query() q: Record<string, string>,
   ) {
-    return this.report("creatives", { ...q, slotId: id });
+    return this.report("creatives", { ...q, slotId: id }, undefined, false, true);
   }
   @Get("promoters/:id/analytics") promoter(
     @Param("id", ParseUUIDPipe) id: string,

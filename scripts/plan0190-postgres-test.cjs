@@ -1,5 +1,5 @@
 /* global require, process, console, __dirname */
-// Temporary local PostgreSQL built from the real migrations. Add --plan0191 for the money action tests, --plan0198 for live ad replacements, --plan0201 for the website review tests or --plan0203 for review reasons and finished campaigns. Never reads .env files or existing databases.
+// Temporary local PostgreSQL built from the real migrations. Add --plan0191 for the money action tests, --plan0198 for live ad replacements, --plan0201 for the website review tests, --plan0203 for review reasons and finished campaigns or --plan0207 for the admin ad slot page. Never reads .env files or existing databases.
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -7,7 +7,7 @@ const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const root = path.resolve(__dirname, '..');
 const bin = 'C:\\Program Files\\PostgreSQL\\17\\bin';
-const ports = { plan0190: '25453', plan0191: '25454', plan0198: '25455', plan0201: '25461', plan0203: '25456' };
+const ports = { plan0190: '25453', plan0191: '25454', plan0198: '25455', plan0201: '25461', plan0203: '25456', plan0207: '25467' };
 const plan = Object.keys(ports).find(name => process.argv.includes('--' + name)) || 'plan0190';
 const port = ports[plan];
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), `crimfig-${plan}-pg-`));

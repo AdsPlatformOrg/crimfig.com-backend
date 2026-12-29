@@ -2,7 +2,7 @@
   "service": "ads",
   "contractVersion": 1,
   "dialect": "3.0",
-  "sha256": "81174f6fe703adc1bce96aa1e2c1771a9db17566cd101599797ec457cf49bd2f",
+  "sha256": "952d112f6cb3967b7f742d2cc5e54a1834ac24b83cd95083f1ba283fbd309823",
   "operations": [
     "DELETE /api/v1/campaigns/{id}/ad-stacks/{stackId}",
     "DELETE /api/v1/campaigns/{id}/ad-stacks/{stackId}/live",
@@ -20,6 +20,7 @@
     "GET /api/v1/admin/ads/moderation/operations-summary",
     "GET /api/v1/admin/ads/moderation/queue",
     "GET /api/v1/admin/ads/paid-ads-status",
+    "GET /api/v1/admin/ads/slots/{id}/embed",
     "GET /api/v1/admin/ads/websites",
     "GET /api/v1/admin/ads/websites/{websiteId}",
     "GET /api/v1/adstation/admin/auction-decisions",
@@ -101,6 +102,6 @@
     "PUT /api/v1/campaigns/{id}/creatives/{creativeId}/submit-replacement",
     "PUT /api/v1/campaigns/{id}/status"
   ],
-  "sourceSha256": "a8942475ac902dc0c3f7948bb1e6b38f33af04b26389f529d0e2529828e743df",
+  "sourceSha256": "4adc9a8926dc8f781574a6b1980eba6fe24f90ed84b71f28939650d7a69269de",
   "generator": "openapi-typescript@7.13.0"
 }
