@@ -117,7 +117,10 @@ const responses: Record<string, Record<string, Schema>> = {
         bidUsdCents: nullable(num()), billingUnit: nullable(enumeration('eligible click', 'eligible viewable impression')),
         clearingBasis: nullable(enumeration('single_group_reserve', 'runner_up_with_floor')),
       })),
-    })), adminCheckSlotInstallation: json(), adminUpdateSlotLifecycle: json(), adminReviewDirectSlot: json(),
+    })), adminGetSlotEmbed: object({
+      slotId: str(), slotTagId: str(), domain: str(), ownershipVerified: bool(), retired: bool(), adsPublicUrl: str(),
+      htmlSnippet: str(), sdkSnippet: str(), slotSnippet: str(), nextJsSnippet: str(), consentInstructions: str(),
+    }), adminCheckSlotInstallation: json(), adminUpdateSlotLifecycle: json(), adminReviewDirectSlot: json(),
   },
   CampaignsController: {
     liveSettings: object(campaignProperties,['id','title','contentRevision']),
