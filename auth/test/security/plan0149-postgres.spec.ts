@@ -12,6 +12,7 @@ import * as schema from '@crimfig/database/schema';
 import { AdvertiserMilestonesService } from '../../../api/ads-api/src/modules/advertiser-milestones/advertiser-milestones.service';
 import { AdvertiserMilestonesController } from '../../../api/ads-api/src/modules/advertiser-milestones/advertiser-milestones.controller';
 import { ProgramControlsService } from '../../../api/ads-api/src/modules/advertiser-milestones/program-controls.service';
+import { ConfirmedControls } from './fixtures/confirmed-controls';
 import { AdsAccessGuard } from '../../../api/ads-api/src/modules/security/ads-access.guard';
 
 let service: AdvertiserMilestonesService;
@@ -58,9 +59,10 @@ run('PLAN0149 real PostgreSQL and HTTP recognition', () => {
     }
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0052_advertiser_recognition.sql'), 'utf8'));
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0053_plan0154_rewards_and_bonus_credit.sql'), 'utf8'));
+    await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0071_admin_action_confirmations.sql'), 'utf8'));
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0056_cfig_conversion_reserve.sql'), 'utf8'));
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0057_plan0155_rewards_accounting_invariants.sql'), 'utf8'));
-    controls = new ProgramControlsService(db);
+    controls = new ConfirmedControls(db);
     service = new AdvertiserMilestonesService(db, controls);
     app = await NestFactory.create(LocalModule, { logger: false });
     app.setGlobalPrefix('api/v1');

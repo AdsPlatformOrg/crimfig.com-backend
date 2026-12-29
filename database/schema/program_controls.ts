@@ -222,3 +222,14 @@ export const bonusPromoPromoterCarries = pgTable('bonus_promo_promoter_carries',
   carryMicrousd: bigint('carry_microusd', { mode: 'number' }).notNull().default(0),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** PLAN-0191. Written by the Auth API after an authenticator check and used once by the Ads API, in the money transaction. */
+export const adminActionConfirmations = pgTable('admin_action_confirmations', {
+  requestId: uuid('request_id').primaryKey(),
+  userId: uuid('user_id').notNull(),
+  kind: text('kind').notNull(),
+  digest: text('digest').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+});

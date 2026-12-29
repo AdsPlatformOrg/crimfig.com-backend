@@ -13,6 +13,7 @@ import { ApiTags } from "@nestjs/swagger";
 import {
   IsIn,
   IsISO8601,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -23,6 +24,12 @@ import {
 import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
 import { JwtAuthGuard } from "../../guards/jwt-auth.guard";
 import { PlatformAccessService } from "./platform-access.service";
+import { ActionConfirmationService } from "./action-confirmation.service";
+import {
+  MONEY_ACTION_KINDS,
+  type MoneyActionDetails,
+  type MoneyActionKind,
+} from "@crimfig/shared";
 class ProposalDto {
   @IsUUID() requestId!: string;
   @IsUUID() targetUserId!: string;
@@ -38,6 +45,12 @@ class DecisionDto {
   @IsIn(["approve", "reject"]) decision!: "approve" | "reject";
   @IsString() @Length(6, 6) code!: string;
 }
+class ActionConfirmationDto {
+  @IsUUID() requestId!: string;
+  @IsIn(MONEY_ACTION_KINDS) kind!: MoneyActionKind;
+  @IsObject() details!: MoneyActionDetails;
+  @IsString() @Length(6, 6) code!: string;
+}
 class MfaResetDecisionDto extends DecisionDto {
   @IsString() @MinLength(3) @MaxLength(500) reason!: string;
 }
@@ -45,7 +58,30 @@ class MfaResetDecisionDto extends DecisionDto {
 @Controller({ path: "auth/platform-access", version: "1" })
 @UseGuards(JwtAuthGuard, ThrottlerGuard)
 export class PlatformAccessController {
-  constructor(private readonly access: PlatformAccessService) {}
+  constructor(
+    private readonly access: PlatformAccessService,
+    private readonly confirmations: ActionConfirmationService,
+  ) {}
+  @Get("action-confirmations/status")
+  @Header("Cache-Control", "no-store")
+  async confirmationStatus(@Req() req: any) {
+    return {
+      status: "success",
+      data: await this.confirmations.status(req.user.sub),
+    };
+  }
+  @Post("action-confirmations")
+  @Header("Cache-Control", "no-store")
+  @Throttle({
+    short: { limit: 3, ttl: 60000 },
+    medium: { limit: 6, ttl: 60000 },
+  })
+  async confirmAction(@Req() req: any, @Body() body: ActionConfirmationDto) {
+    return {
+      status: "success",
+      data: await this.confirmations.confirm(req.user.sub, body),
+    };
+  }
   @Get()
   @Header("Cache-Control", "no-store")
   async overview(@Req() req: any) {

@@ -89,6 +89,10 @@ function locationsService(): LocationsService {
 }
 
 describe("PLAN-0035 ad stacks and geography", () => {
+  // Location sessions are signed with a key made from this secret. There is no built-in one.
+  const signInSecret = process.env.JWT_ACCESS_SECRET;
+  beforeAll(() => { process.env.JWT_ACCESS_SECRET = "plan0035-local-test-secret-value-32"; });
+  afterAll(() => { if (signInSecret === undefined) delete process.env.JWT_ACCESS_SECRET; else process.env.JWT_ACCESS_SECRET = signInSecret; });
   beforeEach(() => {
     process.env.GEO_TARGETING_ENABLED = "true";
   });

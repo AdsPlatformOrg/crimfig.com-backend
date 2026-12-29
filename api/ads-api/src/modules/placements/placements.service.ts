@@ -23,8 +23,6 @@ import * as crypto from "crypto";
 @Injectable()
 export class PlacementsService {
   private readonly logger = new Logger(PlacementsService.name);
-  private readonly hmacSecret =
-    process.env.HMAC_SECRET || "crimfig-ads-hmac-secret-key-2026";
 
   constructor(
     @Inject(DATABASE_TOKEN)
@@ -118,12 +116,8 @@ export class PlacementsService {
       throw new BadRequestException("Approved campaign creative not found");
     const creativeId = creative.id;
 
-    // 3. Generate secure placement token and HMAC signature
+    // 3. Generate an unguessable placement token
     const placementToken = crypto.randomBytes(32).toString("hex");
-    const linkSignature = crypto
-      .createHmac("sha256", this.hmacSecret)
-      .update(`${placementToken}:${params.promoterId}:${params.campaignId}`)
-      .digest("hex");
 
     // 4. Save placement
     const [placement] = await this.db
@@ -136,7 +130,6 @@ export class PlacementsService {
         appId: params.appId || null,
         placementToken,
         imageMaxBytes: params.imageMaxBytes ?? 250000,
-        linkSignature,
         status: "active",
       })
       .returning();

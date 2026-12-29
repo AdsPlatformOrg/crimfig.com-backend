@@ -10,6 +10,9 @@ function makeDb(responder: (sqlText: string, params: any[]) => any[]) {
   const writes: string[] = [];
   const execute = jest.fn(async (q: any) => {
     const { sql, params } = dialect.sqlToQuery(q);
+    // PLAN-0191: the administrator already confirmed this action, and moved nothing in the last 24 hours.
+    if (sql.includes('admin_action_confirmations')) return { rows: [{ request_id: 'confirmed' }] };
+    if (sql.includes('AS moved_cents')) return { rows: [{ moved_cents: 0 }] };
     if (/^(INSERT|UPDATE|DELETE)/i.test(sql.trim())) writes.push(sql);
     return { rows: responder(sql, params) };
   });
@@ -61,7 +64,7 @@ describe('PLAN-0154 Program Controls & Reserves — failure cases first', () => 
         enabled: true,
         reason: 'Attempt unlock',
         requestId: req1,
-      }),
+      }, true),
     ).rejects.toBeInstanceOf(ConflictException);
     expect(locked.writes).toEqual([]);
 
@@ -71,7 +74,7 @@ describe('PLAN-0154 Program Controls & Reserves — failure cases first', () => 
         enabled: true,
         reason: 'Unknown toggle',
         requestId: req1,
-      }),
+      }, true),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
