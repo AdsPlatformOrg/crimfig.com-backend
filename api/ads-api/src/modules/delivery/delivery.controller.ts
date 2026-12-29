@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Body, Param, Query, Req, Res, Header, HttpCode, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { DeliveryService } from './delivery.service';
+import { trustsEdgeGeography } from '../locations/geo-targeting';
 import { resolveClientIp, resolveClaimedIp } from './client-ip';
 import { Public } from '@crimfig/shared';
 import { APPROVED_IMAGE_PRESET_IDS } from '../uploads/image-ad-presets';
@@ -28,7 +29,7 @@ function extractClientIp(req: Request): string {
  * output. Without TRUST_PROXY_GEO=true, geo-targeted ads fail closed.
  */
 function trustedClientGeo(req: Request): { country?: string; region?: string; city?: string } | undefined {
-  if ((process.env.TRUST_PROXY_GEO || 'false').toLowerCase() !== 'true') return undefined;
+  if (!trustsEdgeGeography()) return undefined;
   const header = (value: string | undefined) => (value && value !== 'unknown' ? value : undefined);
   const countryHeader = (process.env.TRUSTED_GEO_COUNTRY_HEADER || 'cf-ipcountry').toLowerCase();
   const regionHeader = (process.env.TRUSTED_GEO_REGION_HEADER || 'cf-region-code').toLowerCase();
