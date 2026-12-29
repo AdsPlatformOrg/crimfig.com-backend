@@ -94,9 +94,29 @@ export class PlatformAccessService {
           sql`SELECT key,label,scopes FROM platform_roles ORDER BY label`,
         ),
       );
+      // The newest accounts to choose from, plus everyone the lists above name.
+      const named = [
+        ...new Set([
+          actor,
+          ...grants.map((row) => row.user_id),
+          ...requests.flatMap((row) => [
+            row.target_user_id,
+            row.requested_by,
+            row.approved_by,
+          ]),
+          ...audit.flatMap((row) => [
+            row.target_user_id,
+            row.actor_id,
+            row.approver_id,
+          ]),
+        ]),
+      ].filter(uuid);
       const accounts = rows(
         await tx.execute(
-          sql`SELECT id,email,status FROM users ORDER BY created_at DESC,id LIMIT 200`,
+          sql`SELECT u.id,u.email,u.status,COALESCE(NULLIF(TRIM(p.full_name),''),NULLIF(TRIM(p.display_name),'')) AS name FROM users u LEFT JOIN individual_profiles p ON p.user_id=u.id WHERE u.id IN (${sql.join(
+            named.map((id) => sql`${id}::uuid`),
+            sql`,`,
+          )}) OR u.id IN (SELECT id FROM users ORDER BY created_at DESC,id LIMIT 200) ORDER BY u.created_at DESC,u.id`,
         ),
       );
       return {
