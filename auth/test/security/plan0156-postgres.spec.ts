@@ -26,6 +26,7 @@ import { tap } from "rxjs";
 import * as schema from "@crimfig/database/schema";
 import { PlatformAccessService } from "../../src/modules/platform-access/platform-access.service";
 import { PlatformAccessController } from "../../src/modules/platform-access/platform-access.controller";
+import { ActionConfirmationService } from "../../src/modules/platform-access/action-confirmation.service";
 import { JwtStrategy } from "../../src/strategies/jwt.strategy";
 import { MfaService } from "../../src/modules/mfa/mfa.service";
 import { AdsStaffGrants } from "../../../api/ads-api/src/modules/security/ads-staff-grants";
@@ -45,6 +46,7 @@ let service: PlatformAccessService;
   providers: [
     JwtStrategy,
     { provide: ThrottlerGuard, useValue: { canActivate: () => true } },
+    { provide: ActionConfirmationService, useValue: {} },
     { provide: PlatformAccessService, useFactory: () => service },
   ],
 })
@@ -71,6 +73,9 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
     db = drizzle(pool, { schema });
     await pool.query(
       "CREATE TABLE users(id uuid PRIMARY KEY,status text NOT NULL,mfa_enabled boolean NOT NULL DEFAULT false,email text,created_at timestamptz DEFAULT now())",
+    );
+    await pool.query(
+      "CREATE TABLE individual_profiles(user_id uuid UNIQUE REFERENCES users(id),full_name text,display_name text)",
     );
     await pool.query(
       "CREATE TABLE mfa_devices(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid REFERENCES users(id),type text,nickname text,credential_id text UNIQUE,counter text DEFAULT '0',is_primary boolean DEFAULT false,is_verified boolean,revoked_at timestamptz,created_at timestamptz,last_used_at timestamptz,confirmed_at timestamptz,secret_or_public_key text)",
@@ -238,6 +243,40 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
     ]);
     expect(await new AuthStaffGrants(db).rolesFor(plain)).toEqual([]);
     expect(await new BillingStaffGrants(db).rolesFor(plain)).toEqual([]);
+  });
+  it("names the staff it lists, even when 200 newer accounts exist", async () => {
+    const actor = await user(true),
+      unnamed = await user(true);
+    await pool.query(
+      "UPDATE users SET created_at=now()-interval '9 years' WHERE id=ANY($1)",
+      [[actor, unnamed]],
+    );
+    await pool.query(
+      "INSERT INTO individual_profiles(user_id,full_name,display_name) VALUES($1,' ','Ada'),($2,NULL,NULL)",
+      [actor, unnamed],
+    );
+    const filler = (
+      await pool.query(
+        "INSERT INTO users(id,status,email) SELECT gen_random_uuid(),'ACTIVE',n||'@filler.test' FROM generate_series(1,205) n RETURNING id",
+      )
+    ).rows.map((row) => row.id);
+    try {
+      const response = await request(actor);
+      expect(response.status).toBe(200);
+      const { accounts } = ((await response.json()) as any).data;
+      expect(accounts.find((a: any) => a.id === actor)).toEqual({
+        id: actor,
+        email: actor + "@example.test",
+        status: "ACTIVE",
+        name: "Ada",
+      });
+      expect(accounts.find((a: any) => a.id === unnamed).name).toBeNull();
+      expect(
+        accounts.filter((a: any) => filler.includes(a.id)).length,
+      ).toBeLessThanOrEqual(200);
+    } finally {
+      await pool.query("DELETE FROM users WHERE id=ANY($1)", [filler]);
+    }
   });
   it("does not mutate a grant on proposal and rejects self-approval and altered proposal retry", async () => {
     const f = await fixture(),
