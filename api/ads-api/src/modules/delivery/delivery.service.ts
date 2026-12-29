@@ -11,7 +11,7 @@ import { assertEventReplay, assertInstanceBinding } from './interaction-binding'
 import { DeliveryDeadlineError, DELIVERY_RUNTIME, requireDeliveryTime, withinDeliveryBudget } from './delivery-budgets';
 import { EvidenceService } from './evidence.service';
 import { OpportunityClient, OpportunityConflictError, OpportunityHttpError } from '../billing/opportunity-client';
-import { adDigest, approvedAdPolicy, stableAdValue } from '@crimfig/shared';
+import { adDigest, AUCTION_RULES, paidAdsSwitchedOn, stableAdValue } from '@crimfig/shared';
 import { currentApproval } from '../campaigns/campaign-workflow';
 import { paidDeliveryReadiness } from './paid-delivery-policy';
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
@@ -1840,6 +1840,7 @@ export class DeliveryService {
     const requestId = crypto.randomUUID();
     const serverDeadline = Date.now() + DELIVERY_RUNTIME.serverMs;
     let canonicalSlot: any = null, canonicalWebsite: any = null, canonicalPromoter: any = null;
+    let paidReadiness: ReturnType<typeof paidDeliveryReadiness> | undefined;
     let directFallback: NonNullable<Awaited<ReturnType<DeliveryService['serveDirectAd']>>>['ad'] | undefined;
     try {
       const isSlotCatalog = token.startsWith('cf_slot_');
@@ -1988,7 +1989,7 @@ export class DeliveryService {
         }
 
         // Evaluate pre-auction gates explicitly (PLAN-0087)
-        const paidReadiness = paidDeliveryReadiness();
+        paidReadiness = paidDeliveryReadiness(await paidAdsSwitchedOn(this.db));
         let earlyFallbackReason: string | null = null;
         const earlyFallbackStage = 'supply_admission';
 
@@ -2002,7 +2003,7 @@ export class DeliveryService {
         } else if (canonicalWebsite.policyStatus === 'testing' || canonicalWebsite.policyStatus === 'pending_approval') {
           earlyFallbackReason = 'WEBSITE_POLICY_NOT_APPROVED';
         } else if (!paidReadiness.ready) {
-          earlyFallbackReason = 'PLATFORM_PAID_DELIVERY_DISABLED:' + String(paidReadiness.reason);
+          earlyFallbackReason = paidReadiness.reason;
         } else if (restricted) {
           earlyFallbackReason = 'TRAFFIC_CONTROL_RESTRICTION';
         } else if (riskAssessment.trafficRiskStatus !== 'normal') {
@@ -2036,7 +2037,7 @@ export class DeliveryService {
                 slotLifecycle: canonicalSlot.lifecycleStatus,
                 websitePolicy: canonicalWebsite.policyStatus,
                 paidReady: paidReadiness.ready,
-                paidReadinessReason: paidReadiness.reason ?? null,
+                paidReadinessReason: paidReadiness.reason,
                 trafficRestricted: restricted,
                 trafficRisk: riskAssessment.trafficRiskStatus,
                 consentState: requestHeaders?.consentState ?? 'unknown',
@@ -2057,7 +2058,8 @@ export class DeliveryService {
 
       // Legacy routes must obey the same release gate; a token cannot bypass the
       // missing distributed reservation authority by selecting a different path.
-      if (!paidDeliveryReadiness().ready) throw new ForbiddenException('Paid ad delivery is not available. Verified canonical slots can serve CrimFig default ads.');
+      paidReadiness ??= paidDeliveryReadiness(await paidAdsSwitchedOn(this.db));
+      if (!paidReadiness.ready) throw new ForbiddenException('Paid ad delivery is not available. Verified canonical slots can serve CrimFig default ads.');
 
       // 2. Legacy / Share-Link Placement lookup (`ads_placements.placementToken`)
       let placement: any = null;
@@ -2348,7 +2350,7 @@ export class DeliveryService {
       const deliveryEvaluation: DeliveryEvaluation = {
         device: resolvedDevice ?? null,
         deviceSource: clientGeo?.device ? 'request_context' : resolvedDevice ? 'user_agent' : 'unknown',
-        auctionPolicyVersion: approvedAdPolicy()?.version ?? null,
+        auctionPolicyVersion: AUCTION_RULES.version,
         counts: {
           discovered: formattedCandidates.length, targetingEligible: eligibleCandidates.length,
           creativeCompatible: compatibleCandidates.length, auctionEntered: compatibleCandidates.length, eligibleGroups: 0
@@ -2364,8 +2366,8 @@ export class DeliveryService {
         {
           slotHandle: requestedHandle,
           requestId,
-          policyVersion: approvedAdPolicy()?.version,
-          bidderGroupingMode: approvedAdPolicy()?.bidderGrouping,
+          policyVersion: AUCTION_RULES.version,
+          bidderGroupingMode: AUCTION_RULES.bidderGrouping,
           promoterAllowedCategories:
             allowedCategories && allowedCategories.length > 0
               ? allowedCategories
@@ -2534,7 +2536,7 @@ export class DeliveryService {
         const receipt = await this.opportunities.reserve({
           serveBefore: new Date(serverDeadline).toISOString(), opportunityId: requestId, campaignId: finalCampaignId, creativeId: finalCreativeId,
           submissionId: (winningCreative as any).currentSubmissionId, contentRevision: (winningCreative as any).contentRevision,
-          promoterId, websiteId: canonicalWebsite.id, slotId: canonicalSlot.id, policyVersion: approvedAdPolicy()!.version,
+          promoterId, websiteId: canonicalWebsite.id, slotId: canonicalSlot.id, policyVersion: AUCTION_RULES.version,
           priceNanos: billingPriceNanos.toString(), clearingPriceMicros, visitorKey: viewer, cpcVisitorKey, ipHash, selectedImageUrl: winningCreative.imageUrl ?? undefined,
           decision: stableAdValue({ ...auctionResult.decisionSnapshot, consentState: requestHeaders?.consentState ?? "unknown" })
         });
@@ -3409,8 +3411,7 @@ export class DeliveryService {
                   sql`UPDATE ads_campaigns
                       SET bonus_spent_cents = ${consumedCents},
                           remaining_budget_usd_cents = ${nextRemainingBudget},
-                          status = CASE WHEN ${fullyExhausted} AND status = 'active' THEN 'completed' ELSE status END,
-                          updated_at = now()
+                          status = CASE WHEN ${fullyExhausted} AND status = 'active' THEN 'completed' ELSE status END
                       WHERE id = ${bonusServeRecord.campaignId}::uuid`,
                 );
                 const reservedCents = Math.ceil(nextLiabilityMicroUsd / 10000);

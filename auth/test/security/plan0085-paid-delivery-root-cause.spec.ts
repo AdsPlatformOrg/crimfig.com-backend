@@ -155,7 +155,7 @@ describe('PLAN-0085: Paid Delivery Root-Cause Investigation & Real Gate Proof', 
           where: jest.fn(async () => []),
         })),
       })),
-      execute: jest.fn(async () => ({ rows: [] })),
+      execute: jest.fn(async (query: any) => JSON.stringify(query).includes('paid_ads') ? { rows: [{ enabled: true, is_locked_off: false }] } : { rows: [] }),
       transaction: jest.fn(async (cb: any) => {
         const tx: any = {
           execute: jest.fn(async () => ({ rows: [] })),
@@ -280,18 +280,15 @@ describe('PLAN-0085: Paid Delivery Root-Cause Investigation & Real Gate Proof', 
   });
 
   describe('Gate 3: Platform Paid Delivery Release Authority', () => {
-    it('PROVES ROOT CAUSE 3: missing ADS_PAID_SERVING_ENABLED or policy approval forces House serving', () => {
-      const emptyEnv = {
-        ADS_PAID_SERVING_ENABLED: 'false',
-      };
-      const readiness = paidDeliveryReadiness(emptyEnv);
+    it('PROVES ROOT CAUSE 3: a switched-off platform forces House serving', () => {
+      const readiness = paidDeliveryReadiness(false, {});
       expect(readiness.ready).toBe(false);
-      expect(readiness.reason).toBe('PAID_SERVING_DISABLED');
+      expect(readiness.reason).toBe('PAID_ADS_OFF');
 
       const diagnostics = slotDeliveryDiagnostics(
         { lifecycleStatus: 'active', isActive: true },
         { verificationStatus: 'verified', verificationExpiresAt: new Date(Date.now() + 86400000), policyStatus: 'approved' },
-        emptyEnv,
+        readiness.ready,
       );
       expect(diagnostics.blockers).toContain('PLATFORM_PAID_DELIVERY_UNAVAILABLE');
     });
@@ -302,23 +299,9 @@ describe('PLAN-0085: Paid Delivery Root-Cause Investigation & Real Gate Proof', 
 
     beforeEach(() => {
       Object.assign(process.env, {
-        ADS_PAID_SERVING_ENABLED: 'true',
-        ADS_PAID_RELEASE_ENABLED: 'true',
         INTERNAL_ECOSYSTEM_KEY: 'local-internal-key',
         BILLING_API_URL: 'http://localhost:3008',
         ADS_EVIDENCE_HASH_SECRET: 'test-evidence-secret-min-32-chars-2026',
-        ADS_AUCTION_POLICY_APPROVAL: JSON.stringify({
-          version: 'auction_v1',
-          approvedBy: 'JED',
-          approvedAt: '2026-11-03T00:00:00Z',
-          pricing: 'second_price',
-          bidderGrouping: 'advertiser',
-          floors: 'bid_and_clearing',
-          fractionalClosure: 'write_off_subcent',
-          pctrBasisPoints: 150,
-          eventWindowMs: 900000,
-          ingestionToleranceMs: 60000,
-        }),
       });
     });
 

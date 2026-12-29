@@ -41,7 +41,7 @@ const creative = object({ id: str(), campaignId: str(), adStackId: nullable(str(
   headline: nullable(str()), bodyText: nullable(str()), ctaText: nullable(str()), destinationUrl: str(),
   adFormat: format, mediaFormat: nullable(enumeration('image', 'gif', 'video')), imageUrl: nullable(str()), videoUrl: nullable(str()),
   posterUrl: nullable(str()), mediaAssetId: nullable(str()),sizePolicy:enumeration('legacy','dynamic','single','selected'),allowedPresetIds:nullable(str()), reviewStatus: enumeration('pending', 'pending_manager_approval', 'approved', 'rejected'),
-  rejectionReason: nullable(str()), imageSpecs: nullable(imageSpecs), status: str() }, ['id', 'campaignId', 'destinationUrl']);
+  rejectionReason: nullable(str()), replacesCreativeId: nullable(str()), imageSpecs: nullable(imageSpecs), status: str() }, ['id', 'campaignId', 'destinationUrl']);
 const stackSettings = optionalObject({ geoMode: enumeration('inherit', 'global', 'targeted'), locations: array(json()),
   targetDevices: array(str()), targetHours: array(num()), schedule: scheduleSchema });
 const stack = object({ id: str(), campaignId: str(), name: str(), position: num(), geoMode: str(),
@@ -49,7 +49,7 @@ const stack = object({ id: str(), campaignId: str(), name: str(), position: num(
   creatives: array(creative), settings: stackSettings, effectiveSettings: stackSettings }, ['id', 'campaignId', 'name']);
 const campaignProperties = { id: str(), advertiserId: str(), title: str(), description: nullable(str()), category: nullable(str()),
   contentRevision: {type:'integer'}, currentSubmissionId:nullable(str()),approvedSubmissionId:nullable(str()),approvedRevision:nullable({type:'integer'}),submissionIntentId:nullable(str()),submittedAt:nullable(str()),
-  submissionRequestId:nullable(str()),submissionState:nullable(str()),
+  submissionRequestId:nullable(str()),submissionState:nullable(str()),budgetReserved:bool(),
   capabilities:object({canEdit:bool(),canBeginEdit:bool(),canSubmit:bool(),canActivate:bool(),canPause:bool(),canTrash:bool(),blocker:nullable(str())}),
   format, status, moderationStatus, pricingModel: str(), pricingVersion: num(), budgetUsdCents: num(), remainingBudgetUsdCents: num(),
   dailyBudgetUsdCents: nullable(num()), hourlyPacingUsdCents: nullable(num()), costPerClickUsdCents: num(), costPerImpressionUsdCents: num(),
@@ -91,6 +91,7 @@ function responseModel(data: Schema, name: string, envelope = true): AnyConstruc
   return ContractResponse;
 }
 
+const paidAds = object({ ready: bool(), reasons: array(object({ code: str(), message: str() })), rulesVersion: str(), checkedAt: str() });
 const publisherSlot = object({ id: str(), websiteId: str(), slotTagId: str(), name: str(), slotType: enumeration('network','consideration','direct','hybrid') });
 const responses: Record<string, Record<string, Schema>> = {
   PublisherInventoryController: {
@@ -102,7 +103,9 @@ const responses: Record<string, Record<string, Schema>> = {
   AdsOperationsController: {
     suspendWebsite: json(), reinstateWebsite: json(), adminListWebsites: json(),
     adminGetWebsite: json(), retestOwnership: object({ isVerified: bool(), status: str(), errorMessage: nullable(str()) }), reviewWebsitePolicy: json(), listAuctionDecisions: json(),
+    paidAdsStatus: paidAds,
     getAuctionDecision: nullable(optionalObject({
+      paidAds,
       pricingBreakdown: nullable(object({
         reservationId: str(), reservationState: str(), reservedNanos: str(), reservationSettledAt: nullable(str()),
         pctrBasisPoints: nullable(str()), winnerScoreMicros: nullable(str()), secondPriceMicros: nullable(str()),
