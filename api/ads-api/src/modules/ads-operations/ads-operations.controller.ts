@@ -182,7 +182,7 @@ export class AdsOperationsController {
   async adminUpdateSlotLifecycle(
     @Param('id', ParseUUIDPipe) id: string,
     @Body('targetLifecycle') targetLifecycle: 'active' | 'testing' | 'paused' | 'suspended',
-    @Body('reason') reason: string,
+    @Body('reason') reason: string | undefined,
     @Req() req: any,
   ) {
     const result = await this.operations.adminUpdateSlotLifecycle(
@@ -201,7 +201,7 @@ export class AdsOperationsController {
   async adminReviewDirectSlot(
     @Param('id', ParseUUIDPipe) id: string,
     @Body('decision') decision: 'approved' | 'rejected',
-    @Body('reason') reason: string,
+    @Body('reason') reason: string | undefined,
     @Req() req: any,
   ) {
     const result = await this.operations.adminReviewDirectSlot(
