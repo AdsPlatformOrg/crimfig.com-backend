@@ -338,6 +338,59 @@ export class ModerationService {
     };
   }
 
+  /** Wording can change without a review, so staff see each approved ad beside its wording before the latest change. */
+  async approvedAds(campaignId: string) {
+    const [campaign] = await this.db.select({ contentRevision: adsCampaigns.contentRevision }).from(adsCampaigns).where(eq(adsCampaigns.id, campaignId)).limit(1);
+    if (!campaign) throw new NotFoundException('Campaign not found.');
+    const ads = await this.db.select().from(adsCreatives).where(and(eq(adsCreatives.campaignId, campaignId),
+      eq(adsCreatives.reviewStatus, 'approved'), ne(adsCreatives.status, 'archived'))).orderBy(adsCreatives.createdAt);
+    const { rows: changes } = await this.db.execute(sql`SELECT DISTINCT ON (item->>'id') item->>'id' AS id, item AS before, change.created_at AS "changedAt"
+      FROM ads_campaign_changes change
+      CROSS JOIN LATERAL jsonb_array_elements(change.before_snapshot->'creatives') item
+      JOIN LATERAL jsonb_array_elements(change.after_snapshot->'creatives') next ON next->>'id' = item->>'id'
+      WHERE change.campaign_id = ${campaignId} AND change.action = 'live_creative_content'
+        AND (item->'headline', item->'bodyText', item->'ctaText') IS DISTINCT FROM (next->'headline', next->'bodyText', next->'ctaText')
+      ORDER BY item->>'id', change.created_at DESC`);
+    return { contentRevision: campaign.contentRevision, reasons: reviewOptions().reasons, ads: ads.map(ad => {
+      const change: any = changes.find((row: any) => row.id === ad.id);
+      return { id: ad.id, headline: ad.headline, bodyText: ad.bodyText, ctaText: ad.ctaText, destinationUrl: ad.destinationUrl, imageUrl: ad.imageUrl, status: ad.status,
+        lastWordingChange: change ? { changedAt: new Date(change.changedAt).toISOString(), headline: change.before.headline ?? null, bodyText: change.before.bodyText ?? null, ctaText: change.before.ctaText ?? null } : null };
+    }) };
+  }
+
+  /** A stopped ad counts as rejected, so delivery and billing refuse it and its owner cannot resume it. */
+  async stopApprovedAd(id: string, actorId: string, params: { expectedRevision: number; requestId: string; reasonCode: string; internalNote?: string }) {
+    controlRequired(params);
+    if (!knownReviewReason(params.reasonCode)) throw new BadRequestException('Choose a listed reason.');
+    const [found] = await this.db.select({ campaignId: adsCreatives.campaignId }).from(adsCreatives).where(eq(adsCreatives.id, id)).limit(1);
+    if (!found) throw new NotFoundException('Ad not found.');
+    const hash = fingerprint({ action: 'stop_ad', id, ...params });
+    return this.db.transaction(async tx => {
+      const c = await this.workflow.lock(tx, found.campaignId);
+      const roles = await this.staffGrants.rolesFor(actorId, tx);
+      if (!roles.some(role => ['ads_reviewer','ads_manager','ads_admin','super_admin'].includes(role))) throw new ForbiddenException('Your Ads staff role cannot stop an ad.');
+      if (c.advertiserId === actorId) throw new BadRequestException('Owners cannot review their own campaigns.');
+      const [prior] = await tx.select().from(adsCampaignMutations).where(and(eq(adsCampaignMutations.campaignId, c.id),
+        eq(adsCampaignMutations.actorId, actorId), eq(adsCampaignMutations.requestId, params.requestId))).limit(1);
+      if (prior) {
+        if (prior.purgedAt || prior.fingerprint !== hash) throw new ConflictException('This request changed. Reload before trying again.');
+        return prior.result;
+      }
+      if (c.contentRevision !== params.expectedRevision) throw new ConflictException('This campaign changed. Reload before stopping an ad.');
+      const before = await this.workflow.snapshot(tx, c);
+      const [creative] = await tx.update(adsCreatives).set({ reviewStatus: 'rejected', rejectionReason: params.reasonCode, reviewedAt: new Date(), updatedAt: new Date() })
+        .where(and(eq(adsCreatives.id, id), eq(adsCreatives.reviewStatus, 'approved'), ne(adsCreatives.status, 'archived'))).returning();
+      if (!creative) throw new ConflictException('Only an approved ad can be stopped.');
+      const [decision] = await tx.insert(adsModerationDecisions).values({ targetType: 'creative', targetId: id, reviewerId: actorId, decision: 'rejected',
+        reasonCode: params.reasonCode, internalNote: params.internalNote || null, submissionId: c.approvedSubmissionId, contentRevision: c.contentRevision,
+        stage: 'stopped', requestId: params.requestId }).returning();
+      await this.workflow.audit(tx, before, before, actorId, 'stop_ad', params.requestId, [`creative:${id}:reviewStatus`]);
+      const result = { creative, decision };
+      await tx.insert(adsCampaignMutations).values({ campaignId: c.id, actorId, requestId: params.requestId, action: 'stop_ad', fingerprint: hash, result });
+      return result;
+    });
+  }
+
   async changeAudit(id: string, offset = 0) {
     const rows = await this.db
       .select({
@@ -530,7 +583,7 @@ export class ModerationService {
           .from(adsCreativeStacks)
           .where(and(eq(adsCreativeStacks.id, targetId), eq(adsCreativeStacks.campaignId, campaignId), eq(adsCreativeStacks.archived, false)))
           .limit(1);
-        if (!stk) throw new NotFoundException('Ad Stack not found in this campaign.');
+        if (!stk) throw new NotFoundException('Ad group not found in this campaign.');
 
         // Invariant: An Ad Stack cannot be approved with zero approved ads
         if (params.decision === 'approved') {
@@ -542,12 +595,12 @@ export class ModerationService {
             ? ads.some((a) => a.reviewStatus === 'pending_manager_approval' || (a.reviewStatus as string) === 'approved')
             : ads.some((a) => (a.reviewStatus as string) === 'approved');
           if (!hasApprovedAd) {
-            throw new ConflictException('An Ad Stack cannot be approved with zero approved Ads. Approve ads in this stack first.');
+            throw new ConflictException('An ad group cannot be approved with zero approved ads. Approve ads in this ad group first.');
           }
         }
 
         if (stage === 'primary') {
-          if (stk.reviewStatus !== 'pending') throw new ConflictException('This stack is not pending Review 1.');
+          if (stk.reviewStatus !== 'pending') throw new ConflictException('This ad group is not pending Review 1.');
           const nextStatus = params.decision === 'approved' ? 'pending_manager_approval' : 'rejected';
           const [updated] = await tx
             .update(adsCreativeStacks)
@@ -563,10 +616,10 @@ export class ModerationService {
           stackResult = updated;
         } else if (stage === 'manager' || stage === 'override') {
           if (stk.reviewStatus !== 'pending_manager_approval' && stage !== 'override') {
-            throw new ConflictException('This stack is not awaiting Review 2 (Manager Approval).');
+            throw new ConflictException('This ad group is not awaiting Review 2 (Manager Approval).');
           }
           if (stage === 'manager' && stk.primaryReviewerId === params.reviewerId && !isPlatformAdmin) {
-            throw new BadRequestException('A different manager must perform Review 2 on this stack.');
+            throw new BadRequestException('A different manager must perform Review 2 on this ad group.');
           }
           const nextStatus = params.decision === 'approved' ? 'approved' : 'rejected';
           const [updated] = await tx
@@ -759,7 +812,7 @@ export class ModerationService {
 
   private async findStackAndDecide(id: string, stage: 'primary' | 'manager', params: ReviewDecisionParams) {
     const [stk] = await this.db.select({ campaignId: adsCreativeStacks.campaignId }).from(adsCreativeStacks).where(eq(adsCreativeStacks.id, id)).limit(1);
-    if (!stk) throw new NotFoundException('Ad Stack not found.');
+    if (!stk) throw new NotFoundException('Ad group not found.');
     return this.decide(stk.campaignId, 'stack', id, stage, params);
   }
 

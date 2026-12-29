@@ -89,10 +89,9 @@ export class CampaignWorkflow {
           await tx.update(adsCampaigns).set({ updatedAt }).where(eq(adsCampaigns.id,id));
           const creativeIds = after.creatives.filter((row:any) => row.status === 'active' &&
             !before.creatives.some((previous:any) => previous.id === row.id)).map((row:any) => row.id);
-          const stackIds = after.stacks.filter((row:any) => !row.archived &&
-            !before.stacks.some((previous:any) => previous.id === row.id)).map((row:any) => row.id);
-          if (creativeIds.length || stackIds.length) {
-            const snapshot = { ...after, scope: { creativeIds, stackIds } };
+          // A new stack needs no review of its own. Only its ads are reviewed.
+          if (creativeIds.length) {
+            const snapshot = { ...after, scope: { creativeIds, stackIds: [] } };
             await tx.insert(adsCampaignSubmissions).values({
               campaignId:id,actorId:owner,requestId:control.requestId,contentRevision:revision,
               fingerprint:hash,snapshot,snapshotHash:fingerprint(snapshot),state:'submitted',submittedAt:new Date(),

@@ -43,6 +43,13 @@ export class LiveCreativeStatusDto extends MutationDto {
   @IsIn(['active','paused','archived']) status: 'active' | 'paused' | 'archived';
   @IsOptional() @IsUUID() adStackId?: string;
 }
+export class LiveCreativeContentDto extends MutationDto {
+  @IsOptional() @IsString() @MaxLength(100) headline?: string;
+  @IsOptional() @IsString() @MaxLength(2000) bodyText?: string;
+  @IsOptional() @IsString() @MaxLength(50) ctaText?: string;
+  @IsOptional() @IsIn(['legacy','dynamic','single','selected']) sizePolicy?: 'legacy' | 'dynamic' | 'single' | 'selected';
+  @IsOptional() @IsArray() @ArrayMaxSize(9) @IsString({each:true}) allowedPresetIds?: string[];
+}
 export class BeginEditDto extends MutationDto { @IsOptional() @IsUUID() submissionId?:string; }
 export class SaveCampaignDto extends MutationDto {
   @IsOptional() @IsString() @MaxLength(255) title?:string;
@@ -343,6 +350,12 @@ export class CampaignsController {
   @Put(':id/creatives/:creativeId/submit-replacement')
   async liveCreativeReplacement(@Param('id',new ParseUUIDPipe()) id:string,@Param('creativeId',new ParseUUIDPipe()) creativeId:string,@Req() req:any,@Body() dto:ReplaceCreativeDto) {
     return {status:'success',data:await this.campaignsService.replaceLiveCreative(id,creativeId,req.user.sub,dto)};
+  }
+
+  @Patch(':id/creatives/:creativeId/live-content')
+  @ApiOperation({ summary: 'Change the wording, button text or sizes of an approved ad without a review' })
+  async liveCreativeContent(@Param('id',new ParseUUIDPipe()) id:string,@Param('creativeId',new ParseUUIDPipe()) creativeId:string,@Req() req:any,@Body() dto:LiveCreativeContentDto) {
+    return {status:'success',data:await this.campaignsService.updateLiveCreativeContent(id,creativeId,req.user.sub,dto)};
   }
 
   @Patch(':id/creatives/:creativeId/status')

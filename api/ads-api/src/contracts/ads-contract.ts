@@ -59,6 +59,7 @@ const campaignProperties = { id: str(), advertiserId: str(), title: str(), descr
   geoLocations: array(json()), startsAt: nullable(str()), endsAt: nullable(str()), createdAt: str(), updatedAt: str(),
   defaultStackId: str(), adStacks: array(stack), creatives: array(creative), formats: array(format),
   impressionsCount: num(), clicksCount: num(), hoversCount: num(), touchesCount: num(), rejectionReason: nullable(str()),
+  reviewFeedback: array(object({ targetType: enumeration('campaign', 'creative', 'stack'), targetId: str(), reasonCode: nullable(str()), advertiserNote: nullable(str()), decidedAt: str() })),
 };
 const campaign = object(campaignProperties, ['id', 'title', 'format', 'status', 'moderationStatus', 'budgetUsdCents', 'remainingBudgetUsdCents']);
 const asset = object({ assetId: str(), cdnUrl: nullable(str()), storageKey: str(), bytes: num(), mimeType: str(),
@@ -123,7 +124,7 @@ const responses: Record<string, Record<string, Schema>> = {
     liveSettings: object(campaignProperties,['id','title','contentRevision']),
     liveStackSettings: stack, liveCreateStack: stack,
     liveArchiveStack: object({ deleted: bool() }),
-    liveCreativeAddition: creative, liveCreativeReplacement: creative, liveCreativeStatus: creative,
+    liveCreativeAddition: creative, liveCreativeReplacement: creative, liveCreativeStatus: creative, liveCreativeContent: creative,
     campaignPage:object({items:array(campaign),page:{type:'integer'},pageSize:{type:'integer'},total:{type:'integer'},counts:{type:'object',additionalProperties:{type:'integer'}}}),
     staffCampaignPage:object({items:array(object({
       id:str(),title:str(),advertiserId:str(),advertiserEmail:nullable(str()),status:str(),moderationStatus:str(),
@@ -163,6 +164,10 @@ const responses: Record<string, Record<string, Schema>> = {
     reviewReceipt:object({requestId:str(),result:object({targetType:str(),targetId:str(),campaign,decision,stage:str(),nextStage:str(),live:bool()})}),
     submissionDetail:object({campaign:object(campaignProperties,campaign.required),submissionId:str(),contentRevision:{type:'integer'},snapshot:object({campaign:object(campaignProperties,campaign.required),stacks:array(stack),creatives:array(creative),targets:array(json())})}),
     changeAudit:array(object({id:str(),actorId:str(),action:str(),requestId:str(),priorRevision:{type:'integer'},contentRevision:{type:'integer'},previousSubmissionId:nullable(str()),submissionId:nullable(str()),beforeHash:str(),afterHash:str(),changedFields:array(str()),entityIds:array(str()),createdAt:str()})),
+    approvedAds: object({ contentRevision: { type: 'integer' }, reasons: array(object({ code: str(), label: str() })), ads: array(object({
+      id: str(), headline: nullable(str()), bodyText: nullable(str()), ctaText: nullable(str()), destinationUrl: str(), imageUrl: nullable(str()), status: str(),
+      lastWordingChange: nullable(object({ changedAt: str(), headline: nullable(str()), bodyText: nullable(str()), ctaText: nullable(str()) })) })) }),
+    stopApprovedAd: object({ creative, decision }),
     reviewCreative: object({ creative, decision }),
     primaryReviewCreative: creativeReviewResult,
     managerApprovalCreative: creativeReviewResult,
