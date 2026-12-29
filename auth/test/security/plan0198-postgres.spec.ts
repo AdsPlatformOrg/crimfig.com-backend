@@ -193,4 +193,91 @@ run('PLAN-0198 live ad replacements on PostgreSQL', () => {
     await pool.query('select pg_sleep(0.01)');
     expect((await settlement.settle(f.campaign.id, randomUUID(), new Date())).billedUsdCents).toBe(0);
   });
+
+  const content = async (f: any, input: any, id = f.old.id, owner = f.owner) =>
+    campaigns.updateLiveCreativeContent(f.campaign.id, id, owner, { ...await f.control(), ...input });
+  const stop = (id: string, actor = manager, extra: any = {}) =>
+    moderation.stopApprovedAd(id, actor, { expectedRevision: 1, requestId: randomUUID(), reasonCode: 'MISLEADING', ...extra });
+
+  test('wording goes live at once without a review, and staff see what it said before', async () => {
+    const f = await fixture(), both = [f.old.id, f.other.id].sort();
+    await content(f, { headline: ' First ', ctaText: 'Shop now' });
+    expect(await f.get(f.old.id)).toMatchObject({ headline: 'First', ctaText: 'Shop now', reviewStatus: 'approved', status: 'active', destinationUrl: 'https://old.example.test/' });
+    await content(f, { headline: 'Second', ctaText: '' });
+    await content(f, { sizePolicy: 'dynamic' });
+    expect(await f.get(f.old.id)).toMatchObject({ headline: 'Second', ctaText: null, sizePolicy: 'dynamic' });
+    expect(await f.running()).toEqual(both);
+    expect((await pool.query('select count(*)::int n from ads_campaign_submissions where campaign_id=$1', [f.campaign.id])).rows[0].n).toBe(1);
+    const staff = await moderation.approvedAds(f.campaign.id);
+    expect(staff.ads.find(ad => ad.id === f.old.id)).toMatchObject({ headline: 'Second', lastWordingChange: { headline: 'First', ctaText: 'Shop now' } });
+    expect(staff.ads.find(ad => ad.id === f.other.id)!.lastWordingChange).toBeNull();
+  });
+
+  test('live wording refuses links, images, wrong sizes, other owners and unapproved ads, and a repeat changes nothing', async () => {
+    const f = await fixture(), stranger = await user(), before = await f.get(f.old.id);
+    for (const input of [{ destinationUrl: 'https://bad.example.test/' }, { headline: 'x', mediaAssetId: randomUUID() }, {}])
+      await expect(content(f, input)).rejects.toThrow('without a review');
+    await expect(content(f, { sizePolicy: 'selected', allowedPresetIds: ['728x90'] })).rejects.toThrow();
+    await expect(content(f, { headline: 'x' }, f.old.id, stranger)).rejects.toThrow('not found');
+    const waiting = await f.replace();
+    await expect(content(f, { headline: 'x' }, waiting.id)).rejects.toThrow('approved ad');
+    expect(await f.get(f.old.id)).toEqual(before);
+    const body = { ...await f.control(), headline: 'Once' };
+    const first = await campaigns.updateLiveCreativeContent(f.campaign.id, f.old.id, f.owner, body);
+    const again = await campaigns.updateLiveCreativeContent(f.campaign.id, f.old.id, f.owner, body);
+    expect(again.updatedAt).toEqual(JSON.parse(JSON.stringify(first.updatedAt)));
+    expect((await pool.query("select count(*)::int n from ads_campaign_changes where campaign_id=$1 and action='live_creative_content'", [f.campaign.id])).rows[0].n).toBe(1);
+  });
+
+  test('a new stack needs no review, but an ad added to it does', async () => {
+    const f = await fixture();
+    const stack = await campaigns.createStack(f.campaign.id, f.owner, 'Sale', await f.control(), true);
+    expect(stack.reviewStatus).toBe('approved');
+    expect((await pool.query('select count(*)::int n from ads_campaign_submissions where campaign_id=$1', [f.campaign.id])).rows[0].n).toBe(1);
+    const asset = await image(f.owner);
+    const added = await campaigns.addCreative(f.campaign.id, f.owner, { adStackId: stack.id, adType: 'image', adFormat: 'card', mediaAssetId: asset.id, destinationUrl: 'https://sale.example.test/' } as any, await f.control(), true);
+    expect(await f.running()).not.toContain(added.id);
+    await f.decide(added.id, 'primary', 'approved');
+    await f.decide(added.id, 'manager', 'approved');
+    expect(await f.running()).toContain(added.id);
+    await f.setStatus(added.id, 'paused');
+    await f.setStatus(f.other.id, 'active', stack.id);
+    expect(await f.get(f.other.id)).toMatchObject({ adStackId: stack.id });
+  });
+
+  test('an ad in a stack that was still waiting for its old review can be paused', async () => {
+    const f = await fixture();
+    await pool.query("update ads_creative_stacks set review_status='pending' where campaign_id=$1", [f.campaign.id]);
+    await f.setStatus(f.old.id, 'paused');
+    expect(await f.running()).toEqual([f.other.id]);
+    await expect(f.setStatus(f.old.id, 'active', f.stacks[1].id)).rejects.toThrow('approved active stack');
+  });
+
+  test('staff can stop an approved ad, and only a reviewed replacement brings it back', async () => {
+    const f = await fixture(), waiting = await f.replace(), stranger = await user();
+    await expect(stop(f.old.id, stranger)).rejects.toThrow('staff role');
+    await expect(stop(f.old.id, manager, { reasonCode: 'NOPE' })).rejects.toThrow('listed reason');
+    const requestId = randomUUID();
+    await stop(f.old.id, manager, { requestId });
+    await stop(f.old.id, manager, { requestId });
+    expect((await pool.query("select count(*)::int n from ads_moderation_decisions where target_id=$1 and stage='stopped'", [f.old.id])).rows[0].n).toBe(1);
+    expect(await f.running()).toEqual([f.other.id]);
+    await expect(f.setStatus(f.old.id, 'active')).rejects.toThrow('approved creative');
+    await expect(content(f, { headline: 'x' })).rejects.toThrow('approved ad');
+    const next = await f.replace();
+    expect((await f.get(waiting.id)).status).toBe('archived');
+    expect(await f.running()).toEqual([f.other.id]);
+    await f.decide(next.id, 'primary', 'approved');
+    await f.decide(next.id, 'manager', 'approved');
+    expect(await f.running()).toEqual([next.id, f.other.id].sort());
+  });
+
+  test('a stop and a wording save at the same moment always end with the ad stopped', async () => {
+    for (let round = 0; round < 6; round++) {
+      const f = await fixture(), control = await f.control();
+      const [stopped] = await Promise.allSettled([stop(f.old.id), campaigns.updateLiveCreativeContent(f.campaign.id, f.old.id, f.owner, { ...control, headline: 'Race' })]);
+      expect(stopped.status).toBe('fulfilled');
+      expect((await f.get(f.old.id)).reviewStatus).toBe('rejected');
+    }
+  }, 60000);
 });

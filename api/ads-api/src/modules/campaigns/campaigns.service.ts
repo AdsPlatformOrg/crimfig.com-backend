@@ -525,6 +525,8 @@ export class CampaignsService {
             true,
           ),
           position,
+          // Stacks only group ads. In an approved campaign each ad is reviewed, not its stack.
+          ...(live ? { reviewStatus: 'approved' } : {}),
         })
         .returning();
       return stack;
@@ -970,7 +972,7 @@ export class CampaignsService {
         // An approved ad keeps running until its replacement is approved. An ad that never ran is simply swapped.
         const runningId = current.reviewStatus === 'approved' ? current.id : current.replacesCreativeId;
         const dropped = [
-          ...(current.reviewStatus === 'approved' ? [] : [eq(adsCreatives.id, current.id)]),
+          ...(current.reviewStatus === 'approved' ? [] : [eq(adsCreatives.id, current.id), eq(adsCreatives.replacesCreativeId, current.id)]),
           ...(runningId ? [eq(adsCreatives.replacesCreativeId, runningId)] : []),
         ];
         await tx.update(adsCreatives).set({status:'archived',updatedAt:new Date()}).where(and(eq(adsCreatives.campaignId,campaign.id),or(...dropped)));
@@ -995,6 +997,37 @@ export class CampaignsService {
     return this.replaceCreative(creativeId,owner,input,input,true);
   }
 
+  /** Wording and sizes go live at once. Images and links go through a reviewed replacement instead. */
+  async updateLiveCreativeContent(id: string, creativeId: string, owner: string, input: any) {
+    return this.workflow.mutate(id,owner,'live_creative_content',input,{creativeId,...input},async tx => {
+      const fields = ['headline','bodyText','ctaText','sizePolicy','allowedPresetIds'];
+      const sent = Object.keys(input).filter(key => input[key] !== undefined && !['expectedRevision','expectedUpdatedAt','requestId'].includes(key));
+      if (!sent.length || sent.some(key => !fields.includes(key))) throw new BadRequestException('Only wording, button text and sizes can change without a review.');
+      const [creative] = await tx.select().from(adsCreatives).where(and(eq(adsCreatives.id,creativeId),eq(adsCreatives.campaignId,id))).limit(1);
+      if (!creative || creative.status === 'archived') throw new NotFoundException('Current creative not found.');
+      if (creative.reviewStatus !== 'approved') throw new ConflictException('Only an approved ad can change without a review.');
+      const update: Partial<typeof adsCreatives.$inferInsert> = { updatedAt: new Date() };
+      const text = (value: string, label: string, max: number) => value.trim() ? cleanString(value, label, max) : null;
+      if (input.headline !== undefined) update.headline = text(input.headline, 'Headline', 100);
+      if (input.bodyText !== undefined) update.bodyText = text(input.bodyText, 'Body text', 2000);
+      if (input.ctaText !== undefined) update.ctaText = text(input.ctaText, 'Call to action', 50);
+      if (creative.adType === 'text') {
+        if (update.headline === null) throw new BadRequestException('A headline is required for text ads.');
+        if (update.ctaText === null) update.ctaText = 'Learn More';
+      }
+      if (input.sizePolicy !== undefined || input.allowedPresetIds !== undefined) {
+        const policy = input.sizePolicy ?? creative.sizePolicy;
+        if (creative.adType !== 'image') throw new BadRequestException('Sizes can be chosen only for image ads.');
+        if (policy === 'legacy' && creative.sizePolicy !== 'legacy') throw new BadRequestException('Choose Dynamic Ad or approved sizes.');
+        const [asset] = creative.mediaAssetId ? await tx.select().from(adsMediaAssets).where(and(eq(adsMediaAssets.id,creative.mediaAssetId),eq(adsMediaAssets.ownerId,owner))).limit(1) : [];
+        if (!asset) throw new BadRequestException('Replace the image before choosing its sizes.');
+        Object.assign(update, validateCreativeSizePolicy(policy,input.allowedPresetIds ?? (policy === creative.sizePolicy ? parseJsonArray(creative.allowedPresetIds,[]) : []),asset));
+      }
+      const [updated] = await tx.update(adsCreatives).set(update).where(eq(adsCreatives.id,creativeId)).returning();
+      return updated;
+    },'live');
+  }
+
   async updateLiveCreativeStatus(id: string, creativeId: string, owner: string, input: any) {
     return this.workflow.mutate(id,owner,'live_creative_status',input,{creativeId,...input},async tx => {
       if (Object.keys(input).some(key => !['status','adStackId','expectedRevision','expectedUpdatedAt','requestId'].includes(key)) ||
@@ -1008,7 +1041,7 @@ export class CampaignsService {
       if (creative.reviewStatus !== 'approved') throw new ConflictException('Only an approved creative can use live controls.');
       const target = input.adStackId ?? creative.adStackId;
       const [stack] = await tx.select().from(adsCreativeStacks).where(and(eq(adsCreativeStacks.id,target),eq(adsCreativeStacks.campaignId,id),eq(adsCreativeStacks.archived,false))).limit(1);
-      if (!stack || stack.reviewStatus !== 'approved') throw new ConflictException('Choose an approved active stack.');
+      if (!stack || (target !== creative.adStackId && stack.reviewStatus !== 'approved')) throw new ConflictException('Choose an approved active stack.');
       const [updated] = await tx.update(adsCreatives).set({status:input.status,adStackId:target,updatedAt:new Date()}).where(eq(adsCreatives.id,creativeId)).returning();
       // A waiting replacement moves with its ad, and has nothing to replace once that ad is archived.
       await tx.update(adsCreatives).set({adStackId:target,...(input.status==='archived'?{status:'archived' as const}:{}),updatedAt:new Date()})

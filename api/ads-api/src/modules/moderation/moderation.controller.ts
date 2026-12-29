@@ -29,6 +29,11 @@ export class ReviewDecisionDto extends MutationDto {
   internalNote?: string;
 }
 
+export class StopAdDto extends MutationDto {
+  @IsString() @MaxLength(50) reasonCode: string;
+  @IsOptional() @IsString() @MaxLength(2000) internalNote?: string;
+}
+
 export class ModerationClaimDto extends MutationDto {
   @IsUUID() submissionId:string;
   @IsIn(['reviewer','manager']) stage:'reviewer'|'manager';
@@ -102,6 +107,17 @@ export class ModerationController {
 
   @Get('campaigns/:id/submission')
   async submissionDetail(@Param('id',new ParseUUIDPipe()) id:string) {return {status:'success',data:await this.moderationService.submissionDetail(id)};}
+
+  @Get('campaigns/:id/approved-ads')
+  @ApiOperation({ summary: 'List approved ads with their latest wording change' })
+  async approvedAds(@Param('id',new ParseUUIDPipe()) id:string) {return {status:'success',data:await this.moderationService.approvedAds(id)};}
+
+  @AdsRoles('ads_reviewer','ads_manager','ads_admin','super_admin')
+  @Post('creatives/:id/stop')
+  @ApiOperation({ summary: 'Stop an approved ad. Its owner must replace it, and the replacement is reviewed' })
+  async stopApprovedAd(@Param('id',new ParseUUIDPipe()) id:string,@Body() dto:StopAdDto,@Req() req:any) {
+    return {status:'success',data:await this.moderationService.stopApprovedAd(id,req.user.sub,dto)};
+  }
 
   @AdsRoles('super_admin')
   @Get('campaigns/:id/change-audit')

@@ -10379,6 +10379,60 @@
         ],
         "type": "object"
       },
+      "LiveCreativeContentDto": {
+        "properties": {
+          "allowedPresetIds": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 9,
+            "nullable": true,
+            "type": "array"
+          },
+          "bodyText": {
+            "maxLength": 2000,
+            "nullable": true,
+            "type": "string"
+          },
+          "ctaText": {
+            "maxLength": 50,
+            "nullable": true,
+            "type": "string"
+          },
+          "expectedRevision": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "expectedUpdatedAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "headline": {
+            "maxLength": 100,
+            "nullable": true,
+            "type": "string"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sizePolicy": {
+            "enum": [
+              "legacy",
+              "dynamic",
+              "single",
+              "selected"
+            ],
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedRevision",
+          "requestId"
+        ],
+        "type": "object"
+      },
       "LiveCreativeStatusDto": {
         "properties": {
           "adStackId": {
@@ -10725,6 +10779,130 @@
                   "policy",
                   "claim",
                   "outcome"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "success"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ],
+        "type": "object"
+      },
+      "Moderation_approvedAdsResponse": {
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "ads": {
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "bodyText": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "ctaText": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "destinationUrl": {
+                          "type": "string"
+                        },
+                        "headline": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "imageUrl": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "lastWordingChange": {
+                          "additionalProperties": true,
+                          "nullable": true,
+                          "properties": {
+                            "bodyText": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "changedAt": {
+                              "type": "string"
+                            },
+                            "ctaText": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "headline": {
+                              "nullable": true,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "changedAt",
+                            "headline",
+                            "bodyText",
+                            "ctaText"
+                          ],
+                          "type": "object"
+                        },
+                        "status": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "headline",
+                        "bodyText",
+                        "ctaText",
+                        "destinationUrl",
+                        "imageUrl",
+                        "status",
+                        "lastWordingChange"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "contentRevision": {
+                    "type": "integer"
+                  },
+                  "reasons": {
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "label"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "contentRevision",
+                  "reasons",
+                  "ads"
                 ],
                 "type": "object"
               }
@@ -17835,6 +18013,217 @@
         ],
         "type": "object"
       },
+      "Moderation_stopApprovedAdResponse": {
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "creative": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "adFormat": {
+                        "enum": [
+                          "banner",
+                          "card",
+                          "video",
+                          "interstitial"
+                        ],
+                        "type": "string"
+                      },
+                      "adStackId": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "adType": {
+                        "enum": [
+                          "text",
+                          "image",
+                          "video"
+                        ],
+                        "type": "string"
+                      },
+                      "allowedPresetIds": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "bodyText": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "campaignId": {
+                        "type": "string"
+                      },
+                      "ctaText": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "destinationUrl": {
+                        "type": "string"
+                      },
+                      "headline": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "imageSpecs": {
+                        "additionalProperties": true,
+                        "nullable": true,
+                        "properties": {
+                          "bytes": {
+                            "type": "number"
+                          },
+                          "height": {
+                            "nullable": true,
+                            "type": "number"
+                          },
+                          "mimeType": {
+                            "type": "string"
+                          },
+                          "preparation": {
+                            "additionalProperties": true,
+                            "nullable": true,
+                            "type": "object"
+                          },
+                          "renditions": {
+                            "items": {
+                              "additionalProperties": true,
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "sha256": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "width": {
+                            "nullable": true,
+                            "type": "number"
+                          }
+                        },
+                        "required": [],
+                        "type": "object"
+                      },
+                      "imageUrl": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "mediaAssetId": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "mediaFormat": {
+                        "enum": [
+                          "image",
+                          "gif",
+                          "video"
+                        ],
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "posterUrl": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "rejectionReason": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "replacesCreativeId": {
+                        "nullable": true,
+                        "type": "string"
+                      },
+                      "reviewStatus": {
+                        "enum": [
+                          "pending",
+                          "pending_manager_approval",
+                          "approved",
+                          "rejected"
+                        ],
+                        "type": "string"
+                      },
+                      "sizePolicy": {
+                        "enum": [
+                          "legacy",
+                          "dynamic",
+                          "single",
+                          "selected"
+                        ],
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "videoUrl": {
+                        "nullable": true,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "campaignId",
+                      "destinationUrl"
+                    ],
+                    "type": "object"
+                  },
+                  "decision": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "decision": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "reviewerId": {
+                        "type": "string"
+                      },
+                      "targetId": {
+                        "type": "string"
+                      },
+                      "targetType": {
+                        "enum": [
+                          "campaign",
+                          "creative",
+                          "stack"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "targetType",
+                      "targetId",
+                      "reviewerId",
+                      "decision"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "creative",
+                  "decision"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "success"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ],
+        "type": "object"
+      },
       "Moderation_submissionDetailResponse": {
         "properties": {
           "data": {
@@ -21402,6 +21791,37 @@
         ],
         "type": "object"
       },
+      "StopAdDto": {
+        "properties": {
+          "expectedRevision": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "expectedUpdatedAt": {
+            "nullable": true,
+            "type": "string"
+          },
+          "internalNote": {
+            "maxLength": 2000,
+            "nullable": true,
+            "type": "string"
+          },
+          "reasonCode": {
+            "maxLength": 50,
+            "type": "string"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expectedRevision",
+          "requestId",
+          "reasonCode"
+        ],
+        "type": "object"
+      },
       "SuspendPromoterDto": {
         "properties": {
           "reason": {
@@ -22150,6 +22570,149 @@
           "ads_admin",
           "super_admin",
           "ads_reviewer"
+        ]
+      }
+    },
+    "/api/v1/admin/ads/moderation/campaigns/{id}/approved-ads": {
+      "get": {
+        "operationId": "Moderation_approvedAds",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moderation_approvedAdsResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Admin Moderation"
+        ],
+        "x-ads-roles": [
+          "ads_admin",
+          "ads_reviewer",
+          "ads_manager",
+          "ads_support",
+          "super_admin"
         ]
       }
     },
@@ -23642,6 +24205,158 @@
         ],
         "x-ads-roles": [
           "ads_reviewer",
+          "ads_admin",
+          "super_admin"
+        ]
+      }
+    },
+    "/api/v1/admin/ads/moderation/creatives/{id}/stop": {
+      "post": {
+        "operationId": "Moderation_stopApprovedAd",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopAdDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moderation_stopApprovedAdResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Admin Moderation"
+        ],
+        "x-ads-roles": [
+          "ads_reviewer",
+          "ads_manager",
           "ads_admin",
           "super_admin"
         ]
@@ -31506,6 +32221,161 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Campaigns_deleteCreativeResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Campaigns"
+        ],
+        "x-ads-roles": []
+      }
+    },
+    "/api/v1/campaigns/{id}/creatives/{creativeId}/live-content": {
+      "patch": {
+        "operationId": "Campaigns_liveCreativeContent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "creativeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveCreativeContentDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Campaigns_liveCreativeAdditionResponse"
                 }
               }
             },
