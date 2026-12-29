@@ -2,7 +2,7 @@
   "service": "ads",
   "contractVersion": 1,
   "dialect": "3.0",
-  "sha256": "676ace5086a45bd9e54800ee5aed0c862d10b893d19bf5d083ad5ce893659515",
+  "sha256": "2ffd0e5bb642b6b3afbdfce04b4b6e10b71cda077ce119226b91ba1590c1605d",
   "operations": [
     "DELETE /api/v1/campaigns/{id}/ad-stacks/{stackId}",
     "DELETE /api/v1/campaigns/{id}/ad-stacks/{stackId}/live",
@@ -15,6 +15,7 @@
     "GET /api/v1/admin/ads/moderation/campaigns/{id}/change-audit",
     "GET /api/v1/admin/ads/moderation/campaigns/{id}/review-requests/{requestId}",
     "GET /api/v1/admin/ads/moderation/campaigns/{id}/submission",
+    "GET /api/v1/admin/ads/moderation/category-changes",
     "GET /api/v1/admin/ads/moderation/items/{targetType}/{id}",
     "GET /api/v1/admin/ads/moderation/items/{targetType}/{id}/claim",
     "GET /api/v1/admin/ads/moderation/operations-summary",
@@ -22,6 +23,7 @@
     "GET /api/v1/admin/ads/moderation/submissions",
     "GET /api/v1/admin/ads/moderation/submissions/{submissionId}",
     "GET /api/v1/admin/ads/paid-ads-status",
+    "GET /api/v1/admin/ads/slots/{id}/embed",
     "GET /api/v1/admin/ads/websites",
     "GET /api/v1/admin/ads/websites/{websiteId}",
     "GET /api/v1/adstation/admin/auction-decisions",
@@ -36,6 +38,7 @@
     "GET /api/v1/campaigns/creation-request/{requestId}",
     "GET /api/v1/campaigns/page",
     "GET /api/v1/campaigns/{id}",
+    "GET /api/v1/campaigns/{id}/category-change",
     "GET /api/v1/campaigns/{id}/delivery-readiness",
     "GET /api/v1/campaigns/{id}/mutations/{requestId}",
     "GET /api/v1/publisher/setup-checks/{checkId}",
@@ -60,6 +63,7 @@
     "POST /api/v1/admin/ads/moderation/campaigns/{id}/manager-approval",
     "POST /api/v1/admin/ads/moderation/campaigns/{id}/primary-review",
     "POST /api/v1/admin/ads/moderation/campaigns/{id}/review",
+    "POST /api/v1/admin/ads/moderation/category-changes/{id}/review",
     "POST /api/v1/admin/ads/moderation/creatives/{id}/decision",
     "POST /api/v1/admin/ads/moderation/creatives/{id}/manager-approval",
     "POST /api/v1/admin/ads/moderation/creatives/{id}/primary-review",
@@ -89,6 +93,8 @@
     "POST /api/v1/campaigns/{id}/ad-stacks",
     "POST /api/v1/campaigns/{id}/ad-stacks/live",
     "POST /api/v1/campaigns/{id}/begin-edit",
+    "POST /api/v1/campaigns/{id}/category-change",
+    "POST /api/v1/campaigns/{id}/category-change/withdraw",
     "POST /api/v1/campaigns/{id}/creatives",
     "POST /api/v1/campaigns/{id}/creatives/submit-addition",
     "POST /api/v1/campaigns/{id}/submit-review",
@@ -104,6 +110,6 @@
     "PUT /api/v1/campaigns/{id}/creatives/{creativeId}/submit-replacement",
     "PUT /api/v1/campaigns/{id}/status"
   ],
-  "sourceSha256": "803c7fd49facc39265e3db489c6ef4f61b0736f292d2ec4d3c666d4344ee20fa",
+  "sourceSha256": "5b1d38f4e47579b3db5989f88a0e5dc91f66946f0275aaba86f473facf72c362",
   "generator": "openapi-typescript@7.13.0"
 }

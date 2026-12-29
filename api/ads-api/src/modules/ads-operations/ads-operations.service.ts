@@ -9,6 +9,7 @@ import { adstationSlots, adsPromoterWebsites, adsServes, adsInteractions, adsAuc
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
 import { canShowDirectAds } from '../adstation/network-delivery-mode';
 import { countDirectRenders, lifecycleAfterInstallationCheck } from '../publisher-inventory/installation-evidence';
+import { buildSlotEmbed } from '../publisher-inventory/publisher-slots.service';
 import { and, eq, asc, desc, gte, sql, or, ilike, inArray } from 'drizzle-orm';
 
 
@@ -526,8 +527,29 @@ export class AdsOperationsService {
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   }
 
+  /** Staff: read the code of any slot, to send to the person who runs the website. Changes nothing. */
+  async adminGetSlotEmbed(slotId: string) {
+    const [row] = await this.db
+      .select({ slot: adstationSlots, website: adsPromoterWebsites })
+      .from(adstationSlots)
+      .innerJoin(adsPromoterWebsites, eq(adsPromoterWebsites.id, adstationSlots.websiteId))
+      .where(eq(adstationSlots.id, slotId))
+      .limit(1);
+    if (!row) throw new NotFoundException('Ad slot not found');
+    const { slot, website } = row;
+    return {
+      slotId: slot.id,
+      slotTagId: slot.slotTagId,
+      domain: website.domain,
+      ownershipVerified: website.verificationStatus === 'verified' && !!website.verificationExpiresAt && website.promoterId === slot.promoterId,
+      retired: !!slot.retiredAt,
+      ...buildSlotEmbed(slot, website),
+    };
+  }
+
   /**
-   * Admin / Staff: Trigger slot installation evidence check on behalf of promoter (`POST /api/v1/adstation/admin/slots/:id/check-installation`)
+   * Staff: look for ad views in the last 24 hours and mark the slot as installed when there are some.
+   * No views can mean a quiet website, so without them this changes nothing: one click must not stop a paying slot.
    */
   async adminCheckSlotInstallation(slotId: string) {
     return this.db.transaction(async (tx) => {
@@ -544,6 +566,7 @@ export class AdsOperationsService {
       if (!slot) {
         throw new NotFoundException('AdStation slot not found');
       }
+      if (slot.retiredAt) throw new BadRequestException('Retired slots cannot be checked.');
 
       const [website] = await tx
         .select()
@@ -594,10 +617,8 @@ export class AdsOperationsService {
         (interactionStats?.renderCount || 0) +
         (interactionStats?.impressionCount || 0);
       const directRenders = canShowDirectAds(slot.slotType)
-      ? await countDirectRenders(tx, slot.id, new Date(Date.now() - 24 * 60 * 60 * 1000)) : 0;
-    const isInstalled = (totalServes > 0 && totalRenders > 0) || directRenders > 0;
-
-      const nextInstallationStatus = isInstalled ? 'verified' : 'missing';
+        ? await countDirectRenders(tx, slot.id, new Date(Date.now() - 24 * 60 * 60 * 1000)) : 0;
+      const isInstalled = (totalServes > 0 && totalRenders > 0) || directRenders > 0;
       const nextLifecycleStatus = lifecycleAfterInstallationCheck(slot, website.policyStatus, isInstalled);
 
       const diagnostic = isInstalled
@@ -606,14 +627,28 @@ export class AdsOperationsService {
           ? `Ad requests detected on ${website.domain}, but no render receipt has been received. Check delivery errors and load the publisher page again.`
           : `No ad requests received yet for slot tag "${slot.slotTagId}" on https://${website.domain}. Ensure the slot snippet is embedded and traffic is loading the page.`;
 
+      if (!isInstalled) {
+        return {
+          isInstalled,
+          changed: false,
+          installationStatus: slot.installationStatus,
+          lifecycleStatus: slot.lifecycleStatus,
+          serveCount: totalServes,
+          renderBeaconCount: totalRenders,
+          lastServedAt: serveStats?.lastServedAt || null,
+          diagnostic,
+          slot,
+        };
+      }
+
       const [updatedSlot] = await tx
         .update(adstationSlots)
         .set({
-          installationStatus: nextInstallationStatus,
+          installationStatus: 'verified',
           installationCheckedAt: new Date(),
           installationDiagnostic: diagnostic,
           lifecycleStatus: nextLifecycleStatus,
-          isConsiderationVerified: slot.isConsiderationSlot ? isInstalled : slot.isConsiderationVerified,
+          isConsiderationVerified: slot.isConsiderationSlot || slot.isConsiderationVerified,
           considerationLastCheckedAt: slot.isConsiderationSlot
             ? new Date()
             : slot.considerationLastCheckedAt,
@@ -622,7 +657,7 @@ export class AdsOperationsService {
         .where(eq(adstationSlots.id, slot.id))
         .returning();
 
-      if (slot.isConsiderationSlot && isInstalled) {
+      if (slot.isConsiderationSlot) {
         await tx
           .update(adsPromoterWebsites)
           .set({
@@ -635,6 +670,7 @@ export class AdsOperationsService {
 
       return {
         isInstalled,
+        changed: true,
         installationStatus: updatedSlot.installationStatus,
         lifecycleStatus: updatedSlot.lifecycleStatus,
         serveCount: totalServes,
