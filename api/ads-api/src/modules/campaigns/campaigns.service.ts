@@ -5,6 +5,7 @@ import { campaignListOrder } from './campaign-list-sort';
 import { paidAdsStatus } from '../delivery/paid-ads-status';
 import { OpportunityClient } from '../billing/opportunity-client';
 import { CampaignWorkflow, campaignCapabilities, assertEditableCampaign, currentApproval, controlRequired, fingerprint, type MutationControl } from './campaign-workflow';
+import { withdrawCategoryChange } from './category-change';
 import { imageSpecsView } from "../uploads/prepared-image";
 import {validateCreativeSizePolicy,type CreativeSizePolicy} from '../uploads/creative-size-policy';
 import {isApprovedImagePreset} from '../uploads/image-ad-presets';
@@ -48,7 +49,7 @@ import {
   LocationsService,
   ResolvedTarget,
 } from "../locations/locations.service";
-import { geoTargetingEnabled } from "../locations/geo-targeting";
+import { geoTargetingEnabled, locationTargetingUnavailable } from "../locations/geo-targeting";
 import { LocationScope } from "../locations/location.types";
 
 const AD_TYPES = ["text", "image", "video"] as const;
@@ -260,7 +261,7 @@ export class CampaignsService {
       return { mode: "global", targets: [] };
     }
     if (!geoTargetingEnabled())
-      throw new BadRequestException(
+      throw locationTargetingUnavailable(
         "Location targeting is not available yet. Select Global targeting.",
       );
     if (!locations || locations.length === 0)
@@ -1059,6 +1060,7 @@ export class CampaignsService {
       const [updated] = await tx.update(adsCampaigns).set({ status:'draft', moderationStatus:'draft', currentSubmissionId:null,
         approvedSubmissionId:null, approvedRevision:null, primaryReviewerId:null, managerReviewerId:null, primaryReviewedAt:null, managerReviewedAt:null, updatedAt:new Date() }).where(eq(adsCampaigns.id,id)).returning();
       await tx.update(adsCreatives).set({ reviewStatus:'pending', rejectionReason:null, reviewedAt:null, primaryReviewerId:null, managerReviewerId:null, primaryReviewedAt:null, managerReviewedAt:null }).where(eq(adsCreatives.campaignId,id));
+      await withdrawCategoryChange(tx, id);
       // Drop waiting replacements, so a full review cannot approve both versions of one ad.
       await tx.update(adsCreatives).set({ status:'archived', updatedAt:new Date() }).where(and(eq(adsCreatives.campaignId,id),isNotNull(adsCreatives.replacesCreativeId)));
       await tx.update(adsCreativeStacks).set({reviewStatus:'pending',rejectionReason:null,primaryReviewerId:null,managerReviewerId:null,primaryReviewedAt:null,managerReviewedAt:null,updatedAt:new Date()}).where(eq(adsCreativeStacks.campaignId,id));
@@ -1188,7 +1190,7 @@ export class CampaignsService {
       }
       if(campaign.contentRevision!==control.expectedRevision) throw new ConflictException('This campaign changed. Reload before submitting.');
       this.assertEditable(campaign);
-      if(campaign.geoMode==='targeted' && !geoTargetingEnabled()) throw new BadRequestException('Select Global targeting before submitting.');
+      if(campaign.geoMode==='targeted' && !geoTargetingEnabled()) throw locationTargetingUnavailable('Select Global targeting before submitting.');
       const stacks = await tx
         .select()
         .from(adsCreativeStacks)
@@ -1263,7 +1265,7 @@ export class CampaignsService {
         }
         if (stack.geoMode === "targeted") {
           if (!geoTargetingEnabled())
-            throw new BadRequestException(
+            throw locationTargetingUnavailable(
               "Location targeting is not available yet. Set the ad group’s locations to Global or the same as the campaign.",
             );
           const targets = await tx
