@@ -7,6 +7,11 @@ import { PostgresQuoteSource } from './financial-security/quote-source';
 import { FinancialIncidentOperations, PaystackProviderBroker } from '@crimfig/shared';
 
 function required(name: string): string { const value = process.env[name]; if (!value) throw new Error(`Missing ${name}`); return value; }
+/** Without this column no computer can be read, so nobody could approve or freeze. The version already running stays in place. */
+export async function requireComputerWait(pool: Pick<Pool, 'query'>) {
+  const { rows } = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_schema='financial_authority' AND table_name='admin_devices' AND column_name='usable_from'");
+  if (!rows.length) throw new Error('Run scripts/approval-computers-setup.cjs for this environment before releasing the gateway');
+}
 export async function startFinancialAuthority() {
   const authorityUrl = new URL(required('FINANCIAL_AUTHORITY_DATABASE_URL'));
   const sourceUrl = new URL(required('FINANCIAL_READ_MODEL_DATABASE_URL'));
@@ -27,6 +32,7 @@ export async function startFinancialAuthority() {
       has_table_privilege(current_user,'financial_authority.admin_devices','INSERT,UPDATE,DELETE,TRUNCATE') OR
       has_table_privilege(current_user,'financial_authority.platform_admins','INSERT,UPDATE,DELETE,TRUNCATE') AS can_rewrite_evidence`);
     if (!independent.rows[0] || Object.values(independent.rows[0]).some(Boolean)) throw new Error('Independent evidence permissions are required');
+    await requireComputerWait(authorityPool);
     const store = new PostgresFinancialAuthority(authorityPool);
     const authKeys = JSON.parse(required('FINANCIAL_AUTH_PUBLIC_KEYS'));
     const workloads = JSON.parse(required('FINANCIAL_WORKLOAD_PUBLIC_KEYS'));

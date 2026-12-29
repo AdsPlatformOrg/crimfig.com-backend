@@ -46,6 +46,7 @@ import {
   LocationsService,
   ResolvedTarget,
 } from "../locations/locations.service";
+import { geoTargetingEnabled } from "../locations/geo-targeting";
 import { LocationScope } from "../locations/location.types";
 
 const AD_TYPES = ["text", "image", "video"] as const;
@@ -197,7 +198,7 @@ export class CampaignsService {
 
   creationCapabilities() {
     return {
-      geoTargetingEnabled: process.env.GEO_TARGETING_ENABLED === "true",
+      geoTargetingEnabled: geoTargetingEnabled(),
       videoAuthoringEnabled: false,
       allowedVideoPlacements: [],
       scheduleVersion: 1,
@@ -255,7 +256,7 @@ export class CampaignsService {
         );
       return { mode: "global", targets: [] };
     }
-    if (process.env.GEO_TARGETING_ENABLED !== "true")
+    if (!geoTargetingEnabled())
       throw new BadRequestException(
         "Location targeting is not available yet. Select Global targeting.",
       );
@@ -1134,7 +1135,7 @@ export class CampaignsService {
       }
       if(campaign.contentRevision!==control.expectedRevision) throw new ConflictException('This campaign changed. Reload before submitting.');
       this.assertEditable(campaign);
-      if(campaign.geoMode==='targeted' && process.env.GEO_TARGETING_ENABLED!=='true') throw new BadRequestException('Select Global targeting before submitting.');
+      if(campaign.geoMode==='targeted' && !geoTargetingEnabled()) throw new BadRequestException('Select Global targeting before submitting.');
       const stacks = await tx
         .select()
         .from(adsCreativeStacks)
@@ -1208,7 +1209,7 @@ export class CampaignsService {
           }
         }
         if (stack.geoMode === "targeted") {
-          if (process.env.GEO_TARGETING_ENABLED !== "true")
+          if (!geoTargetingEnabled())
             throw new BadRequestException(
               "Location targeting is not available yet. Change stack geography to Global or inherit the campaign.",
             );

@@ -128,42 +128,61 @@ export class ApprovalComputersService {
     return { totpConfigured: !!device?.at, activeFrom: device?.at ? new Date(new Date(device.at).getTime() + policy.recoveryCooldownMs).toISOString() : null };
   }
 
-  async decide(userId: string, id: string, input: { decision: "approve" | "refuse"; code: string; keyIdEnding?: string }) {
-    const approve = input.decision === "approve", ending = (input.keyIdEnding ?? "").trim().toLowerCase();
-    if (approve && !new RegExp(`^[a-f0-9]{${rules.keyEndingLength}}$`).test(ending)) throw new BadRequestException(`Enter the last ${rules.keyEndingLength} characters of the key ID.`);
+  /** For steps that only stop or take away access, so they need no authenticator code. */
+  private async requireAdmin(tx: any, userId: string) {
+    const active = rows(await tx.execute(sql`SELECT 1 FROM users WHERE id=${userId}::uuid AND status='ACTIVE'`)).length;
+    if (!active || !(await isPlatformAdministrator(tx, userId))) throw new ForbiddenException("Only a Platform Admin can confirm this action.");
+  }
+  /** The request, locked, if this admin may still decide it. */
+  private async open(tx: any, userId: string, id: string) {
+    const [request] = rows(await tx.execute(sql`SELECT *,expires_at<=clock_timestamp() AS overdue FROM approval_computer_requests WHERE id=${id}::uuid FOR UPDATE`));
+    if (!request) throw new NotFoundException("Request not found");
+    const deciderPerson = await this.person(tx, userId);
+    if (request.user_id === userId || deciderPerson === await this.person(tx, request.user_id)) throw new ForbiddenException("A different person must decide this.");
+    if (request.state !== "waiting" || request.overdue) throw new ConflictException("This request expired or was already decided.");
+    return { request, deciderPerson };
+  }
+  private async finish(tx: any, userId: string, request: any, state: "approved" | "refused", order: ComputerOrder | null) {
+    await tx.execute(sql`UPDATE approval_computer_requests SET state=${state},decided_by=${userId}::uuid,decided_at=clock_timestamp(),
+      approval=${order && JSON.stringify(order)}::jsonb,updated_at=clock_timestamp() WHERE id=${request.id}::uuid`);
+    if (state === "refused") await queueSecurityEmail(tx, { key: `computer-refused:${request.id}`, kind: "computer_refused", userId: request.user_id });
+    return { id: request.id as string, state: state as string };
+  }
+
+  async decide(userId: string, id: string, input: { decision: "approve" | "refuse"; code?: string; keyIdEnding?: string }) {
+    if (input.decision !== "approve") return this.transaction(userId, async (tx) => {
+      await this.requireAdmin(tx, userId);
+      return this.finish(tx, userId, (await this.open(tx, userId, id)).request, "refused", null);
+    });
+    const ending = (input.keyIdEnding ?? "").trim().toLowerCase(), code = input.code ?? "";
+    if (!new RegExp(`^[a-f0-9]{${rules.keyEndingLength}}$`).test(ending)) throw new BadRequestException(`Enter the last ${rules.keyEndingLength} characters of the key ID.`);
+    if (code.length !== 6) throw new BadRequestException("Enter the code from your authenticator app.");
     const key = this.signingKey();
-    const result = await this.mfa.confirmAdminAction(userId, input.code, policy.recoveryCooldownMs, async (tx) => {
-      const [request] = rows(await tx.execute(sql`SELECT *,expires_at<=clock_timestamp() AS overdue FROM approval_computer_requests WHERE id=${id}::uuid FOR UPDATE`));
-      if (!request) throw new NotFoundException("Request not found");
-      const deciderPerson = await this.person(tx, userId), personId = await this.person(tx, request.user_id);
-      if (request.user_id === userId || deciderPerson === personId) throw new ForbiddenException("A different person must decide this.");
-      if (request.state !== "waiting" || request.overdue) throw new ConflictException("This request expired or was already decided.");
-      const finish = async (state: "approved" | "refused", order: ComputerOrder | null) => {
-        await tx.execute(sql`UPDATE approval_computer_requests SET state=${state},decided_by=${userId}::uuid,decided_at=clock_timestamp(),
-          approval=${order && JSON.stringify(order)}::jsonb,updated_at=clock_timestamp() WHERE id=${id}::uuid`);
-        if (state === "refused") await queueSecurityEmail(tx, { key: `computer-refused:${id}`, kind: "computer_refused", userId: request.user_id });
-        return { state: state as string, wrongEnding: false };
-      };
-      if (approve) await this.requireJob(tx);
-      if (!approve) return finish("refused", null);
-      if (!request.key_id.endsWith(ending)) {
-        // Saved, not thrown, so wrong tries still count.
-        const tries = request.wrong_endings + 1;
-        await tx.execute(sql`UPDATE approval_computer_requests SET wrong_endings=${tries},updated_at=clock_timestamp() WHERE id=${id}::uuid`);
-        if (tries >= rules.maxWrongEndings) await finish("refused", null);
-        return { state: tries >= rules.maxWrongEndings ? "refused" : "waiting", wrongEnding: true };
-      }
+    // The key ID comes first, so a wrong one does not use up the code. The count is saved, not rolled back by an error.
+    const wrong = await this.transaction(userId, async (tx) => {
+      await this.requireAdmin(tx, userId);
+      const { request } = await this.open(tx, userId, id);
+      await this.requireJob(tx);
+      if (request.key_id.endsWith(ending)) return null;
+      const tries = request.wrong_endings + 1;
+      await tx.execute(sql`UPDATE approval_computer_requests SET wrong_endings=${tries},updated_at=clock_timestamp() WHERE id=${id}::uuid`);
+      if (tries < rules.maxWrongEndings) return "KEY_ID_REJECTED";
+      await this.finish(tx, userId, request, "refused", null);
+      return "REQUEST_CLOSED";
+    });
+    if (wrong) throw new ForbiddenException({ statusCode: 403, code: wrong,
+      message: wrong === "REQUEST_CLOSED" ? "The key ID was wrong too many times, so this request was closed. They can ask again." : "The key ID does not match. Ask them to read it again." });
+    return this.mfa.confirmAdminAction(userId, code, policy.recoveryCooldownMs, async (tx) => {
+      const { request, deciderPerson } = await this.open(tx, userId, id);
+      await this.requireJob(tx);
       if (!(await this.canApproveWithdrawals(tx, request.user_id))) throw new ConflictException("This admin no longer has Independent financial review access.");
       await tx.execute(sql`INSERT INTO auth_financial_identities(user_id,person_id,active,recovery_cleared_at)
         VALUES(${request.user_id}::uuid,${`account:${request.user_id}`},true,clock_timestamp()+${policy.recoveryCooldownMs}::bigint*interval '1 millisecond') ON CONFLICT(user_id) DO NOTHING`);
       const identity = await this.identity(tx, request.user_id);
       if (!identity?.active) throw new ConflictException("Withdrawal approval was stopped for this account. It cannot be restarted here.");
-      return finish("approved", signComputerOrder({ kind: "register", requestId: id, keyId: request.key_id, publicKey: request.public_key, actorId: request.user_id,
+      return this.finish(tx, userId, request, "approved", signComputerOrder({ kind: "register", requestId: id, keyId: request.key_id, publicKey: request.public_key, actorId: request.user_id,
         personId: identity.person_id, deciderId: userId, deciderPersonId: deciderPerson, issuedAt: Date.now() }, key));
     });
-    if (result.wrongEnding) throw new ForbiddenException({ statusCode: 403, code: result.state === "refused" ? "REQUEST_CLOSED" : "KEY_ID_REJECTED",
-      message: result.state === "refused" ? "The key ID was wrong too many times, so this request was closed. They can ask again." : "The key ID does not match. Ask them to read it again. Your next try needs a new code." });
-    return { id, state: result.state };
   }
 
   async cancel(userId: string, id: string) {
@@ -175,18 +194,20 @@ export class ApprovalComputersService {
     });
   }
 
-  async remove(userId: string, id: string, code: string) {
+  /** Your own computer needs no code: this only takes access away. Another admin's computer does. */
+  async remove(userId: string, id: string, code?: string) {
     const key = this.signingKey();
-    await this.mfa.confirmAdminAction(userId, code, policy.recoveryCooldownMs, async (tx) => {
+    const work = async (tx: any, ownOnly: boolean) => {
       const [request] = rows(await tx.execute(sql`SELECT * FROM approval_computer_requests WHERE id=${id}::uuid FOR UPDATE`));
       if (!request) throw new NotFoundException("Computer not found");
+      if (ownOnly && request.user_id !== userId) throw new BadRequestException("Enter the code from your authenticator app.");
       // A removal that is still waiting can be signed again, for example after Auth's signing key changed.
       if (!["registered", "removing"].includes(request.state)) throw new ConflictException("This computer is not registered now. Refresh the list.");
       const order = signComputerOrder({ kind: "remove", requestId: id, keyId: request.key_id, publicKey: request.public_key, actorId: request.user_id,
         personId: await this.person(tx, request.user_id), deciderId: userId, deciderPersonId: await this.person(tx, userId), issuedAt: Date.now() }, key);
       await tx.execute(sql`UPDATE approval_computer_requests SET state='removing',removed_by=${userId}::uuid,removal=${JSON.stringify(order)}::jsonb,updated_at=clock_timestamp() WHERE id=${id}::uuid`);
-      return { done: true };
-    });
-    return { id, state: "removing" };
+      return { id, state: "removing" };
+    };
+    return code ? this.mfa.confirmAdminAction(userId, code, policy.recoveryCooldownMs, (tx) => work(tx, false)) : this.transaction(userId, (tx) => work(tx, true));
   }
 }

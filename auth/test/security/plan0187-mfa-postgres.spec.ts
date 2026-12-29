@@ -1,7 +1,11 @@
-jest.mock('../../src/config/config', () => ({ config: { ENCRYPTION: { KEY: 'ab'.repeat(32) }, JWT: {}, EMAIL: {}, APP: {} } }));
+jest.mock('../../src/config/config', () => ({ config: { ENCRYPTION: { KEY: 'ab'.repeat(32) }, JWT: { ACCESS_SECRET: 'plan0187-test-secret' }, EMAIL: {}, APP: {} } }));
 // The real library, loaded by Node because Jest cannot parse its ESM dependency.
 jest.mock('otplib', () => jest.requireActual('node:module').Module._load(require.resolve('otplib'), module, false));
 jest.mock('../../src/modules/mfa/mfa.policy', () => { const actual = jest.requireActual('../../src/modules/mfa/mfa.policy'); return { ...actual, isPlatformAdministrator: async (_db: unknown, id: string) => !id.startsWith('00000000') }; });
+import { ValidationPipe } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { Test } from '@nestjs/testing';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import * as argon2 from 'argon2';
 import { randomUUID as id } from 'crypto';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -9,7 +13,9 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { Pool } from 'pg';
 import * as schema from '@crimfig/database/schema';
+import { AuthController } from '../../src/modules/auth/auth.controller';
 import { AuthService } from '../../src/modules/auth/auth.service';
+import { AuthStaffGrants } from '../../src/security/auth-staff-grants';
 import { securityNoticeText } from '../../src/modules/email/security-notice-text';
 import { MfaService } from '../../src/modules/mfa/mfa.service';
 import { PlatformAccessService } from '../../src/modules/platform-access/platform-access.service';
@@ -148,6 +154,28 @@ run('PLAN-0187 two-step sign-in on real PostgreSQL', () => {
     expect(await emails(owner)).toEqual(['password_changed']); expect(await emails(admin)).toEqual(['password_changed']);
     expect(await warnings(owner)).toEqual([]); expect(await warnings(admin)).toEqual([{ kind: 'admin_password_changed', user_id: null, detail: {} }]);
   });
+  test('a reset refuses a password sign-up would refuse and writes nothing, then accepts a strong one', async () => {
+    const jwt = new JwtService({}), owner = await user(), session = id();
+    const module = await Test.createTestingModule({ controllers: [AuthController], providers: [{ provide: AuthService, useValue: new AuthService(db, tokens as any, {} as any, jwt) }, { provide: AuthStaffGrants, useValue: {} }] })
+      .overrideGuard(ThrottlerGuard).useValue({ canActivate: () => true }).compile();
+    const app = module.createNestApplication({ logger: false });
+    // Same options as main.ts.
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: true } }));
+    try {
+      await app.listen(0, '127.0.0.1');
+      const url = `${await app.getUrl()}/auth/reset-password`, token = jwt.sign({ sub: owner, email: 'x@example.test', purpose: 'password_reset' }, { secret: 'plan0187-test-secret', expiresIn: '15m' });
+      const reset = async (newPassword?: string) => (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, newPassword }) })).status;
+      await sql('INSERT INTO refresh_tokens(id,user_id,token_hash,expires_at) VALUES($1,$2,$3,$4)', [session, owner, session, new Date(now + hour)]);
+      const state = async () => ({ users: await sql('SELECT * FROM users WHERE id=$1', [owner]), sessions: await sql('SELECT * FROM refresh_tokens WHERE user_id=$1', [owner]), emails: await emails(owner) });
+      const before = await state();
+      for (const bad of [undefined, '', 'Abcde1!', 'Ab1!' + 'x'.repeat(125), 'abcdefg1!', 'ABCDEFG1!', 'Abcdefgh!', 'Abcdefgh1']) expect([bad, await reset(bad)]).toEqual([bad, 400]);
+      expect(await state()).toEqual(before);
+      expect(await reset('Abcdef1!')).toBe(200);
+      const after = await state();
+      expect(await argon2.verify(after.users[0].password_hash, 'Abcdef1!')).toBe(true);
+      expect(after.sessions[0].revoked_at).not.toBeNull(); expect(after.emails).toEqual(['password_changed']);
+    } finally { await app.close(); }
+  }, 30_000);
   test('administrator access emails say whose access changed, where, and until when', () => {
     const given = securityNoticeText('admin_access_given', { scope: 'auth_finance', audience: 'account', expiresAt: '2027-01-31T10:00:00.000Z' });
     expect(given.body).toBe('Administrator access was given to your CrimFig account. Area: Withdrawal approvals. It ends on 2027-01-31.'); expect(given.ignore).toContain('contact support');

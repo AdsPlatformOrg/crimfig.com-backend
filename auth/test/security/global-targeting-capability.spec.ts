@@ -2,12 +2,14 @@ import { BadRequestException } from '@nestjs/common';
 import { CampaignsService } from '../../../api/ads-api/src/modules/campaigns/campaigns.service';
 
 describe('Global-only campaign authoring', () => {
-  afterEach(() => { delete process.env.GEO_TARGETING_ENABLED; });
+  afterEach(() => { delete process.env.GEO_TARGETING_ENABLED; delete process.env.TRUST_PROXY_GEO; });
   const service = () => new CampaignsService({} as any, {} as any, { resolveTargetsByIds: async () => [] } as any);
 
   it('defaults to advertising Global-only capability without enabling dormant targeting', () => {
     expect(service().creationCapabilities()).toMatchObject({ geoTargetingEnabled: false });
     process.env.GEO_TARGETING_ENABLED = 'true';
+    expect(service().creationCapabilities()).toMatchObject({ geoTargetingEnabled: false });
+    process.env.TRUST_PROXY_GEO = 'true';
     expect(service().creationCapabilities()).toMatchObject({ geoTargetingEnabled: true });
   });
 
