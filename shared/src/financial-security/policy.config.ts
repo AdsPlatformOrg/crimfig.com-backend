@@ -16,6 +16,8 @@ export const FINANCIAL_SECURITY_POLICY = Object.freeze({
   secondReviewerAboveUsdCents: 10_000,
   destinationCooldownMs: 24 * 60 * 60 * 1000,
   recoveryCooldownMs: 48 * 60 * 60 * 1000,
+  /** TEMPORARY for JED's tests, 2026-12-29. Put back to 48 hours. Admin access changes and money actions only; withdrawals keep recoveryCooldownMs. */
+  adminAuthenticatorWaitMs: 15 * 60 * 1000,
   proofLifetimeMs: 5 * 60 * 1000,
   emailCodeLifetimeMs: 10 * 60 * 1000,
   /** An approval that has not been sent by then must be given again. */
