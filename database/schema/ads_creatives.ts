@@ -1,4 +1,5 @@
-import { pgTable, uuid, varchar, text, integer, timestamp, pgEnum, index } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { pgTable, uuid, varchar, text, integer, timestamp, pgEnum, index, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { adsCampaigns, adFormatEnum } from './ads_campaigns';
 import { adsCreativeStacks } from './ads_creative_stacks';
 import { users } from './users';
@@ -80,6 +81,11 @@ export const adsCreatives = pgTable(
     rejectionReason: text('rejection_reason'),
     reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
 
+    // PLAN-0198: the running ad this one will replace. Set only while the replacement is waiting or was rejected.
+    replacesCreativeId: uuid('replaces_creative_id').references((): AnyPgColumn => adsCreatives.id, { onDelete: 'set null' }),
+    // When an approved replacement took over. Billing still pays for what this ad had already served.
+    supersededAt: timestamp('superseded_at', { withTimezone: true }),
+
     // Dual review tracking
     primaryReviewerId: uuid('primary_reviewer_id').references(() => users.id, { onDelete: 'set null' }),
     primaryReviewedAt: timestamp('primary_reviewed_at', { withTimezone: true }),
@@ -94,6 +100,8 @@ export const adsCreatives = pgTable(
     index('ads_creatives_stack_id_idx').on(t.adStackId),
     index('ads_creatives_status_idx').on(t.status),
     index('ads_creatives_review_status_idx').on(t.reviewStatus),
+    uniqueIndex('ads_creatives_one_replacement_uq').on(t.replacesCreativeId)
+      .where(sql`${t.replacesCreativeId} IS NOT NULL AND ${t.status} <> 'archived'`),
   ],
 );
 

@@ -11,6 +11,9 @@ import { DATABASE_TOKEN } from '../database/database.module';
 const CENT = 10_000_000n, MAX = 2147483647;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/** An ad replaced by a newer version is still paid for what it served before the switch. */
+const servedBeforeSwitch = sql`${s.adsServes.servedAt} <= ${s.adsCreatives.supersededAt}`;
+
 /** Sole Billing-owned transaction: claim events, consume funded escrow, create 72h held earnings.
  * Neither a client impression nor a passed fast-path rule releases publisher money to a wallet.
  */
@@ -96,7 +99,7 @@ export class AdSettlementService {
           or(
             and(sql`${!stopped}::boolean`, isNull(s.adsServes.opportunityReservationId), eq(s.adsInteractions.placementId, s.adsServes.placementId),
               eq(s.adsPlacements.promoterId, s.adsPromoters.id), eq(s.adsPlacements.campaignId, campaignId),
-              eq(s.adsPlacements.creativeId, s.adsServes.creativeId), eq(s.adsPlacements.status, 'active')),
+              or(eq(s.adsPlacements.creativeId, s.adsServes.creativeId), servedBeforeSwitch), eq(s.adsPlacements.status, 'active')),
             and(isNull(s.adsServes.placementId), isNull(s.adsInteractions.placementId),
               eq(opportunity.state, 'CLAIMED'), eq(opportunity.isSimulated, false), isNull(opportunity.settledAt),
               eq(opportunity.claimEventId, s.adsInteractions.id), eq(opportunity.serveId, s.adsServes.id),
@@ -104,7 +107,7 @@ export class AdSettlementService {
               sql`(SELECT outcome FROM ads_event_assessments WHERE event_id = ${s.adsInteractions.id}
                 ORDER BY created_at DESC, id DESC LIMIT 1) = 'eligible'`),
           ),
-          eq(s.adsCreatives.campaignId, s.adsServes.campaignId), eq(s.adsCreatives.status, 'active'), eq(s.adsCreatives.reviewStatus, 'approved'),
+          eq(s.adsCreatives.campaignId, s.adsServes.campaignId), or(eq(s.adsCreatives.status, 'active'), servedBeforeSwitch), eq(s.adsCreatives.reviewStatus, 'approved'),
           eq(s.adsPromoters.isActive, true), eq(s.adsPromoters.isSuspended, false), eq(s.users.status, 'ACTIVE'), ne(s.adsPromoters.userId, campaign.advertiserId),
           sql`not exists (select 1 from billing_provider_events review where review.provider = 'paystack' and review.event_type = 'internal.ad.rejection' and review.error_message is distinct from 'review_dismissed' and review.reference like ${`internal.ad.rejection:${escrow.id}:`} || ${s.adsPromoters.id}::text || ':%')`,
           or(eq(s.adsPromoters.type, 'INDIVIDUAL'), and(eq(s.adsPromoters.type, 'WEBSITE'), eq(s.adsPromoterWebsites.promoterId, s.adsPromoters.id),
@@ -240,7 +243,8 @@ export class AdSettlementService {
         await tx.update(s.billingWallets).set({ lockedUsdCents: wallet.lockedUsdCents - total, version: sql`${s.billingWallets.version} + 1`, updatedAt: now }).where(eq(s.billingWallets.id, wallet.id));
         await tx.update(s.adsCampaignEscrows).set({ consumedUsdCents: escrow.consumedUsdCents + total, lastSettledAt: now, updatedAt: now,
           status: escrow.consumedUsdCents + escrow.refundedUsdCents + total === escrow.allocatedUsdCents ? 'exhausted' : 'active' }).where(eq(s.adsCampaignEscrows.id, escrow.id));
-        await tx.update(s.adsCampaigns).set({ remainingBudgetUsdCents: campaign.remainingBudgetUsdCents - total, updatedAt: now }).where(eq(s.adsCampaigns.id, campaignId));
+        // updated_at marks the owner's edits. A charge must not make a live save look out of date.
+        await tx.update(s.adsCampaigns).set({ remainingBudgetUsdCents: campaign.remainingBudgetUsdCents - total }).where(eq(s.adsCampaigns.id, campaignId));
         await tx.insert(s.billingTransactions).values({ userId: campaign.advertiserId, type: 'ads_spend', status: 'completed', provider: 'internal', amountUsdCents: total,
           idempotencyKey: key, reference: `ads-spend-v3-${batchId}`, metadata: JSON.stringify({ version: 3, kind: 'funded_ad_spend', campaignId, escrowId: escrow.id, batchId,
             allocatedUsdCents: escrow.allocatedUsdCents, publisherPendingUsdCents: publisherTotal, platformRetainedUsdCents: total - publisherTotal }) });
