@@ -286,6 +286,12 @@ export class PromotersService {
       );
     }
 
+    // Asking twice changes nothing.
+    if (website.policyStatus === 'pending_approval') return website;
+    if (website.policyStatus === 'approved') {
+      throw new ConflictException('This website is already approved for paid ads.');
+    }
+
     const nextPolicyRevision = (website.policyRevision || 1) + 1;
     const [updated] = await this.db
       .update(adsPromoterWebsites)
@@ -294,8 +300,10 @@ export class PromotersService {
         policyRevision: nextPolicyRevision,
         updatedAt: new Date(),
       })
-      .where(eq(adsPromoterWebsites.id, websiteId))
+      // A staff decision saved since the read above wins.
+      .where(and(eq(adsPromoterWebsites.id, websiteId), eq(adsPromoterWebsites.policyRevision, website.policyRevision)))
       .returning();
+    if (!updated) throw new ConflictException('This website changed. Reload the page and try again.');
 
     await this.db.insert(adsSupplyStateHistory).values({
       entityType: 'website',

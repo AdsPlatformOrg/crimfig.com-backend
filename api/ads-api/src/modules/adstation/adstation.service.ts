@@ -330,8 +330,8 @@ export class AdstationService extends PublisherSlotsService {
   }
 
   async removeDirectCampaign(id: string, actorId: string, reason: string) {
-    if (typeof reason !== 'string' || reason.trim().length < 8 || reason.trim().length > 500) {
-      throw new BadRequestException('Enter a moderation reason between 8 and 500 characters.');
+    if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500) {
+      throw new BadRequestException('Give a reason of up to 500 characters.');
     }
     return this.db.transaction(async tx => {
       const [deal] = await tx.select().from(adstationDirectCampaigns)
