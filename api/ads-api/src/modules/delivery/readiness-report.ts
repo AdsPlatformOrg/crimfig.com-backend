@@ -33,7 +33,7 @@ export function websiteReadiness(report: ReturnType<typeof readinessReport>, web
   const ownership = website.verificationStatus === 'verified' && Number.isFinite(expiry);
   report.add('WEBSITE_OWNERSHIP', ownership ? 'eligible' : 'action_required',
     ownership ? expiry <= now.getTime() ? 'Ownership was verified. A recheck is due.' : 'Domain ownership is verified.' : 'Verify website ownership.',
-    'Promoter', 'Website ownership record');
+    'Publisher', 'Website ownership record');
   const approved = website.policyStatus === 'approved' && website.isSuspended !== true && website.isActive === true;
   report.add('WEBSITE_SUITABILITY', approved ? 'eligible' : website.policyStatus === 'pending_approval' ? 'pending' : 'blocked',
     approved ? 'Website is approved and active.' : 'Paid delivery requires an active website with suitability approval.',
@@ -48,7 +48,7 @@ export function installationReadiness(report: ReturnType<typeof readinessReport>
 }, now: Date) {
   const active = slot.lifecycleStatus === 'active' && slot.isActive === true;
   report.add('SLOT_ACTIVE', active ? 'eligible' : 'blocked',
-    active ? 'Slot is active.' : 'Slot must be active for paid delivery.', 'Promoter', 'Slot status');
+    active ? 'Slot is active.' : 'Slot must be active for paid delivery.', 'Publisher', 'Slot status');
   const verified = slot.installationStatus === 'verified';
   const checked = new Date(String(slot.installationCheckedAt ?? ''));
   const hasTime = Number.isFinite(checked.getTime()) && checked <= now;
@@ -56,5 +56,5 @@ export function installationReadiness(report: ReturnType<typeof readinessReport>
   report.add('SLOT_INSTALLATION', !verified ? 'action_required' : fresh ? 'observed' : 'stale',
     !verified ? 'No ad has been seen on the website yet. Add the ad code, open the page, then check it.'
       : fresh ? 'Installation was confirmed by a recent check.' : 'The prior installation result needs a fresh check.',
-    'Promoter', 'Slot installation record', 'open_slot', hasTime ? checked : undefined);
+    'Publisher', 'Slot installation record', 'open_slot', hasTime ? checked : undefined);
 }

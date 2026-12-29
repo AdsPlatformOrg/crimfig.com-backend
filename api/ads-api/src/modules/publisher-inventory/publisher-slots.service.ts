@@ -175,7 +175,7 @@ export class PublisherSlotsService {
       )
       .limit(1);
 
-    if(!website)throw new NotFoundException('Promoter website not found or unauthorized');
+    if(!website)throw new NotFoundException('Publisher website not found or unauthorized');
     const slots = await this.db
       .select()
       .from(adstationSlots)
@@ -220,7 +220,7 @@ export class PublisherSlotsService {
       .limit(1);
 
     if (!website) {
-      throw new NotFoundException('Promoter website not found or unauthorized');
+      throw new NotFoundException('Publisher website not found or unauthorized');
     }
 
     if (website.verificationStatus !== 'verified') {
@@ -463,7 +463,7 @@ export class PublisherSlotsService {
       if (nextSlotType !== slot.slotType) {
         await tx.insert(adsSupplyStateHistory).values({
           entityType: 'slot', entityId: slot.id, dimension: 'slot_type', fromState: slot.slotType, toState: nextSlotType,
-          actorRole: 'promoter', reason: `Promoter turned AdStation ${nextSlotType === 'hybrid' ? 'on' : 'off'}`,
+          actorRole: 'promoter', reason: `Publisher turned AdStation ${nextSlotType === 'hybrid' ? 'on' : 'off'}`,
         });
       }
       if (nextLifecycle !== slot.lifecycleStatus) {
@@ -474,7 +474,7 @@ export class PublisherSlotsService {
           fromState: slot.lifecycleStatus,
           toState: nextLifecycle,
           actorRole: 'promoter',
-          reason: `Promoter updated slot lifecycle to ${nextLifecycle}`,
+          reason: `Publisher updated slot lifecycle to ${nextLifecycle}`,
         });
       }
 
