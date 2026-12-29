@@ -7,6 +7,7 @@ import * as schema from '@crimfig/database/schema';
 import { AdsOperationsService } from '../../../api/ads-api/src/modules/ads-operations/ads-operations.service';
 import { ModerationService } from '../../../api/ads-api/src/modules/moderation/moderation.service';
 import { SubmissionReviewService } from '../../../api/ads-api/src/modules/moderation/submission-review.service';
+import { AdsStaffGrants } from '../../../api/ads-api/src/modules/security/ads-staff-grants';
 import { VerificationService } from '../../../api/ads-api/src/modules/verification/verification.service';
 import { resolveTxtDnsProof } from '../../../api/ads-api/src/modules/verification/dns-proof-resolver';
 import { securityNoticeText } from '../../src/modules/email/security-notice-text';
@@ -15,7 +16,7 @@ jest.mock('dns/promises', () => ({ ...jest.requireActual('dns/promises'), resolv
 jest.mock('../../../api/ads-api/src/modules/verification/dns-proof-resolver', () => ({ resolveTxtDnsProof: jest.fn() }));
 const run = process.env.PLAN0202_PG_URL ? describe : describe.skip;
 
-/** Real migrations and real services on a temporary local database. Only the staff role lookup and DNS answers are replaced. */
+/** Real migrations and real services on a temporary local database. Only DNS answers are replaced. */
 run('PLAN-0201 and PLAN-0202 phase 2 on PostgreSQL', () => {
   let pool: Pool, db: any, reviews: SubmissionReviewService, moderation: ModerationService, operations: AdsOperationsService, verification: VerificationService;
   let admin: string, reviewer: string, manager: string, both: string;
@@ -33,7 +34,8 @@ run('PLAN-0201 and PLAN-0202 phase 2 on PostgreSQL', () => {
     db = drizzle(pool, { schema });
     [admin, reviewer, manager, both] = [await user(), await user(), await user(), await user()];
     const roles: Record<string, string[]> = { [admin]: ['ads_admin'], [reviewer]: ['ads_reviewer'], [manager]: ['ads_manager'], [both]: ['ads_reviewer', 'ads_manager'] };
-    const grants = { rolesFor: async (id: string) => roles[id] ?? [] } as any;
+    for (const [id, keys] of Object.entries(roles)) for (const key of keys) await pool.query("insert into platform_user_role_grants(user_id,role_key,scope,state,source) values($1,$2,'ads','active','fixture')", [id, key]);
+    const grants = new AdsStaffGrants(db);
     moderation = new ModerationService(db, grants);
     reviews = new SubmissionReviewService(db, moderation, grants);
     operations = new AdsOperationsService(db);

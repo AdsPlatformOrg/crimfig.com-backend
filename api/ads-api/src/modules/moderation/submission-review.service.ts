@@ -68,6 +68,8 @@ export class SubmissionReviewService {
 
   /** Everything the reviewer must see before one press decides it all. */
   async detail(submissionId: string, actorId: string) {
+    // Read before the transaction: a role lookup inside one locks its rows, which a read-only transaction refuses.
+    const roles = await this.staffGrants.rolesFor(actorId);
     return this.db.transaction(async tx => {
       await tx.execute(sql`set transaction isolation level repeatable read read only`);
       await tx.execute(sql`set local statement_timeout = '8s'`);
@@ -77,7 +79,6 @@ export class SubmissionReviewService {
       if (!campaign) throw new NotFoundException('Campaign not found.');
       const work = await this.waiting(tx, campaign, submissionId);
       if (!work.length) throw new ConflictException('This submission is no longer waiting for review.');
-      const roles = await this.staffGrants.rolesFor(actorId, tx);
       const firstReview = work.some(item => item.stage === 'reviewer');
       const passes = this.passes(roles, firstReview);
       const snapshot = submission.snapshot as { campaign?: any; stacks?: any[]; creatives?: any[]; targets?: any[] };
