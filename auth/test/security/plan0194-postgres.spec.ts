@@ -47,7 +47,7 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
     for (const file of ['authority-schema.sql', 'authority-schema-002-pilot.sql']) await admin.query(readFileSync(resolve(folder, file), 'utf8'));
     // A computer registered before this change.
     await q("INSERT INTO financial_authority.admin_devices VALUES('device-old','old','old','old',true)");
-    for (const file of ['authority-schema-003-computers.sql', 'authority-grants.sql']) await admin.query(readFileSync(resolve(folder, file), 'utf8'));
+    for (const file of ['authority-schema-003-computers.sql', 'authority-schema-004-safe-sending.sql', 'authority-grants.sql']) await admin.query(readFileSync(resolve(folder, file), 'utf8'));
     await q(`CREATE SCHEMA ${model}`);
     const tables = [schema.users, schema.individualProfiles, schema.mfaDevices, schema.billingBankAccounts] as any[], known = tables.map(getTableName);
     const enums = new Map(tables.flatMap(t => Object.values(getTableColumns(t)) as any[]).filter(c => c.enum).map(c => [c.enum.enumName, c.enum.enumValues]));

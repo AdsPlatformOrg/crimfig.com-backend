@@ -6,13 +6,9 @@ import * as schema from '@crimfig/database/schema';
 import { DATABASE_TOKEN } from '../database/database.module';
 
 /** Every env key that names admins. `minimum` is how many different admins the code needs before the work can finish. */
-const KEYS: { key: string; service: 'Ads' | 'Billing'; purpose: string; minimum: number; adsRoles?: string[] }[] = [
-  { key: 'BILLING_SETTLEMENT_OPERATOR_IDS', service: 'Billing', minimum: 2,
-    purpose: 'Release or reject promoter ad earnings and approve reward funding. One admin prepares, a different one approves.' },
-  { key: 'BILLING_REFUND_OPERATOR_IDS', service: 'Billing', minimum: 2,
-    purpose: 'Refund failed withdrawals. One admin prepares, a different one approves.' },
-  { key: 'BILLING_REWARDS_WORKER_OPERATOR_ID', service: 'Billing', minimum: 1,
-    purpose: 'Account used to give paid ad rewards automatically. It must also be on BILLING_SETTLEMENT_OPERATOR_IDS.' },
+const KEYS: { key: string; service: 'Ads' | 'Billing'; purpose: string; minimum: number; adsRoles?: string[]; financeRole?: boolean }[] = [
+  { key: 'BILLING_REWARDS_WORKER_OPERATOR_ID', service: 'Billing', minimum: 1, financeRole: true,
+    purpose: 'Account used to give paid ad rewards automatically. It must also have the Withdrawal approvals permission.' },
   { key: 'ADS_CFIG_FINALIZER_ACTOR_ID', service: 'Ads', minimum: 1, adsRoles: ['super_admin', 'ads_finance'],
     purpose: 'Account used to finalize daily House Ad rewards. It must be a Platform Admin or finance admin in Ads.' },
   { key: 'ADS_CPC_PROCESSOR_ACTOR', service: 'Ads', minimum: 0,
@@ -59,13 +55,13 @@ export class AdminEnvKeysService {
         accounts.set(user.id, { email: user.email, roles });
       }
     }
-    return keys.map(({ entries, adsRoles, ...item }) => {
+    return keys.map(({ entries, adsRoles, financeRole, ...item }) => {
       const found = (entries ?? []).flatMap(id => accounts.get(id) ?? []);
       return {
         ...item,
         available: entries !== undefined,
         admins: found.map(({ email, roles }) => ({
-          email, active: adsRoles ? roles[0].some(role => adsRoles.includes(role)) : roles.flat().length > 0,
+          email, active: financeRole ? roles[3].includes('super_admin') : adsRoles ? roles[0].some(role => adsRoles.includes(role)) : roles.flat().length > 0,
         })),
         unknown: (entries?.length ?? 0) - found.length,
       };

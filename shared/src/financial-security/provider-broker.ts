@@ -23,6 +23,9 @@ export class PaystackProviderBroker {
     const response = await this.request(`https://api.paystack.co${path}`, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10000),
       headers: { Authorization: `Bearer ${this.secret}` } });
     const body: any = await response.json();
+    // Only Paystack's own "this transfer does not exist". Any other failure stays an error.
+    if (input.kind === 'verify' && body?.status === false && (response.status === 404 || (response.status === 400
+      && (body.code === 'transfer_not_found' || /^transfer (reference )?not found\.?$/i.test(String(body.message)))))) return { missing: true };
     if (!response.ok || body?.status !== true) throw new Error('Provider observation unavailable');
     // Return only what reconciliation needs; customer and bank details stay inside the gateway.
     const transfer = (row: any) => ({ reference: row?.reference, amount: row?.amount, currency: row?.currency, domain: row?.domain, status: row?.status,

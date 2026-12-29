@@ -13,7 +13,7 @@ export class ProviderApprovalGate {
     try {
       return await this.store.transaction(async tx => {
         const record = await tx.load(request.reference);
-        if (!record || !['started','unknown','submitted'].includes(record.state)) return false;
+        if (!record || !['started','unknown','submitted'].includes(record.state) || record.outcome) return false;
         const b = record.binding, now = this.clock();
         if (!withdrawalReleased(b.environment) || b.environment !== environment || !payoutWithinBinding(b, record.payout) || request.amount !== record.payout.amountKobo || request.currency !== 'NGN'
           || request.recipient !== b.recipientCode || request.source !== 'balance') return false;

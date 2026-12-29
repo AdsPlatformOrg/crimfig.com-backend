@@ -484,6 +484,13 @@
       "when": 1798545600000,
       "tag": "0073_approval_computer_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1798549200000,
+      "tag": "0074_admin_security_reads",
+      "breakpoints": true
     }
   ]
 }

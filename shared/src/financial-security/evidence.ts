@@ -1,4 +1,4 @@
-import { AuthorityPool, PostgresFinancialAuthority } from './postgres-authority';
+import { AuthorityPool, PostgresFinancialAuthority, queueNotice } from './postgres-authority';
 import { WithdrawalBinding, withdrawalDigest } from './authorization';
 import { FinancialRiskCollector } from './collector';
 import { exactProviderTransfer } from './paystack-adapter';
@@ -32,6 +32,9 @@ interface SharedObservation { observedAt: number; floatUsdCents: number; reconci
 
 /** A claimed transfer may take this long to appear at the provider before it counts as unreconciled. */
 const PROVIDER_GRACE_MS = 2 * 60 * 1000;
+/** A refused transfer is looked up again after this long before its money goes back. */
+const REFUSAL_WAIT_MS = 10 * 60 * 1000;
+const REFUSAL_GRACE_MS = 15 * 60 * 1000;
 const RECONCILE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('financial-authority-global-allocation',0))";
 
@@ -72,20 +75,39 @@ export class FinancialEvidenceService {
       return ready.rows.length > 0;
     });
   }
+  /** One warning per payout whose result cannot be confirmed. Its money stays locked. */
+  private async reportUnconfirmed(reference: string): Promise<void> {
+    await this.write(async query => {
+      const seen = await query("SELECT 1 FROM financial_authority.notices WHERE kind='payout_unconfirmed' AND detail->>'reference'=$1 LIMIT 1", [reference]);
+      if (!seen.rows.length) await queueNotice({ query } as any, 'payout_unconfirmed', 'system', { reference });
+    });
+  }
   /** Each finished transfer frees its amount once, from a provider result bound to the exact withdrawal. */
   private async settle(now: number): Promise<{ settled: number; reconciled: boolean }> {
-    const open = await this.write(query => query(`SELECT i.binding,i.digest,i.payout,extract(epoch FROM a.allocated_at)*1000 AS allocated_ms
+    const open = await this.write(query => query(`SELECT i.binding,i.digest,i.payout,extract(epoch FROM a.allocated_at)*1000 AS allocated_ms,extract(epoch FROM i.refused_at)*1000 AS refused_ms
       FROM financial_authority.allocations a JOIN financial_authority.intents i ON i.reference=a.reference
       WHERE a.outstanding AND a.environment=$1 ORDER BY a.allocated_at LIMIT 100`, [this.environment]));
     let settled = 0, reconciled = open.rows.length < 100;
     for (const row of open.rows) {
       const binding = row.binding as WithdrawalBinding;
+      const refusedAt = row.refused_ms === null ? null : Number(row.refused_ms);
       let status: string;
       try {
         if (withdrawalDigest(binding) !== row.digest) throw new Error('Intent evidence mismatch');
-        status = exactProviderTransfer(await this.provider.verify(binding.reference), binding, row.payout).status;
-      } catch { if (now - Number(row.allocated_ms) > PROVIDER_GRACE_MS) reconciled = false; continue; }
-      if (!['success', 'failed', 'reversed'].includes(status)) continue;
+        const found = await this.provider.verify(binding.reference) as any;
+        if (found?.missing === true && refusedAt !== null) {
+          if (now - refusedAt < REFUSAL_WAIT_MS) continue;
+          // Paystack refused it, says it does not exist and does not list it. Only then was it never sent.
+          if ((await this.provider.transfersSince(Math.floor(Number(row.allocated_ms)) - 60 * 60 * 1000)).some(t => t.reference === binding.reference)) throw new Error('Provider answers disagree');
+          status = 'not_sent';
+        } else status = exactProviderTransfer(found, binding, row.payout).status;
+      } catch {
+        if (now - (refusedAt ?? Number(row.allocated_ms)) > (refusedAt === null ? PROVIDER_GRACE_MS : REFUSAL_GRACE_MS)) { reconciled = false; await this.reportUnconfirmed(binding.reference); }
+        continue;
+      }
+      // Paystack never pays a rejected, blocked or abandoned transfer.
+      if (['rejected', 'blocked', 'abandoned'].includes(status)) status = 'failed';
+      if (!['success', 'failed', 'reversed', 'not_sent'].includes(status)) continue;
       settled += await this.write(async query => {
         const result = await query(`UPDATE financial_authority.allocations SET outstanding=false,outcome=$2,settled_at=now()
           WHERE reference=$1 AND outstanding`, [binding.reference, status]);
@@ -100,13 +122,15 @@ export class FinancialEvidenceService {
     const rows = (await this.provider.transfersSince(now - RECONCILE_WINDOW_MS))
       .filter(row => !['failed', 'abandoned', 'rejected', 'blocked'].includes(String(row.status)));
     if (!rows.length) return 0;
-    const known = await this.write(query => query(`SELECT reference,binding,payout FROM financial_authority.intents
-      WHERE reference=ANY($1::text[]) AND state<>'pending'`, [rows.map(row => String(row.reference))]));
+    const known = await this.write(query => query(`SELECT i.reference,i.binding,i.payout,a.outcome FROM financial_authority.intents i
+      LEFT JOIN financial_authority.allocations a ON a.reference=i.reference WHERE i.reference=ANY($1::text[]) AND i.state<>'pending'`, [rows.map(row => String(row.reference))]));
     const sent = new Map(known.rows.map(row => [row.reference, row]));
     let unmatched = 0;
     for (const row of rows) {
       const ours = sent.get(String(row.reference));
-      if (ours?.binding.environment === this.environment && row.amount === ours.payout?.amountKobo) continue;
+      // Paid after its money went back to the owner is also money out without an approval.
+      const paidAfterReturn = row.status === 'success' && ['failed', 'not_sent'].includes(ours?.outcome);
+      if (!paidAfterReturn && ours?.binding.environment === this.environment && row.amount === ours.payout?.amountKobo) continue;
       const id = String(row.reference ?? 'missing').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 128) || 'missing';
       const seen = await this.write(query => query('SELECT state FROM financial_authority.incidents WHERE id=$1', [`${this.environment}:provider_reconciler:${id}`]));
       // Two reviewers have already examined and closed this one.
@@ -150,7 +174,8 @@ export class FinancialEvidenceService {
         VALUES('withdrawal',$1,$2,now(),now()+interval '30 seconds',$3) ON CONFLICT(id) DO UPDATE SET ready=EXCLUDED.ready,
         policy_version=EXCLUDED.policy_version,observed_at=EXCLUDED.observed_at,valid_until=EXCLUDED.valid_until,evidence_reference=EXCLUDED.evidence_reference`,
         [reasons.length === 0, policy.version, reasons.join(',') || 'all_checks_passed']);
-      await query("INSERT INTO financial_authority.service_heartbeats(service,observed_at) VALUES('evidence',now()) ON CONFLICT(service) DO UPDATE SET observed_at=EXCLUDED.observed_at");
+      await query(`INSERT INTO financial_authority.service_heartbeats AS h(service,observed_at,healthy_since) VALUES('evidence',now(),now()) ON CONFLICT(service) DO UPDATE
+        SET observed_at=EXCLUDED.observed_at,healthy_since=CASE WHEN h.observed_at>now()-interval '1 minute' THEN COALESCE(h.healthy_since,now()) ELSE now() END`);
     });
     return { ready: reasons.length === 0, assessed, settled: settlement.settled, unmatched, reasons };
   }

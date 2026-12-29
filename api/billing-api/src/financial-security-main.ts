@@ -39,7 +39,7 @@ export async function startFinancialAuthority() {
     if (!['test','live'].includes(environment)) throw new Error('Invalid provider environment');
     const secret = process.env.FINANCIAL_PAYSTACK_SECRET_KEY;
     const adapter = secret ? new IsolatedPaystackAdapter(secret, environment as 'test'|'live')
-      : { submit: async () => { throw new Error('Isolated provider credentials unavailable'); } };
+      : { balanceKobo: async () => { throw new Error('Isolated provider credentials unavailable'); }, submit: async () => { throw new Error('Isolated provider credentials unavailable'); } };
     const executor = new IndependentWithdrawalExecutor(store, adapter, {
       independentlyVerified: async () => {
         const { rows } = await authorityPool.query(`SELECT ready FROM financial_authority.runtime_readiness

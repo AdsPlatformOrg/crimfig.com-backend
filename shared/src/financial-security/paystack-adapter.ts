@@ -17,11 +17,24 @@ export function exactProviderTransfer(data: unknown, binding: WithdrawalBinding,
   return { reference: binding.reference, amountKobo: payout.amountKobo, recipientCode: binding.recipientCode,
     currency: 'NGN', environment: binding.environment, transferCode: value.transfer_code, status: value.status };
 }
+/** Paystack answered and clearly said no. Anything less certain is an unknown result, never this. */
+export class ProviderRefusedError extends Error {}
+/** These may follow a request that Paystack accepted, or say nothing about it. */
+const UNCLEAR_STATUS = [408, 409, 425, 429];
 /** Instantiate only inside the isolated executor. Fixed provider origin; no arbitrary URL or generic signing API. */
 export class IsolatedPaystackAdapter implements IsolatedPayoutAdapter {
   constructor(private readonly secret: string, private readonly environment: 'test' | 'live',
     private readonly request: typeof fetch = fetch) {
     if (!secret.startsWith(environment === 'live' ? 'sk_live_' : 'sk_test_') || secret.length < 20) throw new Error('Independent provider credentials unavailable');
+  }
+  /** Naira that can be sent now. */
+  async balanceKobo(): Promise<number> {
+    const response = await this.request('https://api.paystack.co/balance', { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(5_000),
+      headers: { Authorization: `Bearer ${this.secret}` } });
+    const body: any = await response.json();
+    const naira = Array.isArray(body?.data) ? body.data.filter((b: any) => b?.currency === 'NGN') : [];
+    if (!response.ok || body?.status !== true || naira.length !== 1 || !Number.isSafeInteger(naira[0].balance)) throw new Error('Provider balance unavailable');
+    return naira[0].balance;
   }
   private assertBinding(binding: WithdrawalBinding, payout: PayoutTerms) {
     withdrawalDigest(binding);
@@ -38,6 +51,7 @@ export class IsolatedPaystackAdapter implements IsolatedPayoutAdapter {
         recipient: binding.recipientCode, reference: binding.reference, reason: 'CrimFig Withdrawal' }),
     });
     const body: any = await response.json();
+    if (response.status >= 400 && response.status < 500 && !UNCLEAR_STATUS.includes(response.status) && body?.status === false && !body.data) throw new ProviderRefusedError('Provider refused the transfer');
     if (!response.ok || body?.status !== true) throw new Error('Provider submission unconfirmed');
     let transfer: VerifiedProviderTransfer;
     if (Number.isSafeInteger(body.data?.recipient) && body.data.recipient > 0) {
