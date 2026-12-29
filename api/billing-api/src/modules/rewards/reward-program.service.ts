@@ -497,7 +497,7 @@ export class RewardProgramService {
           sql`SELECT * FROM ads_promoters WHERE user_id=${userId} AND is_active AND NOT is_suspended FOR SHARE`,
         ),
       );
-      if (!promoter) throw new ForbiddenException("Active promoter required");
+      if (!promoter) throw new ForbiddenException("Active publisher required");
       const lots = rows(
         await tx.execute(
           sql`SELECT event_id,sum(available_delta)::text AS units FROM cfig_ledger WHERE promoter_id=${promoter.id} AND policy_id=${input.policyId} GROUP BY event_id HAVING sum(available_delta)>0 ORDER BY event_id`,

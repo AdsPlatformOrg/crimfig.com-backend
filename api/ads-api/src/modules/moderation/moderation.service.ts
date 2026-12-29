@@ -827,7 +827,7 @@ export class ModerationService {
       .returning();
 
     if (!updated) {
-      throw new NotFoundException('Promoter not found');
+      throw new NotFoundException('Publisher not found');
     }
 
     return updated;

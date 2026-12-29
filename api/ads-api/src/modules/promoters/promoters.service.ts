@@ -44,12 +44,12 @@ export function normalizePromoterWebsiteInput(
 
   if (parsed.protocol !== 'https:') {
     throw new BadRequestException(
-      'Promoter websites must use HTTPS (for example https://example.com)',
+      'Publisher websites must use HTTPS (for example https://example.com)',
     );
   }
   if (parsed.username || parsed.password || parsed.port) {
     throw new BadRequestException(
-      'Promoter website URL cannot include credentials or a custom port',
+      'Publisher website URL cannot include credentials or a custom port',
     );
   }
 
@@ -95,7 +95,7 @@ export class PromotersService {
   async getExistingPromoter(userId:string){
     if(!userId)throw new BadRequestException('User ID is required');
     const [promoter]=await this.db.select().from(adsPromoters).where(eq(adsPromoters.userId,userId)).limit(1);
-    if(!promoter)throw new NotFoundException('Promoter profile not found');
+    if(!promoter)throw new NotFoundException('Publisher profile not found');
     return promoter;
   }
 
@@ -132,7 +132,7 @@ export class PromotersService {
         .values({
           userId,
           type,
-          displayName: displayName || 'CrimFig Promoter',
+          displayName: displayName || 'CrimFig Publisher',
         })
         .onConflictDoNothing({ target: adsPromoters.userId });
 
@@ -142,7 +142,7 @@ export class PromotersService {
         .where(eq(adsPromoters.userId, userId))
         .limit(1);
       if (!promoter)
-        throw new NotFoundException('Promoter profile unavailable');
+        throw new NotFoundException('Publisher profile unavailable');
 
       // Update profile type or display name when explicitly registering or onboarding a website/app
       const needsTypeUpdate =
@@ -206,7 +206,7 @@ export class PromotersService {
     );
     if (crossOwnerClaim) {
       throw new ConflictException(
-        `Domain "${normalized.domain}" is already registered by another promoter account.`,
+        `Domain "${normalized.domain}" is already registered by another publisher account.`,
       );
     }
 
@@ -312,7 +312,7 @@ export class PromotersService {
       fromState: website.policyStatus || 'testing',
       toState: 'pending_approval',
       actorRole: 'promoter',
-      reason: 'Promoter submitted verified website for paid supply approval',
+      reason: 'Publisher submitted verified website for paid supply approval',
     });
 
     return updated;
@@ -481,7 +481,7 @@ export class PromotersService {
       .limit(1);
 
     if (!promoter) {
-      throw new NotFoundException('Promoter not found');
+      throw new NotFoundException('Publisher not found');
     }
 
     return {
