@@ -59,6 +59,7 @@ const campaignProperties = { id: str(), advertiserId: str(), title: str(), descr
   geoLocations: array(json()), startsAt: nullable(str()), endsAt: nullable(str()), createdAt: str(), updatedAt: str(),
   defaultStackId: str(), adStacks: array(stack), creatives: array(creative), formats: array(format),
   impressionsCount: num(), clicksCount: num(), hoversCount: num(), touchesCount: num(), rejectionReason: nullable(str()),
+  reviewFeedback: array(object({ targetType: enumeration('campaign', 'creative', 'stack'), targetId: str(), reasonCode: nullable(str()), advertiserNote: nullable(str()), decidedAt: str() })),
 };
 const campaign = object(campaignProperties, ['id', 'title', 'format', 'status', 'moderationStatus', 'budgetUsdCents', 'remainingBudgetUsdCents']);
 const asset = object({ assetId: str(), cdnUrl: nullable(str()), storageKey: str(), bytes: num(), mimeType: str(),

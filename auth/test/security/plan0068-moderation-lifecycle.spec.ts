@@ -205,7 +205,7 @@ describe('PLAN-0068 Moderation Lifecycle and Dual Review Invariants', () => {
           decision: 'approved',
           reviewerId: reviewer1Id,
         }),
-      ).rejects.toThrow(/An Ad Stack cannot be approved with zero approved Ads/);
+      ).rejects.toThrow(/An ad group cannot be approved with zero approved ads/);
     });
 
     it('rejects approving a campaign if it contains zero approved ads', async () => {
