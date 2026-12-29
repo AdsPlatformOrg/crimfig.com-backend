@@ -85,7 +85,7 @@ function database(row: any, lockedRow = row) {
     for: () => ({ limit: async () => lockedRow ? [lockedRow] : [] }),
   };
   const update: any = { set: (value: any) => { Object.assign(saved, value); return update; }, where: () => update, returning: async () => [saved] };
-  const insert: any = { values: () => ({ returning: async () => [] }) };
+  const insert: any = { values: () => ({ returning: async () => [], onConflictDoNothing: async () => undefined }) };
   const tx: any = {
     execute: jest.fn(async () => ({ rows: [] })),
     select: () => query,
