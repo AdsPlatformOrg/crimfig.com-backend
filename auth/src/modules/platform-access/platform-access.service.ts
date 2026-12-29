@@ -9,6 +9,7 @@ import {
 } from "@nestjs/common";
 import { sql } from "drizzle-orm";
 import {
+  queueSecurityEmail,
   readPlatformRoles,
   type PlatformScope,
 } from "@crimfig/database/schema";
@@ -204,6 +205,27 @@ export class PlatformAccessService {
       return proposal;
     });
   }
+  /** Saved with the change: one email for the account and one for the security addresses. */
+  private async announceAdministrator(tx: any, proposal: any) {
+    const kind =
+      proposal.action === "grant" ? "admin_access_given" : "admin_access_removed";
+    const detail = {
+      scope: proposal.scope as string,
+      ...(proposal.action === "grant" && proposal.grant_expires_at
+        ? { expiresAt: new Date(proposal.grant_expires_at).toISOString() }
+        : {}),
+    };
+    for (const [audience, userId] of [
+      ["account", proposal.target_user_id],
+      ["security", null],
+    ] as const)
+      await queueSecurityEmail(tx, {
+        key: `admin-access:${proposal.id}:${audience}`,
+        kind,
+        userId,
+        detail: { ...detail, audience },
+      });
+  }
   async decide(
     actor: string,
     id: string,
@@ -289,6 +311,11 @@ export class PlatformAccessService {
         await tx.execute(
           sql`INSERT INTO platform_user_role_grants(user_id,role_key,scope,state,expires_at,change_request_id,source) VALUES (${proposal.target_user_id}::uuid,${proposal.role_key},${proposal.scope},${proposal.action === "grant" ? "active" : "revoked"},${proposal.action === "grant" ? proposal.grant_expires_at : null}::timestamptz,${id}::uuid,'admin_management') ON CONFLICT(user_id,role_key,scope) DO UPDATE SET state=EXCLUDED.state,valid_from=clock_timestamp(),expires_at=EXCLUDED.expires_at,version=platform_user_role_grants.version+1,change_request_id=EXCLUDED.change_request_id,source=EXCLUDED.source,updated_at=clock_timestamp()`,
         );
+        if (
+          proposal.role_key === "super_admin" &&
+          (proposal.action === "grant" || prior?.state === "active")
+        )
+          await this.announceAdministrator(tx, proposal);
       }
       const result = rows(
         await tx.execute(
@@ -300,5 +327,77 @@ export class PlatformAccessService {
       );
       return result;
     });
+  }
+  /** Open requests from people who lost their authenticator. Listing needs the same role as deciding. */
+  async mfaResets(actor: string) {
+    return this.transaction(async (tx) => {
+      await this.administrator(tx, actor);
+      return rows(
+        await tx.execute(
+          sql`SELECT r.id,r.user_id,u.email,r.requested_at,r.expires_at FROM auth_mfa_resets r JOIN users u ON u.id=r.user_id WHERE r.state='pending' AND r.expires_at>clock_timestamp() ORDER BY r.requested_at LIMIT 100`,
+        ),
+      );
+    });
+  }
+  async decideMfaReset(
+    actor: string,
+    id: string,
+    input: { decision: "approve" | "reject"; reason: string; code: string },
+  ) {
+    if (
+      !uuid(id) ||
+      !["approve", "reject"].includes(input.decision) ||
+      typeof input.reason !== "string" ||
+      input.reason.trim().length < 3 ||
+      input.reason.length > 500
+    )
+      throw new BadRequestException("Decision and reason required");
+    const result = await this.transaction(async (tx) => {
+      await this.administrator(tx, actor, true);
+      const request = rows(
+        await tx.execute(
+          sql`SELECT r.*,u.email FROM auth_mfa_resets r JOIN users u ON u.id=r.user_id WHERE r.id=${id}::uuid FOR UPDATE OF r`,
+        ),
+      )[0];
+      if (!request) throw new NotFoundException("Request not found");
+      // One person with two accounts must not reset their own sign-in.
+      const people = rows(
+        await tx.execute(
+          sql`SELECT user_id,person_id FROM auth_financial_identities WHERE user_id IN (${actor}::uuid,${request.user_id}::uuid)`,
+        ),
+      );
+      const person = (user: string) =>
+        people.find((row) => row.user_id === user)?.person_id;
+      if (
+        request.user_id === actor ||
+        (person(request.user_id) &&
+          (!person(actor) || person(actor) === person(request.user_id)))
+      )
+        throw new ForbiddenException("A different person must decide this");
+      const now = new Date(
+        rows(await tx.execute(sql`SELECT clock_timestamp() AS now`))[0].now,
+      );
+      if (request.state !== "pending" || new Date(request.expires_at) <= now)
+        throw new ConflictException("Request expired or already decided");
+      if (
+        !(await this.mfa.consumeFinancialTotp(
+          tx,
+          actor,
+          input.code,
+          now.getTime(),
+        ))
+      )
+        throw new ForbiddenException(
+          "A fresh eligible authenticator code is required",
+        );
+      const state = input.decision === "approve" ? "approved" : "rejected";
+      await tx.execute(
+        sql`UPDATE auth_mfa_resets SET state=${state},decided_by=${actor}::uuid,decided_at=clock_timestamp(),reason=${input.reason.trim()} WHERE id=${id}::uuid`,
+      );
+      if (state === "approved")
+        await this.mfa.applyReset(tx, request.user_id, now.getTime());
+      return { id, state, email: request.email as string };
+    });
+    return { id: result.id, state: result.state };
   }
 }

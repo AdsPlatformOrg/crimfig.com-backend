@@ -1,8 +1,8 @@
-import { Injectable, Inject, NotFoundException, Logger } from '@nestjs/common';
+import { ConflictException, Injectable, Inject, NotFoundException, Logger } from '@nestjs/common';
 import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
-import { billingBankAccounts } from '@crimfig/database/schema';
+import { billingBankAccounts, queueSecurityEmail } from '@crimfig/database/schema';
 import { and, eq, desc } from 'drizzle-orm';
 import { PaystackService } from '../providers/paystack.service';
 
@@ -49,8 +49,14 @@ export class BankAccountsService {
       bankCode: params.bankCode,
     });
 
-    // 3. Save to database
-    const [existing] = await this.db
+    // 3. Save to database, together with the security email
+    return this.db.transaction(async tx => {
+    const notify = async (account: typeof billingBankAccounts.$inferSelect) => {
+      await queueSecurityEmail(tx, { key: `bank-added:${account.id}:${account.updatedAt.getTime()}`, kind: 'bank_added', userId: params.userId,
+        detail: { bankName: account.bankName, bankEnding: account.accountNumber.slice(-4) } });
+      return account;
+    };
+    const [existing] = await tx
       .select()
       .from(billingBankAccounts)
       .where(
@@ -63,7 +69,7 @@ export class BankAccountsService {
       .limit(1);
 
     if (existing) {
-      const [reactivated] = await this.db
+      const [reactivated] = await tx
         .update(billingBankAccounts)
         .set({
           accountName: resolved.account_name,
@@ -74,10 +80,10 @@ export class BankAccountsService {
         .where(eq(billingBankAccounts.id, existing.id))
         .returning();
 
-      return reactivated;
+      return notify(reactivated);
     }
 
-    const [saved] = await this.db
+    const [saved] = await tx
       .insert(billingBankAccounts)
       .values({
         userId: params.userId,
@@ -91,7 +97,8 @@ export class BankAccountsService {
       })
       .returning();
 
-    return saved;
+    return notify(saved);
+    });
   }
 
   /**
@@ -119,9 +126,16 @@ export class BankAccountsService {
       throw new NotFoundException('Bank account not found');
     }
 
-    await this.db
-      .delete(billingBankAccounts)
-      .where(eq(billingBankAccounts.id, id));
+    try {
+      await this.db.transaction(async tx => {
+        await tx.delete(billingBankAccounts).where(eq(billingBankAccounts.id, id));
+        await queueSecurityEmail(tx, { key: `bank-removed:${id}`, kind: 'bank_removed', userId, detail: { bankName: account.bankName, bankEnding: account.accountNumber.slice(-4) } });
+      });
+    } catch (error: any) {
+      // Withdrawal records keep pointing at the bank account they were paid to.
+      if ((error?.code ?? error?.cause?.code) === '23503') throw new ConflictException('This bank account has withdrawals, so it cannot be removed');
+      throw error;
+    }
 
     return { message: 'Bank account removed' };
   }

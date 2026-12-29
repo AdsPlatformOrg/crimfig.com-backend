@@ -34,7 +34,7 @@ export interface PriorityAlertStore {
   failed(id: string, token: string, reason: 'submission_unknown' | 'test_delivery_disabled' | 'recipient_rejected'): Promise<void>;
 }
 export interface UrgentEmailTransport {
-  submit(input: { messageId: string; recipient: string; subject: string; text: string }): Promise<{ providerId: string }>;
+  submit(input: { messageId: string; recipient: string | readonly string[]; subject: string; text: string }): Promise<{ providerId: string }>;
 }
 /** No ordinary error-monitor opt-out/suppression, no sensitive event payload in email, no fake delivery confirmation. */
 export class FinancialAlertWorker {

@@ -1,19 +1,19 @@
 import {
-  Injectable, Inject, BadRequestException, UnauthorizedException, ConflictException, ServiceUnavailableException,
+  Injectable, Inject, BadRequestException, UnauthorizedException, ConflictException, ForbiddenException, HttpException,
 } from '@nestjs/common';
-import { eq, and, isNull } from 'drizzle-orm';
-import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
+import { eq, and, gte, isNull, lt, sql } from 'drizzle-orm';
+import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'crypto';
+import * as argon2 from 'argon2';
 import * as QRCode from 'qrcode';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
 import { DATABASE_TOKEN } from '../database/database.module';
-import { EmailService } from '../email/email.service';
 import { config } from '../../config/config';
 import { CrimfigLogger, FINANCIAL_SECURITY_POLICY } from '@crimfig/shared';
 
 import { TokensService } from '../tokens/tokens.service';
+import { MFA_FAILURE_WINDOW_MS, MFA_MAX_FAILURES, MFA_SETUP_WINDOW_MS, isPlatformAdministrator } from './mfa.policy';
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const { generateSecret, generateURI, verifySync } = require('otplib');
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -26,7 +26,8 @@ const { generateSecret, generateURI, verifySync } = require('otplib');
 
 const BACKUP_CODE_COUNT = 8;
 const BACKUP_CODE_LENGTH = 8;
-const MFA_ENROLLMENT_ENABLED = false;
+const TOTP_STEP_MS = 30_000;
+type Failure = { failure: 'limited' | 'password' | 'code' | 'account' };
 
 function validTotp(code: string, secret: string, now = Date.now()): boolean {
   if (!/^\d{6}$/.test(code)) return false;
@@ -41,7 +42,6 @@ export class MfaService {
 
   constructor(
     @Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>,
-    private readonly emailService: EmailService,
     private readonly tokensService: TokensService,
   ) {
     this.encKey = Buffer.from(config.ENCRYPTION.KEY, 'hex');
@@ -81,149 +81,131 @@ export class MfaService {
     );
   }
 
-  // ── TOTP Enrollment ───────────────────────────────────────────────────────
+  // ── Shared checks ─────────────────────────────────────────────────────────
 
-  async initiateTotpEnrollment(userId: string, userEmail: string): Promise<{
-    secret: string;
-    qrCodeDataUrl: string;
-    otpauthUrl: string;
-  }> {
-    if (!MFA_ENROLLMENT_ENABLED) {
-      throw new ServiceUnavailableException('Multi-factor authentication setup is not enabled yet and is coming soon.');
+  /**
+   * Runs one attempt at a time per account. Work returns a failure instead of throwing, so the failed attempt is
+   * saved with the transaction and still counts towards the limit.
+   */
+  private async attempt<T extends object>(userId: string, work: (tx: any, now: number) => Promise<T | Failure>): Promise<T> {
+    const result = await this.db.transaction(async tx => {
+      await tx.execute(sql`set local lock_timeout = '3s'`);
+      await tx.execute(sql`set local statement_timeout = '8s'`);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`mfa:${userId}`},0))`);
+      const now = Date.now();
+      const [recent] = await tx.select({ count: sql<number>`count(*)::integer` }).from(schema.mfaAttempts)
+        .where(and(eq(schema.mfaAttempts.userId, userId), gte(schema.mfaAttempts.failedAt, new Date(now - MFA_FAILURE_WINDOW_MS))));
+      if (!recent || recent.count >= MFA_MAX_FAILURES) return { failure: 'limited' } as Failure;
+      const outcome = await work(tx, now);
+      if ('failure' in outcome && outcome.failure !== 'account') {
+        await tx.insert(schema.mfaAttempts).values({ userId, failedAt: new Date(now) });
+        await tx.delete(schema.mfaAttempts).where(and(eq(schema.mfaAttempts.userId, userId), lt(schema.mfaAttempts.failedAt, new Date(now - MFA_FAILURE_WINDOW_MS))));
+      }
+      return outcome;
+    });
+    if (!('failure' in result)) return result as T;
+    this.logger.warn('MFA_ATTEMPT_REJECTED', { userId, reason: result.failure });
+    if (result.failure === 'limited') throw new HttpException('Too many attempts. Wait 15 minutes, then try again.', 429);
+    if (result.failure === 'account') throw new UnauthorizedException('Account is not available');
+    // Not 401: the browser session is still valid, and 401 would drop it.
+    throw new ForbiddenException({ statusCode: 403, code: result.failure === 'password' ? 'PASSWORD_REJECTED' : 'CODE_REJECTED',
+      message: result.failure === 'password' ? 'Password was not accepted' : 'That code was not accepted' });
+  }
+  private async activeUser(tx: any, userId: string) {
+    const [user] = await tx.select().from(schema.users).where(eq(schema.users.id, userId)).for('update');
+    return user && user.status !== 'SUSPENDED' && user.status !== 'DELETED' ? user : null;
+  }
+  private async passwordMatches(user: { passwordHash: string | null }, password: string) {
+    if (!user.passwordHash || typeof password !== 'string' || !password || password.length > 128) return false;
+    try { return await argon2.verify(user.passwordHash, password); } catch { return false; }
+  }
+  /** Accepts the current code or the one just before it, and uses each code once per device. */
+  private async consumeTotp(tx: any, device: { id: string; secretOrPublicKey: string }, code: string, now: number): Promise<boolean> {
+    const secret = this.decryptSecret(device.secretOrPublicKey);
+    const at = [now, now - TOTP_STEP_MS].find(time => validTotp(code, secret, time));
+    if (at === undefined) return false;
+    const used = await tx.insert(schema.financialTotpUses).values({ deviceId: device.id, step: Math.floor(at / TOTP_STEP_MS) })
+      .onConflictDoNothing().returning({ deviceId: schema.financialTotpUses.deviceId });
+    return used.length === 1;
+  }
+  private devices(tx: any, userId: string, type: 'TOTP' | 'BACKUP_CODE') {
+    return tx.select().from(schema.mfaDevices).where(and(eq(schema.mfaDevices.userId, userId), eq(schema.mfaDevices.type, type),
+      eq(schema.mfaDevices.isVerified, true), isNull(schema.mfaDevices.revokedAt))).for('update');
+  }
+  /** Sign-in and turning off accept a backup code. Approving money never does. */
+  private async consumeSignInCode(tx: any, userId: string, code: string, now: number): Promise<'TOTP' | 'BACKUP_CODE' | null> {
+    if (/^\d{6}$/.test(code)) {
+      for (const device of await this.devices(tx, userId, 'TOTP')) {
+        if (!await this.consumeTotp(tx, device, code, now)) continue;
+        await tx.update(schema.mfaDevices).set({ lastUsedAt: new Date(now) }).where(eq(schema.mfaDevices.id, device.id));
+        return 'TOTP';
+      }
+      return null;
     }
-
-    // Block if MFA already active
-    const existingActive = await this.db.query.mfaDevices.findFirst({
-      where: and(
-        eq(schema.mfaDevices.userId, userId),
-        eq(schema.mfaDevices.type, 'TOTP'),
-        isNull(schema.mfaDevices.revokedAt),
-        eq(schema.mfaDevices.isVerified, true),
-      ),
-    });
-    if (existingActive) throw new ConflictException('TOTP is already enabled on this account');
-
-    const secret = generateSecret();
-    const otpauthUrl = generateURI({ issuer: 'CrimFig', label: userEmail, secret });
-    const qrCodeDataUrl = await QRCode.toDataURL(otpauthUrl);
-
-    // Store encrypted secret — not yet verified
-    await this.db.insert(schema.mfaDevices).values({
-      userId,
-      type: 'TOTP',
-      secretOrPublicKey: this.encryptSecret(secret),
-      nickname: 'Authenticator App',
-      isVerified: false,
-      isPrimary: false,
-    });
-
-    return { secret, qrCodeDataUrl, otpauthUrl };
+    if (!/^[A-F0-9]{8}$/i.test(code)) return null;
+    for (const device of await this.devices(tx, userId, 'BACKUP_CODE')) {
+      if (!timingSafeEqual(Buffer.from(this.decryptSecret(device.secretOrPublicKey).toUpperCase()), Buffer.from(code.toUpperCase()))) continue;
+      await tx.update(schema.mfaDevices).set({ revokedAt: new Date(now) }).where(eq(schema.mfaDevices.id, device.id));
+      return 'BACKUP_CODE';
+    }
+    return null;
+  }
+  private async requireEnrollment(userId: string) {
+    if (!await isPlatformAdministrator(this.db, userId)) throw new ForbiddenException('Only platform administrators can set up an authenticator app.');
+  }
+  /** Saved with the change. An administrator's change also goes to the security addresses. */
+  private async announce(tx: any, userId: string, change: 'on' | 'off' | 'reset', now: number) {
+    await schema.queueSecurityEmail(tx, { key: `two-step-${change}:${userId}:${now}`, kind: `two_step_${change}`, userId });
+    if (await isPlatformAdministrator(tx, userId)) await schema.queueSecurityEmail(tx, { key: `admin-two-step-${change}:${userId}:${now}`, kind: `admin_two_step_${change}`, userId: null });
   }
 
-  async confirmTotpEnrollment(userId: string, userEmail: string, code: string): Promise<{ backupCodes: string[] }> {
-    if (!MFA_ENROLLMENT_ENABLED) {
-      throw new ServiceUnavailableException('Multi-factor authentication setup is not enabled yet and is coming soon.');
-    }
+  // ── Setup ─────────────────────────────────────────────────────────────────
 
-    const device = await this.db.query.mfaDevices.findFirst({
-      where: and(
-        eq(schema.mfaDevices.userId, userId),
-        eq(schema.mfaDevices.type, 'TOTP'),
-        eq(schema.mfaDevices.isVerified, false),
-        isNull(schema.mfaDevices.revokedAt),
-      ),
+  async initiateTotpEnrollment(userId: string, userEmail: string, password: string): Promise<{ secret: string; qrCodeDataUrl: string; otpauthUrl: string }> {
+    await this.requireEnrollment(userId);
+    const secret = generateSecret();
+    const otpauthUrl = generateURI({ issuer: 'CrimFig', label: userEmail, secret });
+    const result = await this.attempt(userId, async (tx, now) => {
+      const user = await this.activeUser(tx, userId);
+      if (!user) return { failure: 'account' };
+      if (!await this.passwordMatches(user, password)) return { failure: 'password' };
+      if (user.mfaEnabled || (await this.devices(tx, userId, 'TOTP')).length) return { exists: true };
+      // Starting again replaces an unfinished setup.
+      await tx.update(schema.mfaDevices).set({ revokedAt: new Date(now) }).where(and(eq(schema.mfaDevices.userId, userId),
+        eq(schema.mfaDevices.isVerified, false), isNull(schema.mfaDevices.revokedAt)));
+      await tx.insert(schema.mfaDevices).values({ userId, type: 'TOTP', secretOrPublicKey: this.encryptSecret(secret),
+        nickname: 'Authenticator App', isVerified: false, isPrimary: false, createdAt: new Date(now) });
+      return { exists: false };
     });
-    if (!device) throw new BadRequestException('No pending TOTP enrollment found. Call /mfa/totp/enroll first.');
+    if (result.exists) throw new ConflictException('Two-step sign-in is already on for this account');
+    return { secret, qrCodeDataUrl: await QRCode.toDataURL(otpauthUrl), otpauthUrl };
+  }
 
-    const plainSecret = this.decryptSecret(device.secretOrPublicKey);
-    const isValid = validTotp(code, plainSecret);
-    if (!isValid) throw new BadRequestException('Invalid TOTP code. Please try again.');
-
-    // Mark device as verified + primary
-    await this.db.update(schema.mfaDevices)
-      .set({ isVerified: true, isPrimary: true, lastUsedAt: new Date() })
-      .where(eq(schema.mfaDevices.id, device.id));
-
-    // Enable MFA on user record
-    await this.db.update(schema.users)
-      .set({ mfaEnabled: true })
-      .where(eq(schema.users.id, userId));
-
-    // Generate and store backup codes (encrypted, single-use)
+  /** Backup codes are returned once, on this response only. */
+  async confirmTotpEnrollment(userId: string, code: string): Promise<{ backupCodes: string[] }> {
+    await this.requireEnrollment(userId);
     const plainCodes = this.generateBackupCodes();
-    await Promise.all(
-      plainCodes.map((code) =>
-        this.db.insert(schema.mfaDevices).values({
-          userId,
-          type: 'BACKUP_CODE',
-          secretOrPublicKey: this.encryptSecret(code),
-          nickname: 'Backup Code',
-          isVerified: true,
-          isPrimary: false,
-        }),
-      ),
-    );
-
-    // Email backup codes to user
-    await this.emailService.sendMfaBackupCodesEmail({ email: userEmail }, plainCodes);
-
+    const result = await this.attempt(userId, async (tx, now) => {
+      if (!await this.activeUser(tx, userId)) return { failure: 'account' };
+      const [device] = await tx.select().from(schema.mfaDevices).where(and(eq(schema.mfaDevices.userId, userId), eq(schema.mfaDevices.type, 'TOTP'),
+        eq(schema.mfaDevices.isVerified, false), isNull(schema.mfaDevices.revokedAt), gte(schema.mfaDevices.createdAt, new Date(now - MFA_SETUP_WINDOW_MS)))).for('update');
+      if (!device) return { missing: true };
+      if (!await this.consumeTotp(tx, device, code, now)) return { failure: 'code' };
+      await tx.update(schema.mfaDevices).set({ isVerified: true, isPrimary: true, lastUsedAt: new Date(now), confirmedAt: new Date(now) })
+        .where(eq(schema.mfaDevices.id, device.id));
+      await tx.insert(schema.mfaDevices).values(plainCodes.map(value => ({ userId, type: 'BACKUP_CODE' as const,
+        secretOrPublicKey: this.encryptSecret(value), nickname: 'Backup Code', isVerified: true, isPrimary: false })));
+      await tx.update(schema.users).set({ mfaEnabled: true }).where(eq(schema.users.id, userId));
+      await this.announce(tx, userId, 'on', now);
+      return { missing: false };
+    });
+    if (result.missing) throw new BadRequestException('Setup expired. Start again.');
     this.logger.audit('MFA_TOTP_ENROLLED', { userId });
     return { backupCodes: plainCodes };
   }
 
-  // ── TOTP Verification (used during login challenge) ───────────────────────
+  // ── Approving money ───────────────────────────────────────────────────────
 
-  async verifyTotpCode(userId: string, code: string): Promise<boolean> {
-    // Try TOTP device first
-    const totpDevice = await this.db.query.mfaDevices.findFirst({
-      where: and(
-        eq(schema.mfaDevices.userId, userId),
-        eq(schema.mfaDevices.type, 'TOTP'),
-        eq(schema.mfaDevices.isVerified, true),
-        isNull(schema.mfaDevices.revokedAt),
-      ),
-    });
-
-    if (totpDevice) {
-      const plainSecret = this.decryptSecret(totpDevice.secretOrPublicKey);
-      if (validTotp(code, plainSecret)) {
-        await this.db.update(schema.mfaDevices)
-          .set({ lastUsedAt: new Date() })
-          .where(eq(schema.mfaDevices.id, totpDevice.id));
-        this.logger.audit('MFA_VERIFY_SUCCESS', { userId, method: 'TOTP' });
-        return true;
-      }
-    }
-
-    // Try backup codes (8-char hex)
-    if (code.length === BACKUP_CODE_LENGTH) {
-      const backupDevices = await this.db.query.mfaDevices.findMany({
-        where: and(
-          eq(schema.mfaDevices.userId, userId),
-          eq(schema.mfaDevices.type, 'BACKUP_CODE'),
-          eq(schema.mfaDevices.isVerified, true),
-          isNull(schema.mfaDevices.revokedAt),
-        ),
-      });
-
-      for (const bdevice of backupDevices) {
-        const storedCode = this.decryptSecret(bdevice.secretOrPublicKey);
-        if (storedCode.toUpperCase() === code.toUpperCase()) {
-          // Single-use: revoke immediately
-          await this.db.update(schema.mfaDevices)
-            .set({ revokedAt: new Date() })
-            .where(eq(schema.mfaDevices.id, bdevice.id));
-          this.logger.audit('MFA_VERIFY_SUCCESS', { userId, method: 'BACKUP_CODE' });
-          return true;
-        }
-      }
-    }
-
-    this.logger.warn('MFA_VERIFY_FAILED', { userId });
-    return false;
-  }
-
-  // ── Disable MFA ───────────────────────────────────────────────────────────
   /** Financial authorization uses a fresh TOTP only and consumes its device/time step in the caller's transaction. */
   async consumeFinancialTotp(tx: any, userId: string, code: string, now: number): Promise<boolean> {
     if (!/^\d{6}$/.test(code) || !Number.isSafeInteger(now) || now <= 0) return false;
@@ -234,7 +216,7 @@ export class MfaService {
     const step = Math.floor(now / 30_000);
     for (const device of devices) {
       // An MFA reset/new device cannot immediately authorize a money movement.
-      const enrolledAt = new Date(device.createdAt).getTime();
+      const enrolledAt = device.confirmedAt ? new Date(device.confirmedAt).getTime() : NaN;
       if (!Number.isFinite(enrolledAt) || now - enrolledAt < FINANCIAL_SECURITY_POLICY.recoveryCooldownMs) continue;
       if (!validTotp(code, this.decryptSecret(device.secretOrPublicKey), now)) continue;
       const inserted = await tx.insert(schema.financialTotpUses).values({ deviceId: device.id, step })
@@ -247,27 +229,49 @@ export class MfaService {
   }
 
 
-  async disableMfa(userId: string, confirmCode: string): Promise<{ message: string }> {
-    if (!MFA_ENROLLMENT_ENABLED) {
-      throw new ServiceUnavailableException('Multi-factor authentication is not enabled yet and is coming soon.');
-    }
-    const isValid = await this.verifyTotpCode(userId, confirmCode);
-    if (!isValid) throw new UnauthorizedException('Invalid MFA code');
+  // ── Turning off and resetting ─────────────────────────────────────────────
 
-    // Revoke all MFA devices
-    await this.db.update(schema.mfaDevices)
-      .set({ revokedAt: new Date() })
-      .where(and(
-        eq(schema.mfaDevices.userId, userId),
-        isNull(schema.mfaDevices.revokedAt),
-      ));
+  private async revokeAll(tx: any, userId: string, now: number) {
+    await tx.update(schema.mfaDevices).set({ revokedAt: new Date(now) }).where(and(eq(schema.mfaDevices.userId, userId), isNull(schema.mfaDevices.revokedAt)));
+    await tx.update(schema.users).set({ mfaEnabled: false }).where(eq(schema.users.id, userId));
+  }
 
-    await this.db.update(schema.users)
-      .set({ mfaEnabled: false })
-      .where(eq(schema.users.id, userId));
-
+  async disableMfa(userId: string, password: string, code: string): Promise<{ message: string }> {
+    await this.attempt(userId, async (tx, now) => {
+      const user = await this.activeUser(tx, userId);
+      if (!user) return { failure: 'account' };
+      if (!await this.passwordMatches(user, password)) return { failure: 'password' };
+      if (!await this.consumeSignInCode(tx, userId, code, now)) return { failure: 'code' };
+      await this.revokeAll(tx, userId, now);
+      await this.announce(tx, userId, 'off', now);
+      return { done: true };
+    });
     this.logger.audit('MFA_DISABLED', { userId });
-    return { message: 'Two-factor authentication has been disabled' };
+    return { message: 'Two-step sign-in is off' };
+  }
+
+  /** Called only after the password was accepted. The answer is the same whether or not a request was already open. */
+  async requestReset(userId: string): Promise<{ message: string }> {
+    await this.attempt(userId, async (tx, now) => {
+      const user = await this.activeUser(tx, userId);
+      if (!user?.mfaEnabled) return { failure: 'account' };
+      const [open] = await tx.select().from(schema.mfaResets).where(and(eq(schema.mfaResets.userId, userId), eq(schema.mfaResets.state, 'pending'))).for('update');
+      const expiresAt = new Date(now + 7 * 24 * 60 * 60 * 1000);
+      if (!open) await tx.insert(schema.mfaResets).values({ userId, expiresAt });
+      else if (new Date(open.expiresAt).getTime() <= now) await tx.update(schema.mfaResets).set({ requestedAt: new Date(now), expiresAt }).where(eq(schema.mfaResets.id, open.id));
+      return { done: true };
+    });
+    this.logger.audit('MFA_RESET_REQUESTED', { userId });
+    return { message: 'Your request was sent. An administrator will check it is you before resetting two-step sign-in.' };
+  }
+
+  /** The caller has already locked the request and checked the deciding administrator inside this transaction. */
+  async applyReset(tx: any, userId: string, now: number): Promise<void> {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`mfa:${userId}`},0))`);
+    await this.revokeAll(tx, userId, now);
+    await this.announce(tx, userId, 'reset', now);
+    await tx.delete(schema.mfaAttempts).where(eq(schema.mfaAttempts.userId, userId));
+    await tx.update(schema.refreshTokens).set({ revokedAt: new Date(now) }).where(and(eq(schema.refreshTokens.userId, userId), isNull(schema.refreshTokens.revokedAt)));
   }
 
   // ── Status ─────────────────────────────────────────────────────────────────
@@ -295,7 +299,10 @@ export class MfaService {
       mfaEnabled: !!activeDevice,
       totpConfigured: !!activeDevice,
       backupCodesRemaining: backupDevices.length,
-      enrollmentAvailable: false,
+      enrollmentAvailable: !activeDevice && await isPlatformAdministrator(this.db, userId),
+      // A new authenticator can approve money only after this time.
+      approvalsFrom: activeDevice?.confirmedAt
+        ? new Date(new Date(activeDevice.confirmedAt).getTime() + FINANCIAL_SECURITY_POLICY.recoveryCooldownMs).toISOString() : null,
     };
   }
 
@@ -307,16 +314,15 @@ export class MfaService {
     clientId: string = 'crimfig_auth',
     deviceFingerprint?: string,
   ) {
-    if (!MFA_ENROLLMENT_ENABLED) {
-      throw new ServiceUnavailableException('Multi-factor authentication is not enabled yet and is coming soon.');
-    }
-    const isValid = await this.verifyTotpCode(userId, code);
-    if (!isValid) {
-      throw new UnauthorizedException('Invalid or expired MFA code');
-    }
+    const { method } = await this.attempt(userId, async (tx, now) => {
+      const user = await this.activeUser(tx, userId);
+      if (!user?.mfaEnabled) return { failure: 'account' };
+      const accepted = await this.consumeSignInCode(tx, userId, code, now);
+      return accepted ? { method: accepted } : { failure: 'code' };
+    });
 
     const tokens = await this.tokensService.issueTokenPair(userId, clientId, deviceFingerprint);
-    this.logger.audit('AUTH_LOGIN_MFA_SUCCESS', { userId });
+    this.logger.audit('AUTH_LOGIN_MFA_SUCCESS', { userId, method });
     return tokens;
   }
 }

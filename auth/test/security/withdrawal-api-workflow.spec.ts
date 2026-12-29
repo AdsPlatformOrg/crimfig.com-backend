@@ -5,30 +5,35 @@ import { WithdrawalsController } from '../../../api/billing-api/src/modules/with
 function fixture(duplicate=false) {
   const ledger:any={reserve:jest.fn(async()=>({withdrawalId:'id',reference:'reference',status:'pending',alreadyReserved:duplicate})),dispatchIntent:jest.fn(async()=>({status:'processing'})),cancel:jest.fn(async()=>({status:'cancelled'}))};
   const dispatch:any={dispatch:jest.fn(async()=>({status:'processing',confirmation:'unconfirmed'})),recover:jest.fn(async()=>({status:'completed',confirmation:'confirmed'}))};
+  const authority:any={confirm:jest.fn(async()=> 'a'.repeat(64))};
   const unused=new Proxy({},{get(){throw Error('Unexpected legacy/provider/FX effect');}});
-  return {ledger,dispatch,service:new WithdrawalsService(unused as any,unused as any,unused as any,unused as any,ledger,dispatch,{authorize:jest.fn(async()=> 'a'.repeat(64))} as any)};
+  return {ledger,dispatch,authority,service:new WithdrawalsService(unused as any,unused as any,unused as any,unused as any,ledger,dispatch,authority)};
 }
 const input={userId:'owner',requestId:'request',bankAccountId:'bank',amountUsd:5.01,quoteId:'quote'};
 it.each([0,4.99,5.001,NaN,Infinity,21474836.48])('invalid amount %s cannot reach reservation',async amountUsd=>{
   const {service,ledger}=fixture();await expect(service.requestWithdrawal({...input,amountUsd})).rejects.toThrow();expect(ledger.reserve).not.toHaveBeenCalled();
 });
-it('withdrawal create reserves canonical cents and sends through one dispatch authority',async()=>{
+it('a withdrawal request sets the money aside and waits for an admin; it never sends anything',async()=>{
   const {service,ledger,dispatch}=fixture();
   const result=await service.requestWithdrawal(input);
   expect(ledger.reserve).toHaveBeenCalledWith('owner','request','bank',501,'quote','a'.repeat(64));
-  expect(dispatch.dispatch).toHaveBeenCalledWith('owner','reference');expect(result.confirmation).toBe('unconfirmed');
+  expect(dispatch.dispatch).not.toHaveBeenCalled();expect(result.confirmation).toBe('waiting_for_approval');
+});
+it('money is never set aside when the emailed code is not confirmed',async()=>{
+  const {service,ledger,authority}=fixture();authority.confirm.mockRejectedValue(new Error('no code'));
+  await expect(service.requestWithdrawal(input)).rejects.toThrow('no code');expect(ledger.reserve).not.toHaveBeenCalled();
 });
 it('duplicate withdrawal creation returns recovery state without dispatching again or obtaining new FX',async()=>{
   const {service,dispatch,ledger}=fixture(true);
-  expect((await service.requestWithdrawal(input)).confirmation).toBe('recovery_required');
-  expect(dispatch.dispatch).not.toHaveBeenCalled();expect(ledger.dispatchIntent).toHaveBeenCalledWith('owner','reference',false);
+  expect(await service.requestWithdrawal(input)).toMatchObject({confirmation:'waiting_for_approval',alreadyReserved:true});
+  expect(dispatch.dispatch).not.toHaveBeenCalled();expect(ledger.dispatchIntent).not.toHaveBeenCalled();
 });
 it('all owner endpoint identities derive from the verified request, never body identity',async()=>{
   const {service,ledger,dispatch}=fixture();const controller=new WithdrawalsController(service),req={user:{sub:'verified-owner'}};
   await controller.requestWithdrawal(req,{requestId:'request',bankAccountId:'bank',amountUsd:5,quoteId:'quote',userId:'forged'} as any);
   expect(ledger.reserve).toHaveBeenCalledWith('verified-owner','request','bank',500,'quote','a'.repeat(64));
   await controller.recover(req,'ref');expect(dispatch.recover).toHaveBeenCalledWith('verified-owner','ref');
-  await controller.dispatch(req,'ref');expect(dispatch.dispatch).toHaveBeenCalledWith('verified-owner','ref');
+  expect((controller as any).dispatch).toBeUndefined();expect(dispatch.dispatch).not.toHaveBeenCalled();
   await controller.cancel(req,'ref');expect(ledger.cancel).toHaveBeenCalledWith('verified-owner','ref');
 });
 

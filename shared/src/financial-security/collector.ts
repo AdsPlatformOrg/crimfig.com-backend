@@ -13,7 +13,8 @@ export class FinancialRiskCollector {
     const assessment = assessFinancialObservation(binding, observation, now);
     const db = await this.pool.connect();
     try {
-      await db.query('BEGIN'); await db.query("SET LOCAL statement_timeout='5s'");
+      await db.query('BEGIN'); await db.query("SET LOCAL lock_timeout='3s'"); await db.query("SET LOCAL statement_timeout='5s'");
+      await db.query("SELECT pg_advisory_xact_lock(hashtextextended('financial-authority-global-allocation',0))");
       await db.query(`INSERT INTO financial_authority.assessments(digest,assessment,observed_at) VALUES($1,$2,$3)
         ON CONFLICT(digest) DO UPDATE SET assessment=EXCLUDED.assessment,observed_at=EXCLUDED.observed_at
         WHERE financial_authority.assessments.observed_at < EXCLUDED.observed_at`,

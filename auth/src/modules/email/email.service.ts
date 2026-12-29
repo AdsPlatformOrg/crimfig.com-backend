@@ -1,8 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { BrevoClient } from '@getbrevo/brevo';
 import { config } from '../../config/config';
+import type { SecurityEmailKind } from '@crimfig/database/schema';
+import { securityNoticeText } from './security-notice-text';
 import { CrimfigLogger, escapeHtml, sanitizeMonitorString } from '@crimfig/shared';
 
+export interface WithdrawalCodeEmail { code: string; amountUsdCents: number; bankName: string; accountEnding: string }
 export interface ErrorAlertEmailDeliveryResult {
   accepted: boolean;
   providerMessageId?: string;
@@ -69,10 +72,10 @@ export class EmailService {
     subject: string;
     htmlContent: string;
     textContent?: string;
-  }): Promise<void> {
+  }): Promise<boolean> {
     if (!this.client) {
       this.logger.warn('Brevo client not initialized. Skipping email send.', { to: params.to.email, subject: params.subject });
-      return;
+      return false;
     }
 
     try {
@@ -84,8 +87,10 @@ export class EmailService {
         textContent: params.textContent ?? params.subject,
       });
       this.logger.log('Email sent successfully via Brevo', { to: params.to.email, subject: params.subject });
+      return true;
     } catch (err: unknown) {
       this.logger.error('Failed to send email via Brevo', String(err), { to: params.to.email, subject: params.subject });
+      return false;
     }
   }
 
@@ -195,29 +200,38 @@ export class EmailService {
     };
   }
 
-  /**
-   * Send MFA backup codes to the user after TOTP enrollment.
-   */
-  async sendMfaBackupCodesEmail(to: { email: string; name?: string }, codes: string[]): Promise<void> {
-    await this.send({ to, ...this.buildMfaBackupCodesEmail(to.name, codes) });
+  /** The code is only in the body, never in the subject or a log. True means the email provider accepted it. */
+  async sendWithdrawalCode(to: { email: string }, details: WithdrawalCodeEmail): Promise<boolean> {
+    return this.send({ to, ...this.buildWithdrawalCode(details) });
+  }
+  private buildWithdrawalCode({ code, amountUsdCents, bankName, accountEnding }: WithdrawalCodeEmail) {
+    const request = `$${(amountUsdCents / 100).toFixed(2)} to ${bankName}, account ending ${accountEnding}`;
+    const warning = 'Never share this code. CrimFig staff will never ask for it. If you did not ask for this withdrawal, change your password and contact support right away.';
+    return { subject: 'Your CrimFig withdrawal code',
+      textContent: `Your code is ${code}\n\nUse it to confirm this withdrawal: ${request}.\nIt works once and expires in 10 minutes.\n\n${warning}`,
+      htmlContent: `<div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
+        <h2 style="font-weight:700;">Confirm your withdrawal</h2><p>${escapeHtml(request)}</p>
+        <p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:24px 0;">${code}</p>
+        <p>This code works once and expires in 10 minutes.</p><p>${warning}</p></div>` };
   }
 
-  private buildMfaBackupCodesEmail(name: string | undefined, codes: string[]) {
-    const codeList = codes.map((c) => `<li style="font-family:monospace;font-size:15px;padding:4px 0;">${escapeHtml(c)}</li>`).join('');
-    return {
-      subject: 'Your CrimFig MFA backup codes',
-      htmlContent: `
-        <div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
-          <h2 style="color:#171B2A;font-weight:700;">Your MFA Backup Codes</h2>
-          <p>Hi${name ? ` ${escapeHtml(name)}` : ''},</p>
-          <p>You have successfully enabled two-factor authentication. Store these backup codes in a safe place — each code can only be used <strong>once</strong> if you lose access to your authenticator app.</p>
-          <ul style="background:#F5F6F8;padding:20px 32px;border-radius:8px;list-style-type:none;margin:16px 0;">${codeList}</ul>
-          <p style="color:#DC2626;font-weight:600;">⚠ Keep these codes private. Anyone with these codes can access your account.</p>
-          <hr style="border:none;border-top:1px solid #E5E7EB;margin:24px 0;">
-          <p style="color:#9CA3AF;font-size:12px;">If you did not enable MFA on your account, contact support immediately.</p>
-        </div>
-      `,
-    };
+  /** Same content for every address. Returns false when it should be tried again. */
+  async sendSecurityNotice(recipients: readonly string[], kind: SecurityEmailKind, detail: Record<string, unknown>, at: Date): Promise<boolean> {
+    if (!recipients.length || !this.client) return false;
+    const message = this.buildSecurityNotice(kind, detail, at);
+    try {
+      await this.client.transactionalEmails.sendTransacEmail({ sender: { name: config.EMAIL.FROM_NAME, email: config.EMAIL.FROM },
+        to: recipients.map(email => ({ email })), ...message });
+      return true;
+    } catch { this.logger.warn('Security email was not accepted; it will be tried again', { kind }); return false; }
+  }
+  private buildSecurityNotice(kind: SecurityEmailKind, detail: Record<string, unknown>, at: Date) {
+    const { subject, body, ignore } = securityNoticeText(kind, detail);
+    const when = `Time: ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+    const lines = [body, when, ...(ignore ? [ignore] : [])];
+    return { subject: `${config.NODE_ENV === 'production' ? '' : '[Test] '}${subject}`, textContent: lines.join('\n\n'),
+      htmlContent: `<div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
+        <h2 style="font-weight:700;">${escapeHtml(subject)}</h2>${lines.map(line => `<p>${escapeHtml(line)}</p>`).join('')}</div>` };
   }
 
   async sendWelcomeEmail(to: { email: string }): Promise<void> {
@@ -311,7 +325,8 @@ export class EmailService {
           orgName: 'Example Studio', inviterName: 'Sam', role: 'MEMBER', inviteToken: 'sample-token',
         })
       },
-      { id: 'mfa-backup', name: 'MFA backup codes', ...this.buildMfaBackupCodesEmail('Alex', ['SAMPLE-0001', 'SAMPLE-0002']) },
+      { id: 'withdrawal-code', name: 'Withdrawal code', ...this.buildWithdrawalCode({ code: '000000', amountUsdCents: 2500, bankName: 'Example Bank', accountEnding: '0000' }) },
+      { id: 'security-notice', name: 'Security notice', ...this.buildSecurityNotice('password_changed', {}, new Date('2026-01-01T10:00:00Z')) },
       { id: 'support-ack', name: 'Support request received', ...this.buildSupportEmailContent('ack', ticket) },
       { id: 'support-reply', name: 'Support reply', ...this.buildSupportEmailContent('reply', ticket) },
       { id: 'support-staff', name: 'Staff support notification', ...this.buildSupportEmailContent('staff', ticket) },

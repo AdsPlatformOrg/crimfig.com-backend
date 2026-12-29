@@ -21,6 +21,7 @@ export const mfaDevices = pgTable('mfa_devices', {
   isVerified: boolean('is_verified').notNull().default(false),
   isPrimary: boolean('is_primary').notNull().default(false),
   lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  confirmedAt: timestamp('confirmed_at', { withTimezone: true }), // Starts the 48-hour wait before it can approve money
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
 });

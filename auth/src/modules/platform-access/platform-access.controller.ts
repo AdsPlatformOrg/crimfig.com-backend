@@ -38,6 +38,9 @@ class DecisionDto {
   @IsIn(["approve", "reject"]) decision!: "approve" | "reject";
   @IsString() @Length(6, 6) code!: string;
 }
+class MfaResetDecisionDto extends DecisionDto {
+  @IsString() @MinLength(3) @MaxLength(500) reason!: string;
+}
 @ApiTags("Platform access")
 @Controller({ path: "auth/platform-access", version: "1" })
 @UseGuards(JwtAuthGuard, ThrottlerGuard)
@@ -77,6 +80,30 @@ export class PlatformAccessController {
     return {
       status: "success",
       data: await this.access.decide(req.user.sub, id, body),
+    };
+  }
+  @Get("mfa-resets")
+  @Header("Cache-Control", "no-store")
+  async mfaResets(@Req() req: any) {
+    return {
+      status: "success",
+      data: await this.access.mfaResets(req.user.sub),
+    };
+  }
+  @Post("mfa-resets/:id/decision")
+  @Header("Cache-Control", "no-store")
+  @Throttle({
+    short: { limit: 3, ttl: 60000 },
+    medium: { limit: 6, ttl: 60000 },
+  })
+  async decideMfaReset(
+    @Req() req: any,
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body() body: MfaResetDecisionDto,
+  ) {
+    return {
+      status: "success",
+      data: await this.access.decideMfaReset(req.user.sub, id, body),
     };
   }
 }

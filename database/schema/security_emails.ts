@@ -1,0 +1,27 @@
+import { pgTable, uuid, text, jsonb, timestamp, integer } from 'drizzle-orm/pg-core';
+import { readPlatformAccounts } from './platform_access';
+import { users } from './users';
+
+/** Security emails, saved with the change they describe. Auth sends them. No codes or full bank numbers go in `detail`. */
+export const securityEmails = pgTable('security_email_outbox', {
+  id: uuid('id').primaryKey().defaultRandom(), eventKey: text('event_key').notNull().unique(), kind: text('kind').notNull(),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }), detail: jsonb('detail').notNull().default({}),
+  state: text('state').notNull().default('queued'), attempts: integer('attempts').notNull().default(0),
+  nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(), leaseToken: uuid('lease_token'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(), sentAt: timestamp('sent_at', { withTimezone: true }),
+});
+export const withdrawalRefusals = pgTable('billing_withdrawal_refusals', {
+  reference: text('reference').primaryKey(), refusedBy: uuid('refused_by').notNull().references(() => users.id),
+  reason: text('reason').notNull(), createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+export type SecurityEmailKind = 'password_changed' | 'admin_password_changed' | 'admin_access_given' | 'admin_access_removed' | 'two_step_on' | 'two_step_off' | 'two_step_reset' | 'admin_two_step_on' | 'admin_two_step_off' | 'admin_two_step_reset'
+  | 'bank_added' | 'bank_removed' | 'withdrawal_received' | 'withdrawal_sent' | 'withdrawal_paid' | 'withdrawal_refused' | 'withdrawal_returned' | 'withdrawal_confirm_again'
+  | 'approval_needed' | 'approval_reminder' | 'withdrawal_checks_stopped';
+/** Call inside the transaction that makes the change. The same event key is only ever sent once. */
+export async function queueSecurityEmail(tx: { insert: (table: any) => any }, email: { key: string; kind: SecurityEmailKind; userId: string | null; detail?: Record<string, string | number> }) {
+  await tx.insert(securityEmails).values({ eventKey: email.key, kind: email.kind, userId: email.userId, detail: email.detail ?? {} }).onConflictDoNothing();
+}
+/** Admins who may approve withdrawals, apart from the given account. */
+export async function withdrawalApproverIds(tx: { execute: (query: any) => Promise<any> }, exceptUserId: string | null): Promise<string[]> {
+  return (await readPlatformAccounts(tx, 'super_admin', 'auth_finance')).filter(id => id !== exceptUserId);
+}
