@@ -308,6 +308,7 @@ describe('PLAN-0068 Moderation Lifecycle and Dual Review Invariants', () => {
         insert: () => ({
           values: () => ({
             returning: async () => [{ id: 'mock-decision-id' }],
+            onConflictDoNothing: async () => undefined,
           }),
         }),
       };
@@ -373,6 +374,7 @@ describe('PLAN-0068 Moderation Lifecycle and Dual Review Invariants', () => {
         insert: () => ({
           values: () => ({
             returning: async () => [{ id: 'mock-decision-id' }],
+            onConflictDoNothing: async () => undefined,
           }),
         }),
       };

@@ -11,6 +11,10 @@ const knownMessages: Record<string, { code: string; message: string }> = {
   },
 };
 
+/** PLAN-0199: country targeting is switched off. Recognised by this code, never by its wording, and always answered with this one sentence. */
+export const LOCATION_TARGETING_UNAVAILABLE = 'LOCATION_TARGETING_UNAVAILABLE';
+const locationTargetingMessage = 'Choosing countries is not available yet. Select all countries.';
+
 const verificationCooldownPattern = /^Verification was attempted recently\. Please wait ([1-9]|10) seconds? before retrying\.$/;
 
 /** PLAN-0191: fixed reasons a money action was refused, so an administrator knows what to change. */
@@ -34,6 +38,8 @@ export function safeApiError(status: number, payload: unknown, route?: string, i
   const rawMessage = typeof payload === 'string' ? payload : source.message;
   const known = status === 409 && typeof rawMessage === 'string' && knownMessages[rawMessage]
     ? knownMessages[rawMessage]
+    : status === 400 && source.code === LOCATION_TARGETING_UNAVAILABLE
+    ? { code: LOCATION_TARGETING_UNAVAILABLE, message: locationTargetingMessage }
     : status === 429 && typeof rawMessage === 'string' && verificationCooldownPattern.test(rawMessage)
       ? { code: 'RATE_LIMITED', message: rawMessage }
       : typeof rawMessage === 'string' && moneyActionMessages[status]?.some((pattern) => pattern.test(rawMessage))

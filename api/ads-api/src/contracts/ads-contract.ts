@@ -71,6 +71,8 @@ const decision = object({ id: str(), targetType: enumeration('campaign', 'creati
 const reviewResult = object({ campaign, decision, stage: str(), nextStage: str(), live: bool(), isEmergencyOverride: bool() }, ['campaign', 'decision']);
 const stackReviewResult = object({ campaign, targetId:str(),targetType:enumeration('stack'),stack, decision, stage: str(), nextStage: str() }, ['stack', 'decision']);
 const creativeReviewResult = object({ campaign,targetId:str(),targetType:enumeration('creative'),creative, decision, stage: str(), nextStage: str() }, ['creative', 'decision']);
+const reviewReason = object({ reasonCode: str(), advertiserNote: str() }, []);
+const reviewedAd = { id: str(), adStackId: nullable(str()), adType: str(), headline: nullable(str()), bodyText: nullable(str()), ctaText: nullable(str()), destinationUrl: str(), imageUrl: nullable(str()), videoUrl: nullable(str()) };
 const claimRecord=object({id:str(),campaignId:str(),targetType:enumeration('creative','stack','campaign'),targetId:str(),submissionId:str(),contentRevision:num(),stage:enumeration('reviewer','manager'),claimantId:str(),claimedAt:str(),expiresAt:str(),releasedAt:nullable(str())});
 const claimRead=object({enabled:bool(),serverTime:str(),policy:object({ttlSeconds:num(),maxLifetimeSeconds:num(),renewal:str()}),claim:nullable(claimRecord)});
 const claimWrite=object({...claimRead.properties,outcome:enumeration('acquired','renewed','released','taken_over','held_by_you','held_by_other')});
@@ -164,6 +166,14 @@ const responses: Record<string, Record<string, Schema>> = {
       capabilities:object({reviewer:object({allowed:bool(),reason:nullable(str())}),manager:object({allowed:bool(),reason:nullable(str())})}),
       reviewOptions:object({reasons:array(object({code:str(),label:str()})),noteMaxLength:num(),customExplanationAllowed:bool()}),creativeProgress:object({total:nullable(num()),approved:nullable(num())}),children:array(json()),targets:array(json()),history:array(json()),page:num(),hasMoreChildren:bool(),hasMoreHistory:bool()}),
     reviewReceipt:object({requestId:str(),result:object({targetType:str(),targetId:str(),campaign,decision,stage:str(),nextStage:str(),live:bool()})}),
+    listSubmissions: object({ items: array(object({ campaignId: str(), title: str(), budgetUsdCents: num(), submissionId: str(), contentRevision: { type: 'integer' }, submittedAt: nullable(str()),
+      kind: enumeration('campaign', 'new_ads'), adCount: { type: 'integer' }, stage: enumeration('reviewer', 'manager'), canReview: bool() })), total: { type: 'integer' }, page: { type: 'integer' }, pageSize: { type: 'integer' }, asOf: str() }),
+    submissionReview: object({ campaign: object({ id: str(), title: str(), description: nullable(str()), category: nullable(str()), budgetUsdCents: num(), dailyBudgetUsdCents: nullable(num()), pricingModel: str(),
+      schedule: nullable(scheduleSchema), targetHours: jsonArrayField(num()), targetDevices: jsonArrayField(str()), geoMode: str(), startsAt: nullable(str()), endsAt: nullable(str()) }),
+      submissionId: str(), contentRevision: { type: 'integer' }, submittedAt: nullable(str()), kind: enumeration('campaign', 'new_ads'), stage: enumeration('reviewer', 'manager'), finishes: bool(), canReview: bool(), blocker: nullable(str()),
+      adGroups: array(object({ id: str(), name: str(), geoMode: nullable(str()), targetDevices: jsonArrayField(str()), schedule: nullable(scheduleSchema) })),
+      ads: array(object({ ...reviewedAd, replaces: nullable(object(reviewedAd)) })), locations: array(object({ adGroupId: nullable(str()), name: str() })), reasons: array(object({ code: str(), label: str() })) }),
+    reviewSubmission: object({ campaignId: str(), submissionId: str(), requestId: str(), status: str(), moderationStatus: str(), outcome: enumeration('rejected', 'waiting_for_second_review', 'finished'), approvedAds: { type: 'integer' }, rejectedAds: { type: 'integer' } }),
     submissionDetail:object({campaign:object(campaignProperties,campaign.required),submissionId:str(),contentRevision:{type:'integer'},snapshot:object({campaign:object(campaignProperties,campaign.required),stacks:array(stack),creatives:array(creative),targets:array(json())})}),
     changeAudit:array(object({id:str(),actorId:str(),action:str(),requestId:str(),priorRevision:{type:'integer'},contentRevision:{type:'integer'},previousSubmissionId:nullable(str()),submissionId:nullable(str()),beforeHash:str(),afterHash:str(),changedFields:array(str()),entityIds:array(str()),createdAt:str()})),
     approvedAds: object({ contentRevision: { type: 'integer' }, reasons: array(object({ code: str(), label: str() })), ads: array(object({
@@ -224,6 +234,8 @@ export function documentValidatedDto(dto: AnyConstructor) {
       id:{type:'string',format:'uuid'},name:str(),geoMode:enumeration('inherit','global','targeted'),locations:array(str()),targetDevices:array(str()),schedule:scheduleSchema,
       ads:array(object({id:{type:'string',format:'uuid'},adType:enumeration('text','image','video'),headline:str(),bodyText:str(),ctaText:str(),destinationUrl:str(),adFormat:format,mediaAssetId:{type:'string',format:'uuid'},sizePolicy:enumeration('legacy','dynamic','single','selected'),allowedPresetIds:array(str())},['adType','destinationUrl']))
     },['name','ads']));
+    if (dto.name === 'SubmissionReviewDto' && property === 'rejectedAds') schema = array(object({ id: { type: 'string', format: 'uuid' }, ...reviewReason.properties }, ['id']));
+    if (dto.name === 'SubmissionReviewDto' && property === 'rejectCampaign') schema = reviewReason;
     for (const [rule, key] of [['min', 'minimum'], ['max', 'maximum'], ['minLength', 'minLength'], ['maxLength', 'maxLength'], ['arrayMaxSize', 'maxItems']] as const) {
       const meta = rules.find(m => m.name === rule);
       if (meta) { if (meta.each && schema.items) schema.items[key] = meta.constraints[0]; else schema[key] = meta.constraints[0]; }
@@ -257,7 +269,7 @@ export function documentAdsController(controller: AnyConstructor) {
     if (name === 'updateStatus') apply(ApiBody({ schema: object({ status: enumeration('active', 'paused', 'trash', 'draft') }) }));
     if (['getQueue','getClaim'].includes(name)) apply(ApiQuery({ name: 'stage', required: false, enum: ['reviewer', 'manager'] }));
     if (name === 'operationsSummary') apply(ApiQuery({name:'targetType',required:false,enum:['all','creative','stack','campaign']}));
-    if (['getQueue','itemDetail'].includes(name)) apply(ApiQuery({ name:'page',required:false,type:Number }));
+    if (['getQueue','itemDetail','listSubmissions'].includes(name)) apply(ApiQuery({ name:'page',required:false,type:Number }));
     if (name === 'changeAudit') apply(ApiQuery({ name: 'offset', required: false, type: Number }));
     if (name === 'uploadDirect' || name === 'uploadPrepared') {
       const prepared = name === 'uploadPrepared';
