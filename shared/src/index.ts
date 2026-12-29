@@ -112,6 +112,7 @@ export * from './financial-security/authorization';
 export * from './financial-security/proof-issuer';
 export * from './financial-security/challenge-proposal';
 export * from './financial-security/private-transport';
+export * from './financial-security/approval-computers';
 export * from './financial-security/private-api';
 export * from './financial-security/postgres-authority';
 export * from './financial-security/executor';

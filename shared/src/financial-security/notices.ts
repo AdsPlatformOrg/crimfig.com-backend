@@ -12,7 +12,7 @@ export function noticeText(kind: AuthorityNotice, audience: 'actor' | 'security'
     payouts_approved: ['Withdrawals approved', `${who} approved ${detail?.count} withdrawal${detail?.count === 1 ? '' : 's'}, ${usd(detail?.totalUsdCents)} in total.`],
     withdrawals_frozen: ['Withdrawals frozen', 'An administrator froze withdrawals. Nothing is sent until they are allowed again.'],
     withdrawals_unfrozen: ['Withdrawals allowed again', 'Two administrators allowed withdrawals again.'],
-    device_registered: ['Approval computer registered', `A computer was registered for ${audience === 'actor' ? 'you' : 'an administrator'} to approve withdrawals.`],
+    device_registered: ['Approval computer registered', `A computer was registered for ${audience === 'actor' ? 'you' : 'an administrator'} to approve withdrawals. It can be used 48 hours after this. If this is wrong, remove the computer in the Billing administration console.`],
     device_revoked: ['Approval computer removed', `A computer can no longer approve withdrawals for ${audience === 'actor' ? 'you' : 'an administrator'}.`],
   }[kind];
   return { subject: `${environment === 'test' ? '[Test] ' : ''}CrimFig: ${text[0]}`,

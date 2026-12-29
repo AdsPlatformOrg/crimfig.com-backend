@@ -62,7 +62,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     if (url.hostname !== '127.0.0.1' || !['25432', '25444', '25452'].includes(url.port) || url.pathname !== '/plan0009_test' || url.username !== 'plan0009test') throw Error('Refusing non-disposable database');
     admin = new Pool({ connectionString: url.href, max: 8, options: `-c search_path=${model}` }); db = drizzle(admin, { schema });
     const folder = resolve(__dirname, '../../../shared/src/financial-security');
-    for (const file of ['authority-schema.sql', 'authority-schema-002-pilot.sql', 'authority-grants.sql']) await admin.query(readFileSync(resolve(folder, file), 'utf8'));
+    for (const file of ['authority-schema.sql', 'authority-schema-002-pilot.sql', 'authority-schema-003-computers.sql', 'authority-grants.sql']) await admin.query(readFileSync(resolve(folder, file), 'utf8'));
     await q(`CREATE SCHEMA ${model}`);
     // Actual Drizzle columns, enums, unique constraints and foreign keys, followed by the real migrations.
     const tables = [schema.users, schema.individualProfiles, schema.mfaDevices, schema.billingExchangeRates, schema.billingWallets, schema.billingTransactions, schema.billingProviderEvents, schema.billingBankAccounts, schema.billingWithdrawalRequests] as any[], known = tables.map(getTableName);
@@ -119,6 +119,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
       await q("INSERT INTO platform_user_role_grants VALUES($1,'super_admin','auth_finance')", [user]);
       await provision({ command: 'device', userId: user, personId: person(user), publicKey: devices[user].der });
     }
+    await waitOver();
     await q('INSERT INTO billing_wallets(user_id,balance_usd_cents) VALUES($1,50000)', [owner]);
     await rate(1000);
     await q("INSERT INTO billing_bank_accounts(id,user_id,bank_name,bank_code,account_number,account_name,recipient_code,is_verified,updated_at) VALUES($1,$2,'Test Bank','001','0001234567','Pat Owner','RCP_o1',true,now()-interval '10 days')", [bank, owner]);
@@ -137,6 +138,8 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
 
   // ── Helpers ───────────────────────────────────────────────────────────────
   async function provision(input: object) { const c = await pools.provisioner.connect(); try { return await setup.device(c, { operator: 'Ada', verifiedBy: 'Ben', ...input }); } finally { c.release(); } }
+  /** PLAN-0194: a new computer waits 48 hours. Only a test administrator can skip that. */
+  const waitOver = () => q("SET session_replication_role=replica; UPDATE financial_authority.admin_devices SET usable_from=now()-interval '1 day'; RESET session_replication_role");
   async function rate(value: number) {
     await q("INSERT INTO billing_exchange_rates(usd_to_ngn,source,raw_main_response,fetched_at) VALUES($1,'exchangerate_api',$2,now())", [value, { result: 'success', base_code: 'USD', rates: { NGN: value }, time_last_update_unix: Math.floor(Date.now() / 1000) - 60 }]);
   }
@@ -180,9 +183,9 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     const w = await ask();
     expect(w.result).toMatchObject({ status: 'pending', confirmation: 'waiting_for_approval' }); expect(await wallet()).toEqual({ available: 45000, locked: 5000 });
     await evidence.tick(); await worker.tick(); expect(submit).not.toHaveBeenCalled(); expect(await status(w.reference)).toBe('pending');
-    expect(await client.computers(reviewer)).toEqual({ keyIds: [deviceId(reviewer)], canReview: true });
+    expect(await client.computers(reviewer)).toEqual({ keyIds: [deviceId(reviewer)], waiting: [], canReview: true });
     // Someone who cannot approve yet still learns what is missing, and never sees another person's computers.
-    expect(await client.computers(owner)).toEqual({ keyIds: [], canReview: false });
+    expect(await client.computers(owner)).toEqual({ keyIds: [], waiting: [], canReview: false });
     const queue = await client.queue(reviewer);
     expect(queue).toMatchObject({ total: 1, items: [{ reference: w.reference, digest: w.digest, amountUsdCents: 5000, reviews: 0, reviewersRequired: 1, reason: null, blocked: null, approved: false,
       details: { ownerEmail: '1@example.test', bankName: 'Test Bank', accountEnding: '4567', accountName: 'Pat Owner', availableUsdCents: 50000 } }] });

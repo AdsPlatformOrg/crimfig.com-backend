@@ -26,6 +26,7 @@ import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
 import { JwtAuthGuard } from "../../guards/jwt-auth.guard";
 import { PlatformAccessService } from "./platform-access.service";
 import { ActionConfirmationService } from "./action-confirmation.service";
+import { ApprovalComputersService } from "./approval-computers.service";
 import {
   MONEY_ACTION_KINDS,
   type MoneyActionDetails,
@@ -52,6 +53,19 @@ class ActionConfirmationDto {
   @IsObject() details!: MoneyActionDetails;
   @IsString() @Length(6, 6) code!: string;
 }
+class ComputerRequestDto {
+  @IsUUID() requestId!: string;
+  @IsString() @MaxLength(200) publicKey!: string;
+  @IsString() @Length(86, 86) signature!: string;
+}
+class ComputerDecisionDto {
+  @IsIn(["approve", "refuse"]) decision!: "approve" | "refuse";
+  @IsString() @Length(6, 6) code!: string;
+  @IsOptional() @IsString() @MaxLength(20) keyIdEnding?: string;
+}
+class ComputerRemovalDto {
+  @IsString() @Length(6, 6) code!: string;
+}
 class MfaResetDecisionDto extends DecisionDto {
   @IsString() @MinLength(3) @MaxLength(500) reason!: string;
 }
@@ -62,6 +76,7 @@ export class PlatformAccessController {
   constructor(
     private readonly access: PlatformAccessService,
     private readonly confirmations: ActionConfirmationService,
+    private readonly computers: ApprovalComputersService,
   ) {}
   @Get("action-confirmations/status")
   @Header("Cache-Control", "no-store")
@@ -81,6 +96,73 @@ export class PlatformAccessController {
     return {
       status: "success",
       data: await this.confirmations.confirm(req.user.sub, body),
+    };
+  }
+  @Get("approval-computers")
+  @Header("Cache-Control", "no-store")
+  async approvalComputers(@Req() req: any) {
+    return {
+      status: "success",
+      data: await this.computers.list(req.user.sub),
+    };
+  }
+  @Post("approval-computers")
+  @Header("Cache-Control", "no-store")
+  @Throttle({
+    short: { limit: 3, ttl: 60000 },
+    medium: { limit: 6, ttl: 60000 },
+  })
+  async requestComputer(@Req() req: any, @Body() body: ComputerRequestDto) {
+    return {
+      status: "success",
+      data: await this.computers.request(req.user.sub, body),
+    };
+  }
+  @Post("approval-computers/:id/decision")
+  @Header("Cache-Control", "no-store")
+  @Throttle({
+    short: { limit: 3, ttl: 60000 },
+    medium: { limit: 6, ttl: 60000 },
+  })
+  async decideComputer(
+    @Req() req: any,
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body() body: ComputerDecisionDto,
+  ) {
+    return {
+      status: "success",
+      data: await this.computers.decide(req.user.sub, id, body),
+    };
+  }
+  @Post("approval-computers/:id/cancel")
+  @Header("Cache-Control", "no-store")
+  @Throttle({
+    short: { limit: 3, ttl: 60000 },
+    medium: { limit: 6, ttl: 60000 },
+  })
+  async cancelComputer(
+    @Req() req: any,
+    @Param("id", new ParseUUIDPipe()) id: string,
+  ) {
+    return {
+      status: "success",
+      data: await this.computers.cancel(req.user.sub, id),
+    };
+  }
+  @Post("approval-computers/:id/removal")
+  @Header("Cache-Control", "no-store")
+  @Throttle({
+    short: { limit: 3, ttl: 60000 },
+    medium: { limit: 6, ttl: 60000 },
+  })
+  async removeComputer(
+    @Req() req: any,
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body() body: ComputerRemovalDto,
+  ) {
+    return {
+      status: "success",
+      data: await this.computers.remove(req.user.sub, id, body.code),
     };
   }
   @Get()

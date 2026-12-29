@@ -56,10 +56,11 @@ export class WithdrawalAuthorityClient {
     if (typeof result?.personId !== 'string' || !Array.isArray(result.items) || !Number.isSafeInteger(result.total)) throw new ServiceUnavailableException('Withdrawal requests are unavailable');
     return result;
   }
-  async computers(userId: string): Promise<{ keyIds: string[]; canReview: boolean }> {
+  async computers(userId: string): Promise<{ keyIds: string[]; waiting: { keyId: string; usableFrom: string }[]; canReview: boolean }> {
     const result = await this.call('/internal/v1/withdrawals/computers', { userId });
     if (typeof result?.canReview !== 'boolean' || !Array.isArray(result.keyIds)) throw new ServiceUnavailableException('Registered computers are unavailable');
-    return { keyIds: result.keyIds, canReview: result.canReview };
+    // An older gateway does not send the waiting list.
+    return { keyIds: result.keyIds, waiting: Array.isArray(result.waiting) ? result.waiting : [], canReview: result.canReview };
   }
   async approve(userId: string, body: { covered: string[]; stepUp: FinancialProof; items: { reference: string; proof: FinancialProof }[] }) {
     if (body.stepUp?.actorId !== userId || body.stepUp.purpose !== 'independent_review' || !body.items.every(item => item?.proof?.actorId === userId)) throw new ForbiddenException('Confirm with your authenticator app');

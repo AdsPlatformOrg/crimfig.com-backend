@@ -12,7 +12,7 @@ export class FinancialIncidentOperations {
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended('financial-authority-global-allocation',0))");
       const row=(await db.query(`SELECT d.actor_id,d.person_id,d.public_key FROM financial_authority.admin_devices d
         JOIN financial_authority.platform_admins a ON a.actor_id=d.actor_id AND a.person_id=d.person_id
-        WHERE d.key_id=$1 AND d.active=true AND a.active=true AND a.observed_at<=clock_timestamp() AND a.valid_until>clock_timestamp()`,[proof?.keyId])).rows[0];
+        WHERE d.key_id=$1 AND d.active=true AND d.usable_from<=clock_timestamp() AND a.active=true AND a.observed_at<=clock_timestamp() AND a.valid_until>clock_timestamp()`,[proof?.keyId])).rows[0];
       if(!row||!validAdminAction(proof,new Map([[proof.keyId,{actorId:row.actor_id,personId:row.person_id,publicKey:row.public_key,active:true}]]),now))throw new Error('Signed reviewer action required');
       await db.query('DELETE FROM financial_authority.pending_admin_actions WHERE expires_at<=$1',[new Date(now)]);
       const prior=await db.query('SELECT action,resource FROM financial_authority.pending_admin_actions WHERE request_id=$1',[proof.requestId]);
@@ -42,7 +42,7 @@ export class FinancialIncidentOperations {
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended('financial-authority-global-allocation',0))");
       const keys=await db.query(`SELECT d.key_id,d.actor_id,d.person_id,d.public_key FROM financial_authority.admin_devices d
         JOIN financial_authority.platform_admins a ON a.actor_id=d.actor_id AND a.person_id=d.person_id
-        WHERE d.active=true AND a.active=true AND a.observed_at<=clock_timestamp() AND a.valid_until>clock_timestamp()`);
+        WHERE d.active=true AND d.usable_from<=clock_timestamp() AND a.active=true AND a.observed_at<=clock_timestamp() AND a.valid_until>clock_timestamp()`);
       const devices=new Map<string,AdminDevice>(keys.rows.map(r=>[r.key_id,{actorId:r.actor_id,personId:r.person_id,publicKey:r.public_key,active:true}]));
       const excluded=await db.query('SELECT person_id FROM financial_authority.incident_subjects WHERE incident_id=$1 OR incident_id=(SELECT reason FROM financial_authority.holds WHERE scope=$1)',[first.resource]);
       if(!adminActionQuorum(proofs,devices,now,new Set(excluded.rows.map(r=>r.person_id))))throw new Error('Independent action quorum required');
