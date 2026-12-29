@@ -1,6 +1,11 @@
 import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify } from 'crypto';
 export interface PrivateRequest { version: 1; keyId: string; nonce: string; timestamp: number; path: string; body: string; signature: string }
 export interface PrivateResponse { version: 1; keyId: string; nonce: string; timestamp: number; body: string; signature: string }
+/** A key's id comes from its public half, so it needs no setting of its own. Accepts either half. */
+export function financialKeyId(pem: string): string {
+  const key = createPublicKey(pem); if (key.asymmetricKeyType !== 'ed25519') throw new Error('Invalid financial key');
+  return `key-${createHash('sha256').update(key.export({ type: 'spki', format: 'der' })).digest('hex').slice(0, 32)}`;
+}
 const message = (kind: string, keyId: string, nonce: string, timestamp: number, path: string, body: string) =>
   Buffer.from(JSON.stringify([kind, keyId, nonce, timestamp, path, createHash('sha256').update(body).digest('hex')]));
 export function signPrivateRequest(path: string, value: unknown, keyId: string, privateKey: string, now = Date.now()): PrivateRequest {

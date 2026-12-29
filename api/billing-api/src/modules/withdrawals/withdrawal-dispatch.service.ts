@@ -4,7 +4,7 @@ import { PaystackService } from '../providers/paystack.service';
 import { WithdrawalLedgerService } from './withdrawal-ledger.service';
 import { verifiedTransferOutcome } from './withdrawal-state';
 
-/** Unexposed until endpoint/webhook/operator integration is verified. No automatic write retries. */
+/** Sends approved withdrawals. Used only by the background job; nobody can trigger a payout over the public API. */
 @Injectable()
 export class WithdrawalDispatchService {
   constructor(private readonly ledger: WithdrawalLedgerService, private readonly paystack: PaystackService,
@@ -17,19 +17,26 @@ export class WithdrawalDispatchService {
     if (pending.dispatchStarted) return { reference, status: pending.status, confirmation: 'recovery_required' };
     if (!pending.authorityDigest) throw new ServiceUnavailableException('This legacy withdrawal requires independent reconciliation');
     const intent = await this.ledger.dispatchIntent(userId, reference, true);
-    if (!intent.claimed) return { reference, status: intent.status, confirmation: 'recovery_required' };
-    try {
-      const result = await this.authority.execute(intent);
-      const current = await this.ledger.dispatchIntent(userId, reference, false);
-      if (['completed', 'failed', 'reversed'].includes(current.status)) {
-        return { reference, status: current.status, refund: current.refund, confirmation: 'confirmed' };
-      }
-      // A submitted acknowledgement records provider acceptance. Verified terminal outcomes come from the ledger.
-      return { reference, status: intent.status, confirmation: result.state === 'submitted' ? 'pending' : result.state === 'held' ? 'security_hold' : 'unconfirmed' };
-    } catch {
-      // Started is durable even if dispatch never reached provider. Keep reservation; never assume failure/refund.
-      return { reference, status: 'processing', confirmation: 'unconfirmed' };
+    if (!intent.claimed) return { reference, status: intent.status, confirmation: intent.confirmAgain ? 'confirm_again' : 'recovery_required' };
+    let state: string | undefined;
+    try { state = (await this.authority.execute(intent)).state; } catch { /* The gateway decides below whether anything started. */ }
+    if (state === 'submitted') {
+      await this.ledger.sent(userId, reference, intent.amountUsdCents);
+      return { reference, status: intent.status, confirmation: 'pending' };
     }
+    if (await this.closeUnsent(reference, intent.attempt)) return { reference, status: 'pending', confirmation: 'held' };
+    return { reference, status: intent.status, confirmation: 'unconfirmed' };
+  }
+  /** Puts a payout back in the queue only when the gateway confirms that this attempt never started and never can. */
+  private async closeUnsent(reference: string, attempt: number) {
+    try { return (await this.authority!.release(reference, attempt)).released === true && await this.ledger.reopen(reference, attempt); }
+    catch { return false; }
+  }
+  /** For a payout that was started but has no result: reopen it if it never left, otherwise ask Paystack. */
+  async settle(userId: string, reference: string) {
+    const intent = await this.ledger.dispatchIntent(userId, reference, false);
+    if (this.authority && intent.dispatchStarted && intent.attempt && await this.closeUnsent(reference, intent.attempt)) return { reference, status: 'pending', confirmation: 'held' };
+    return this.recover(userId, reference);
   }
 
   async recover(userId: string, reference: string) {

@@ -4,12 +4,16 @@ import { createHash } from 'crypto';
 import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
-import { billingBankAccounts, billingTransactions, billingWallets, billingWithdrawalRequests } from '@crimfig/database/schema';
-import { and, eq, sql } from 'drizzle-orm';
+import { billingBankAccounts, billingTransactions, billingWallets, billingWithdrawalRequests, queueSecurityEmail, withdrawalApproverIds } from '@crimfig/database/schema';
+import { payoutRange } from '@crimfig/shared';
+import { and, eq, lt, sql } from 'drizzle-orm';
 import { DATABASE_TOKEN } from '../database/database.module';
 import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
 import { PaystackService } from '../providers/paystack.service';
 import { verifiedTransferOutcome, withdrawalBalances, withdrawalTransition } from './withdrawal-state';
+
+/** Long enough to receive an emailed code. The naira amount is worked out again when an approved request is sent. */
+const QUOTE_LIFETIME_MS = 20 * 60 * 1000;
 
 /** Atomic completion authority for version-2 reserved withdrawals. Not a public/provider entry point.
  * Caller must authenticate provider evidence before calling. Never adopt historical unreceipted rows.
@@ -56,7 +60,7 @@ export class WithdrawalLedgerService {
       let charges; try { charges = netWithdrawalQuote(grossKobo); } catch { throw new ConflictException('Choose another withdrawal amount; a positive exact net quote is unavailable at this fee boundary'); }
       const quote = { ...charges, refundPolicy: WITHDRAWAL_REFUND_POLICY, quoteId: randomUUID(), reference, requestId: requestId.toLowerCase(),
         userId, bankAccountId, recipientCode: bank.recipientCode, amountUsdCents: cents, rateId: rate.id, rate: fx.rate,
-        domain: this.paystack.paymentDomain(), expiresAt: new Date(Date.now() + 300000).toISOString() };
+        domain: this.paystack.paymentDomain(), expiresAt: new Date(Date.now() + QUOTE_LIFETIME_MS).toISOString() };
       await tx.insert(schema.billingProviderEvents).values({ provider: 'paystack', reference: `internal.withdrawal.quote:${reference}`,
         eventType: 'internal.withdrawal.quote', rawPayload: quote, processed: true, processedAt: new Date() });
       return quote;
@@ -108,7 +112,8 @@ export class WithdrawalLedgerService {
       // Only persisted, validated FX is read; never perform provider/FX network calls inside this transaction.
       const [rate] = confirmedQuote ? await tx.select().from(schema.billingExchangeRates).where(eq(schema.billingExchangeRates.id, confirmedQuote.rateId)).limit(1) :
         await tx.select().from(schema.billingExchangeRates).orderBy(sql`${schema.billingExchangeRates.fetchedAt} desc`).limit(1);
-      const quote = this.fx.validateStoredRate(rate);
+      // The quote was made from a validated rate minutes ago. Sending always uses a current rate.
+      const quote = confirmedQuote && rate && Number(rate.usdToNgn) === confirmedQuote.rate ? { rate: confirmedQuote.rate as number } : this.fx.validateStoredRate(rate);
       const scaledRate = BigInt(quote.rate.toFixed(6).replace('.', ''));
       const grossKobo = Number((BigInt(cents) * scaledRate + 500000n) / 1000000n);
       if (confirmedQuote) {
@@ -127,17 +132,23 @@ export class WithdrawalLedgerService {
         balanceBeforeUsdCents: wallet.balanceUsdCents, balanceAfterUsdCents: balances.available,
         metadata: JSON.stringify({ withdrawalVersion: 2, requestId: requestId.toLowerCase(), bankAccountId, authorityDigest,
           recipientCode: bank.recipientCode, domain: this.paystack.paymentDomain(), dispatch: 'not_started',
-          ...(confirmedQuote ? { payoutQuote: confirmedQuote } : {}) }) }).returning();
+          ...(confirmedQuote ? { payoutQuote: confirmedQuote, agreedRange: payoutRange(confirmedQuote.netKobo) } : {}) }) }).returning();
       const [withdrawal] = await tx.insert(billingWithdrawalRequests).values({ userId, bankAccountId,
         amountUsdCents: cents, amountNgnKobo: amountKobo, exchangeRateId: rate.id,
         transactionId: intent.id, paystackTransferReference: reference, status: 'pending' }).returning();
       await tx.update(billingWallets).set({ balanceUsdCents: balances.available, lockedUsdCents: balances.locked,
         version: wallet.version + 1, updatedAt: new Date() }).where(eq(billingWallets.id, wallet.id));
+      if (authorityDigest) {
+        await queueSecurityEmail(tx, { key: `withdrawal-received:${reference}`, kind: 'withdrawal_received', userId, detail: { amountUsdCents: cents, bankEnding: bank.accountNumber.slice(-4) } });
+        for (const approver of await withdrawalApproverIds(tx, userId))
+          await queueSecurityEmail(tx, { key: `approval-needed:${reference}:${approver}`, kind: 'approval_needed', userId: approver, detail: { amountUsdCents: cents } });
+      }
       return { withdrawalId: withdrawal.id, reference, status: withdrawal.status, alreadyReserved: false };
     });
   }
 
-  /** Commit dispatch ownership before any provider call. A started request is never auto-replayed. */
+  /** With `start`, commits ownership of one sending attempt and fixes the exact naira amount before any provider call.
+   * A started request is never replayed. Only a closed attempt that never started at the gateway can be reopened. */
   async dispatchIntent(userId: string, reference: string, start: boolean) {
     if (!/^[a-z0-9_-]{16,50}$/.test(reference)) throw new NotFoundException('Withdrawal not found');
     return this.db.transaction(async tx => {
@@ -159,17 +170,26 @@ export class WithdrawalLedgerService {
           withdrawal.bankAccountId !== metadata.bankAccountId || withdrawal.exchangeRateId !== intent.exchangeRateId) {
         throw new ConflictException('Withdrawal reservation requires reconciliation');
       }
-      let claimed = false;
-      if (start && metadata.dispatch === 'not_started' && intent.status === 'pending' && withdrawal.status === 'pending') {
+      let claimed = false, amountKobo = intent.amountNgnKobo!;
+      if (start && !metadata.confirmAgain && metadata.dispatch === 'not_started' && intent.status === 'pending' && withdrawal.status === 'pending') {
         const [owner] = await tx.select({ status: schema.users.status }).from(schema.users).where(eq(schema.users.id, userId)).for('update');
         if (owner?.status !== 'ACTIVE') throw new ConflictException('Account unavailable for withdrawal');
         const [bank] = await tx.select().from(billingBankAccounts).where(and(eq(billingBankAccounts.id, withdrawal.bankAccountId),
           eq(billingBankAccounts.userId, userId))).for('update');
         if (!bank?.isVerified || bank.recipientCode !== metadata.recipientCode) throw new ConflictException('Reserved recipient requires reconciliation');
-        metadata.dispatch = 'started'; metadata.dispatchStartedAt = new Date().toISOString();
-        await tx.update(billingTransactions).set({ metadata: JSON.stringify(metadata), updatedAt: new Date() }).where(eq(billingTransactions.id, intent.id));
-        await tx.update(billingWithdrawalRequests).set({ status: 'processing', updatedAt: new Date() }).where(eq(billingWithdrawalRequests.id, withdrawal.id));
-        claimed = true;
+        const now = this.payoutNow(metadata, intent.amountUsdCents, await this.latestRate(tx));
+        if (!now) {
+          metadata.confirmAgain = true;
+          await tx.update(billingTransactions).set({ metadata: JSON.stringify(metadata), updatedAt: new Date() }).where(eq(billingTransactions.id, intent.id));
+          await queueSecurityEmail(tx, { key: `withdrawal-confirm-again:${reference}`, kind: 'withdrawal_confirm_again', userId, detail: { amountUsdCents: intent.amountUsdCents } });
+        } else {
+          metadata.dispatch = 'started'; metadata.dispatchStartedAt = new Date().toISOString(); metadata.attempt = (metadata.attempt ?? 0) + 1;
+          metadata.payoutQuote = now; amountKobo = now.netKobo;
+          await tx.update(billingTransactions).set({ metadata: JSON.stringify(metadata), amountNgnKobo: amountKobo, exchangeRateId: now.rateId,
+            exchangeRateNumeric: now.rate.toFixed(6), updatedAt: new Date() }).where(eq(billingTransactions.id, intent.id));
+          await tx.update(billingWithdrawalRequests).set({ status: 'processing', amountNgnKobo: amountKobo, exchangeRateId: now.rateId, updatedAt: new Date() }).where(eq(billingWithdrawalRequests.id, withdrawal.id));
+          claimed = true;
+        }
       }
       const reconciliation = metadata.refundReconciliation;
       let refund: { grossUsdCents: number; refundUsdCents: number; retainedUsdCents: number; retainedKobo: number } | undefined;
@@ -182,14 +202,64 @@ export class WithdrawalLedgerService {
       }
       return { claimed, userId, reference, withdrawalId: withdrawal.id, status: claimed ? 'processing' : withdrawal.status,
         authorityDigest: typeof metadata.authorityDigest === 'string' ? metadata.authorityDigest : undefined,
-        amountKobo: intent.amountNgnKobo!, recipientCode: metadata.recipientCode as string,
+        amountUsdCents: intent.amountUsdCents, amountKobo, attempt: (metadata.attempt ?? 0) as number, confirmAgain: metadata.confirmAgain === true, recipientCode: metadata.recipientCode as string,
         domain: metadata.domain as 'test' | 'live', transferCode: withdrawal.paystackTransferCode,
         dispatchStarted: metadata.dispatch === 'started', refund };
     });
   }
 
+  private async latestRate(tx: any) {
+    const [row] = await tx.select().from(schema.billingExchangeRates).orderBy(sql`${schema.billingExchangeRates.fetchedAt} desc`).limit(1);
+    return this.fx.validateStoredRate(row);
+  }
+  /** The final quote at today's rate, or null when it is outside what the owner accepted. */
+  private payoutNow(metadata: any, cents: number, fx: { rate: number; rateId: string }) {
+    const quote = metadata.payoutQuote;
+    if (!quote || !metadata.agreedRange) throw new ConflictException('Withdrawal requires reconciliation');
+    const grossKobo = Number((BigInt(cents) * BigInt(fx.rate.toFixed(6).replace('.', '')) + 500000n) / 1000000n);
+    let charges; try { charges = netWithdrawalQuote(grossKobo); } catch { throw new ConflictException('No exact payout is available at this rate'); }
+    if (charges.netKobo < metadata.agreedRange.minimumKobo || charges.netKobo > metadata.agreedRange.maximumKobo) return null;
+    return { ...quote, ...charges, rateId: fx.rateId, rate: fx.rate };
+  }
+
+  /** Call only after the gateway has closed this attempt without starting it. The request waits for the next try. */
+  async reopen(reference: string, attempt: number) {
+    return this.db.transaction(async tx => {
+      await tx.execute(sql`set local lock_timeout = '5s'`);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`withdrawal:${reference}`}, 0))`);
+      const [intent] = await tx.select().from(billingTransactions).where(and(eq(billingTransactions.reference, reference), eq(billingTransactions.type, 'wallet_withdraw'))).for('update');
+      let metadata: any; try { metadata = JSON.parse(intent?.metadata || '{}'); } catch { metadata = {}; }
+      if (intent?.status !== 'pending' || metadata.withdrawalVersion !== 2 || metadata.dispatch !== 'started' || metadata.attempt !== attempt || !Number.isSafeInteger(attempt)) return false;
+      const reopened = await tx.update(billingWithdrawalRequests).set({ status: 'pending', updatedAt: new Date() }).where(and(
+        eq(billingWithdrawalRequests.transactionId, intent.id), eq(billingWithdrawalRequests.status, 'processing'))).returning({ id: billingWithdrawalRequests.id });
+      if (reopened.length !== 1) return false;
+      await tx.update(billingTransactions).set({ metadata: JSON.stringify({ ...metadata, dispatch: 'not_started' }), updatedAt: new Date() }).where(eq(billingTransactions.id, intent.id));
+      return true;
+    });
+  }
+  /** Payouts whose sending began a while ago and has no final result yet. */
+  async unfinishedPayouts(olderThanMs: number) {
+    const rows = await this.db.select({ reference: billingTransactions.reference, userId: billingTransactions.userId }).from(billingWithdrawalRequests)
+      .innerJoin(billingTransactions, eq(billingTransactions.id, billingWithdrawalRequests.transactionId))
+      .where(and(eq(billingWithdrawalRequests.status, 'processing'), eq(billingTransactions.status, 'pending'), eq(billingTransactions.type, 'wallet_withdraw'),
+        lt(billingWithdrawalRequests.updatedAt, new Date(Date.now() - olderThanMs)))).orderBy(billingWithdrawalRequests.updatedAt).limit(20);
+    return rows.map(row => ({ userId: row.userId, reference: row.reference! }));
+  }
+  async sent(userId: string, reference: string, amountUsdCents: number) {
+    await queueSecurityEmail(this.db, { key: `withdrawal-sent:${reference}`, kind: 'withdrawal_sent', userId, detail: { amountUsdCents } });
+  }
+
+  /** Staff decision. The money goes back once, and the reason stays with staff. */
+  async refuse(actorId: string, reference: string, reason: string) {
+    if (!/^wd_[a-f0-9]{40}$/.test(reference)) throw new NotFoundException('Withdrawal not found');
+    const [owned] = await this.db.select({ userId: billingTransactions.userId }).from(billingTransactions).where(and(eq(billingTransactions.reference, reference), eq(billingTransactions.type, 'wallet_withdraw')));
+    if (!owned) throw new NotFoundException('Withdrawal not found');
+    if (owned.userId === actorId) throw new ConflictException('Another administrator must decide on your own withdrawal');
+    return this.returnUnsent(owned.userId, reference, { actorId, reason });
+  }
   /** Only a provably undispatched intent can be cancelled/refunded without provider evidence. */
-  async cancel(userId: string, reference: string) {
+  async cancel(userId: string, reference: string) { return this.returnUnsent(userId, reference); }
+  private async returnUnsent(userId: string, reference: string, refusal?: { actorId: string; reason: string }) {
     if (!/^[a-z0-9_-]{16,50}$/.test(reference)) throw new NotFoundException('Withdrawal not found');
     return this.db.transaction(async tx => {
       await tx.execute(sql`set local lock_timeout = '5s'`);
@@ -211,6 +281,7 @@ export class WithdrawalLedgerService {
         throw new ConflictException('Withdrawal reservation requires reconciliation');
       }
       if (withdrawal.status === 'cancelled' && intent.status === 'failed' && metadata.cancelled === true) {
+        if (refusal && !metadata.refused) throw new ConflictException('The owner already cancelled this withdrawal');
         return { withdrawalId: withdrawal.id, reference, status: 'cancelled', alreadyCancelled: true };
       }
       if (withdrawal.status !== 'pending' || intent.status !== 'pending') throw new ConflictException('Withdrawal cannot be cancelled');
@@ -222,9 +293,13 @@ export class WithdrawalLedgerService {
         version: wallet.version + 1, updatedAt: new Date() }).where(eq(billingWallets.id, wallet.id));
       await tx.update(billingWithdrawalRequests).set({ status: 'cancelled', updatedAt: new Date(), processedAt: new Date() })
         .where(eq(billingWithdrawalRequests.id, withdrawal.id));
-      await tx.update(billingTransactions).set({ status: 'failed', failureReason: 'Cancelled before provider dispatch',
-        balanceAfterUsdCents: balances.available, updatedAt: new Date(), metadata: JSON.stringify({ ...metadata, cancelled: true }) })
+      await tx.update(billingTransactions).set({ status: 'failed', failureReason: refusal ? 'Not approved' : 'Cancelled before provider dispatch',
+        balanceAfterUsdCents: balances.available, updatedAt: new Date(), metadata: JSON.stringify({ ...metadata, cancelled: true, ...(refusal ? { refused: true } : {}) }) })
         .where(eq(billingTransactions.id, intent.id));
+      if (refusal) {
+        await tx.insert(schema.withdrawalRefusals).values({ reference, refusedBy: refusal.actorId, reason: refusal.reason });
+        await queueSecurityEmail(tx, { key: `withdrawal-refused:${reference}`, kind: 'withdrawal_refused', userId, detail: { amountUsdCents: intent.amountUsdCents } });
+      }
       return { withdrawalId: withdrawal.id, reference, status: 'cancelled', alreadyCancelled: false };
     });
   }
@@ -309,6 +384,8 @@ export class WithdrawalLedgerService {
         metadata: JSON.stringify({ ...metadata, ...(refundReconciliation ? { refundReconciliation } : {}), terminalStatus: transition.status,
           terminalAvailableDelta: transition.availableDelta, terminalLockedDelta: transition.lockedDelta }) })
         .where(eq(billingTransactions.id, intent.id));
+      if (metadata.authorityDigest) await queueSecurityEmail(tx, { key: `withdrawal-${transition.status}:${reference}`, kind: transition.status === 'completed' ? 'withdrawal_paid' : 'withdrawal_returned',
+        userId: intent.userId, detail: { amountUsdCents: transition.status === 'completed' ? intent.amountUsdCents : refundReconciliation?.refundUsdCents ?? intent.amountUsdCents } });
       return { withdrawalId: withdrawal.id, status: transition.status, alreadyCompleted: false };
     });
   }

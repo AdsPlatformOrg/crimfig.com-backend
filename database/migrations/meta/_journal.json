@@ -456,6 +456,20 @@
       "when": 1798457400000,
       "tag": "0068_click_holds_and_visitor_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1798461000000,
+      "tag": "0069_mfa_confirmation_and_reset",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1798464600000,
+      "tag": "0070_withdrawal_requests",
+      "breakpoints": true
     }
   ]
 }

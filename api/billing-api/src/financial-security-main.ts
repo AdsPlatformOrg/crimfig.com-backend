@@ -2,9 +2,9 @@
 import { createServer } from 'http';
 import { createPrivateKey, createPublicKey } from 'crypto';
 import { Pool } from 'pg';
-import { FinancialPrivateApi, IndependentWithdrawalExecutor, IsolatedPaystackAdapter, PostgresFinancialAuthority, FINANCIAL_SECURITY_POLICY, ProviderApprovalGate } from '@crimfig/shared';
+import { FINANCIAL_PRIVATE_ROUTES, FinancialPrivateApi, IndependentWithdrawalExecutor, IsolatedPaystackAdapter, PostgresFinancialAuthority, FINANCIAL_SECURITY_POLICY, ProviderApprovalGate, trustedWorkloads } from '@crimfig/shared';
 import { PostgresQuoteSource } from './financial-security/quote-source';
-import { PaystackProviderBroker } from '@crimfig/shared';
+import { FinancialIncidentOperations, PaystackProviderBroker } from '@crimfig/shared';
 
 function required(name: string): string { const value = process.env[name]; if (!value) throw new Error(`Missing ${name}`); return value; }
 export async function startFinancialAuthority() {
@@ -15,7 +15,7 @@ export async function startFinancialAuthority() {
   const sourcePool = new Pool({ connectionString: sourceUrl.toString(), max: 3, statement_timeout: 3000, connectionTimeoutMillis: 3000 });
   try {
     const privilege = await sourcePool.query(`SELECT bool_or(has_table_privilege(current_user,t,'INSERT,UPDATE,DELETE,TRUNCATE')) AS can_write
-      FROM unnest(ARRAY['billing_wallets','billing_transactions','billing_provider_events','billing_bank_accounts','billing_withdrawal_requests','users','auth_financial_identities']) t`);
+      FROM unnest(ARRAY['billing_wallets','billing_transactions','billing_provider_events','billing_bank_accounts','billing_withdrawal_requests','users','auth_financial_identities','auth_financial_destinations']) t`);
     if (privilege.rows[0]?.can_write !== false) throw new Error('Financial source credentials must be read-only');
     const role = await authorityPool.query('SELECT rolsuper,rolcreaterole,rolcreatedb,rolbypassrls FROM pg_roles WHERE rolname=current_user');
     if (!role.rows[0] || Object.values(role.rows[0]).some(Boolean)) throw new Error('Privileged authority runtime role rejected');
@@ -24,6 +24,7 @@ export async function startFinancialAuthority() {
       EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='financial_authority' AND pg_has_role(current_user,c.relowner,'USAGE')) AS owns_tables,
       has_table_privilege(current_user,'financial_authority.runtime_readiness','INSERT,UPDATE,DELETE,TRUNCATE') OR
       has_table_privilege(current_user,'financial_authority.assessments','INSERT,UPDATE,DELETE,TRUNCATE') OR
+      has_table_privilege(current_user,'financial_authority.admin_devices','INSERT,UPDATE,DELETE,TRUNCATE') OR
       has_table_privilege(current_user,'financial_authority.platform_admins','INSERT,UPDATE,DELETE,TRUNCATE') AS can_rewrite_evidence`);
     if (!independent.rows[0] || Object.values(independent.rows[0]).some(Boolean)) throw new Error('Independent evidence permissions are required');
     const store = new PostgresFinancialAuthority(authorityPool);
@@ -32,7 +33,7 @@ export async function startFinancialAuthority() {
     if (!authKeys || Array.isArray(authKeys) || !Object.keys(authKeys).length
       || Object.values(authKeys).some(value => typeof value !== 'string' || createPublicKey(value).asymmetricKeyType !== 'ed25519')
       || !workloads || Array.isArray(workloads) || !Object.keys(workloads).length
-      || Object.values(workloads).some((value: any) => !['billing','auth'].includes(value?.role) || createPublicKey(value.publicKey).asymmetricKeyType !== 'ed25519')
+      || Object.values(workloads).some((value: any) => !['billing','auth','evidence'].includes(value?.role) || createPublicKey(value.publicKey).asymmetricKeyType !== 'ed25519')
       || createPrivateKey(required('FINANCIAL_AUTHORITY_SIGNING_PRIVATE_KEY')).asymmetricKeyType !== 'ed25519') throw new Error('Valid isolated trust keys are required');
     const environment = required('FINANCIAL_PROVIDER_ENVIRONMENT');
     if (!['test','live'].includes(environment)) throw new Error('Invalid provider environment');
@@ -47,8 +48,8 @@ export async function startFinancialAuthority() {
         return !!secret && rows[0]?.ready === true;
       },
     }, authKeys);
-    const api = new FinancialPrivateApi(store, new PostgresQuoteSource(sourcePool), executor, workloads, authKeys,
-      required('FINANCIAL_AUTHORITY_SIGNING_KEY_ID'), required('FINANCIAL_AUTHORITY_SIGNING_PRIVATE_KEY'),secret?new PaystackProviderBroker(secret):undefined);
+    const api = new FinancialPrivateApi(store, new PostgresQuoteSource(sourcePool), executor, trustedWorkloads(authKeys, workloads), authKeys,
+      required('FINANCIAL_AUTHORITY_SIGNING_KEY_ID'), required('FINANCIAL_AUTHORITY_SIGNING_PRIVATE_KEY'),secret?new PaystackProviderBroker(secret):undefined, new FinancialIncidentOperations(authorityPool));
     const approval = new ProviderApprovalGate(store, authKeys, () => executor.available());
     const server = createServer(async (req, res) => {
       res.setHeader('Cache-Control', 'no-store'); res.setHeader('Content-Type', 'application/json');
@@ -56,9 +57,7 @@ export async function startFinancialAuthority() {
         res.writeHead(200).end(JSON.stringify({ status: 'ok', service: 'financial-authority' })); return;
       }
       const providerApproval = req.url === `/provider/paystack/${environment}/approval`;
-      const privateRoute = ['/internal/v1/withdrawals/prepare', '/internal/v1/withdrawals/authorize',
-        '/internal/v1/withdrawals/execute', '/internal/v1/withdrawals/review', '/internal/v1/withdrawals/availability',
-        '/internal/v1/withdrawals/challenge', '/internal/v1/provider/request', '/internal/v1/provider/webhook'].includes(req.url || '');
+      const privateRoute = Object.values(FINANCIAL_PRIVATE_ROUTES).some(paths => paths.includes(req.url || ''));
       if (req.method !== 'POST' || (!providerApproval && !privateRoute)) { res.writeHead(404).end('{}'); return; }
       try {
         const chunks: Buffer[] = []; let size = 0;
@@ -73,7 +72,7 @@ export async function startFinancialAuthority() {
         res.writeHead(200).end(JSON.stringify(result));
       } catch { res.writeHead(403).end(JSON.stringify({ error: 'Financial authority request rejected or unavailable' })); }
     });
-    server.requestTimeout = 10000; server.headersTimeout = 5000;
+    server.requestTimeout = 25000; server.headersTimeout = 5000;
     const port = Number(process.env.FINANCIAL_AUTHORITY_PORT || process.env.PORT || 4101);
     if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid authority port');
     server.listen(port, process.env.FINANCIAL_AUTHORITY_BIND_ADDRESS || '127.0.0.1');

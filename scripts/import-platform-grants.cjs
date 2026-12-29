@@ -41,6 +41,12 @@ const uuid = (value) =>
       mfaNotEnrolled: 0,
       platformAdmins: 0,
     };
+    // The email table arrives with a later migration than the grants table.
+    const canEmail = (
+      await client.query(
+        "SELECT to_regclass('security_email_outbox') IS NOT NULL AS ready",
+      )
+    ).rows[0].ready;
     const seen = new Set();
     for (const grant of input.grants) {
       if (
@@ -100,7 +106,23 @@ const uuid = (value) =>
         ],
       );
       stats.imported++;
-      if (grant.roleKey === "super_admin") stats.platformAdmins++;
+      if (grant.roleKey === "super_admin") {
+        stats.platformAdmins++;
+        // Same emails as the admin screen: one for the account, one for the security addresses.
+        if (canEmail)
+          for (const [audience, userId] of [
+            ["account", grant.userId],
+            ["security", null],
+          ])
+            await client.query(
+              "INSERT INTO security_email_outbox(event_key,kind,user_id,detail) VALUES ($1,'admin_access_given',$2,$3::jsonb) ON CONFLICT DO NOTHING",
+              [
+                `admin-access:${inserted.rows[0].id}:${audience}`,
+                userId,
+                JSON.stringify({ scope: grant.scope, audience }),
+              ],
+            );
+      }
     }
     const eligible = await client.query(
       "SELECT count(DISTINCT g.user_id)::int AS count FROM platform_user_role_grants g JOIN users u ON u.id=g.user_id WHERE g.role_key='super_admin' AND g.scope='auth' AND g.state='active' AND u.status='ACTIVE' AND g.valid_from<=now() AND (g.expires_at IS NULL OR g.expires_at>now())",

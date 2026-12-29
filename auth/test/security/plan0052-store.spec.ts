@@ -18,7 +18,7 @@ describe('PLAN-0052 authority persistence boundaries', () => {
     expect(s.db.query.mock.calls.some(c => c[0].startsWith('INSERT'))).toBe(false);
   });
   test('proof without a matching pending intent cannot update authorization', async () => {
-    const s = setup(); await expect(s.store.attachProof('reference', {} as any, {}, 1000)).rejects.toThrow();
+    const s = setup(); await expect(s.store.confirm('reference', {} as any, {}, 1000)).rejects.toThrow();
     expect(s.db.query.mock.calls.some(c => c[0].startsWith('UPDATE'))).toBe(false); expect(s.db.query).toHaveBeenCalledWith('ROLLBACK');
   });
   test('work failure rolls back, never commits and releases the connection', async () => {

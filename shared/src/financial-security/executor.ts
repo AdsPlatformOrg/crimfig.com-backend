@@ -1,20 +1,25 @@
-import { FINANCIAL_SECURITY_POLICY as policy } from './policy.config';
-import { evaluateWithdrawal, FinancialProof, IndependentAssessment, independentReviewQuorum, verifyFinancialProof, WithdrawalBinding, withdrawalDigest } from './authorization';
+import { FINANCIAL_SECURITY_POLICY as policy, withdrawalReleased } from './policy.config';
+import { evaluateWithdrawal, IndependentAssessment, independentReviewQuorum, ownerConfirmed, PayoutTerms, payoutWithinBinding, RecordedProof, reviewersRequired, validReviews, WithdrawalBinding, withdrawalDigest } from './authorization';
 
 export interface ExecutionRecord {
   binding: WithdrawalBinding;
-  ownerProof: FinancialProof;
-  reviews: FinancialProof[];
+  /** Null until the owner's emailed code was accepted. */
+  owner: RecordedProof | null;
+  reviews: RecordedProof[];
   state: 'pending' | 'started' | 'unknown' | 'submitted';
+  payout: PayoutTerms | null;
+  /** Billing may only send again with a higher attempt number than the last one closed. */
+  closedAttempt: number;
 }
 export interface AuthorityTransaction {
   load(reference: string): Promise<ExecutionRecord | null>;
   assess(binding: WithdrawalBinding): Promise<IndependentAssessment>;
   platformAdmins(): Promise<ReadonlyMap<string, string>>;
-  reviewKeys?(): Promise<Readonly<Record<string,string>>>;
+  reviewKeys(): Promise<Readonly<Record<string, string>>>;
   consumedNonces(nonces: string[]): Promise<ReadonlySet<string>>;
-  /** Atomically allocate all exposure, consume proof nonces and persist started before external I/O. */
-  claim(binding: WithdrawalBinding, nonces: string[]): Promise<void>;
+  /** Atomically allocate all exposure, fix the payout, consume proof nonces and persist started before external I/O. */
+  claim(binding: WithdrawalBinding, payout: PayoutTerms, nonces: string[]): Promise<void>;
+  closeAttempt(reference: string, attempt: number): Promise<void>;
   /** Same transaction as state change; creates both recipient intents atomically. */
   audit(reference: string, event: string): Promise<void>;
 }
@@ -25,13 +30,28 @@ export interface ExecutionAuthorityStore {
   recordUnknown(reference: string, digest: string): Promise<void>;
 }
 export interface IsolatedPayoutAdapter {
-  submit(binding: WithdrawalBinding): Promise<{ reference: string; digest: string; receipt: string }>;
+  submit(binding: WithdrawalBinding, payout: PayoutTerms): Promise<{ reference: string; digest: string; receipt: string }>;
 }
 export interface ExecutionReadiness {
   /** Supplied by trusted deployment capability checks, never a public request or an env boolean alone. */
   independentlyVerified(): Promise<boolean>;
 }
 export type ExecutionResult = { reference: string; state: 'held' | 'recovery_required' | 'submitted' | 'unknown'; reason?: string };
+export interface ReviewState { approved: boolean; ready: boolean; reviewers: 1 | 2; reviewerPersonIds: string[]; reason: string | null; elevated: boolean }
+
+/** One view of a waiting withdrawal, used for the admin's list and to decide what can be sent. */
+export async function reviewState(tx: AuthorityTransaction, record: ExecutionRecord, now: number): Promise<ReviewState> {
+  const { binding } = record;
+  let assessment: IndependentAssessment | null = null;
+  try { assessment = await tx.assess(binding); } catch { /* Reported as assessment_unavailable. */ }
+  const decision = evaluateWithdrawal(binding, assessment, now), elevated = assessment?.risk === 'elevated';
+  const reviewers = reviewersRequired(binding.amountUsdCents, elevated);
+  const consumed = await tx.consumedNonces(record.reviews.map(review => review.proof.nonce));
+  const people = [...new Set(validReviews(binding, record.reviews, await tx.reviewKeys(), now, await tx.platformAdmins(), consumed).map(proof => proof.personId))];
+  const approved = people.length >= reviewers;
+  return { approved, ready: approved && decision.outcome === 'review', reviewers, reviewerPersonIds: people, elevated,
+    reason: decision.outcome === 'review' ? null : decision.reason };
+}
 
 /** Runs ONLY in the separately administered execution process. No generic URL, amount or recipient API. */
 export class IndependentWithdrawalExecutor {
@@ -39,45 +59,56 @@ export class IndependentWithdrawalExecutor {
     private readonly readiness: ExecutionReadiness, private readonly authKeys: Readonly<Record<string, string>>,
     private readonly clock: () => number = Date.now) {}
 
-  async execute(reference: string): Promise<ExecutionResult> {
+  async execute(reference: string, payout: PayoutTerms, attempt: number): Promise<ExecutionResult> {
     if (!/^wd_[a-f0-9]{40}$/.test(reference)) throw new Error('Invalid withdrawal reference');
     // A source-reviewed release is required. Neither readiness nor caller input can override this switch.
     if (!policy.executionEnabled) return { reference, state: 'held', reason: 'execution_not_released' };
-    return this.executeReleased(reference);
+    return this.executeReleased(reference, payout, attempt);
   }
   async available(): Promise<boolean> {
     if (!policy.executionEnabled) return false;
     try { return await this.readiness.independentlyVerified(); } catch { return false; }
   }
+  /** Closes one attempt that never started. After this, a late copy of that attempt cannot send anything. */
+  async release(reference: string, attempt: number): Promise<{ released: boolean; state: ExecutionRecord['state'] }> {
+    if (!Number.isSafeInteger(attempt) || attempt < 1) throw new Error('Invalid payout attempt');
+    return this.store.transaction(async tx => {
+      const record = await tx.load(reference);
+      if (!record) throw new Error('Unknown withdrawal');
+      if (record.state !== 'pending') return { released: false, state: record.state };
+      if (record.closedAttempt < attempt) { await tx.closeAttempt(reference, attempt); await tx.audit(reference, `payout_attempt_${attempt}_closed`); }
+      return { released: true, state: record.state };
+    });
+  }
 
-  private async executeReleased(reference: string): Promise<ExecutionResult> {
+  private async executeReleased(reference: string, payout: PayoutTerms, attempt: number): Promise<ExecutionResult> {
     if (!await this.readiness.independentlyVerified()) return { reference, state: 'held', reason: 'protection_unavailable' };
     const authorized = await this.store.transaction(async tx => {
       const record = await tx.load(reference);
       if (!record || record.binding.reference !== reference) throw new Error('Unknown withdrawal');
       if (record.state !== 'pending') return null;
       const { binding } = record;
+      const deny = async (reason: string) => { await tx.audit(reference, reason); return { denied: reason } as const; };
+      if (!withdrawalReleased(binding.environment)) return deny('outside_release_scope');
+      if (!Number.isSafeInteger(attempt) || attempt <= record.closedAttempt) return deny('attempt_closed');
+      if (!payoutWithinBinding(binding, payout)) return deny('payout_outside_approved_range');
       const now = this.clock();
       const assessment = await tx.assess(binding);
       const decision = evaluateWithdrawal(binding, assessment, now);
-      const deny = async (reason: string) => { await tx.audit(reference, reason); return { denied: reason } as const; };
       if (decision.outcome !== 'review') return deny(decision.reason);
-      if (!verifyFinancialProof(record.ownerProof, binding, 'owner_authorization', this.authKeys, now)) return deny('owner_proof_rejected');
-      const nonces = [record.ownerProof.nonce, ...record.reviews.map(p => p.nonce)];
-      const consumed = await tx.consumedNonces(nonces);
-      if (consumed.has(record.ownerProof.nonce)) return deny('owner_proof_replayed');
-      const grants = await tx.platformAdmins();
-      const reviewKeys=tx.reviewKeys?await tx.reviewKeys():{};
+      if (!record.owner || record.owner.recordedAt > now || !ownerConfirmed(binding, record.owner, this.authKeys)) return deny('owner_proof_rejected');
+      const ownerNonce = record.owner.proof.nonce;
+      const consumed = await tx.consumedNonces([ownerNonce, ...record.reviews.map(review => review.proof.nonce)]);
+      if (consumed.has(ownerNonce)) return deny('owner_proof_replayed');
+      const grants = await tx.platformAdmins(), reviewKeys = await tx.reviewKeys();
       if (!independentReviewQuorum(binding, record.reviews, reviewKeys, now, decision.reviewers, grants, consumed)) return deny('independent_review_required');
-      // Consume only valid current reviewer proofs, so untrusted extra proof entries cannot poison nonce storage.
-      const reviewNonces = record.reviews.filter(p => verifyFinancialProof(p, binding, 'independent_review', reviewKeys, now)
-        && p.actorId !== binding.ownerId && p.personId !== binding.ownerPersonId && grants.get(p.actorId) === p.personId && !consumed.has(p.nonce)).map(p => p.nonce);
-      if (reviewNonces.includes(record.ownerProof.nonce)) return deny('nonce_collision');
       const claimTime = this.clock();
-      if (claimTime >= binding.expiresAt || claimTime >= record.ownerProof.expiresAt
-        || claimTime - assessment.observedAt > policy.assessmentLifetimeMs
+      if (claimTime - assessment.observedAt > policy.assessmentLifetimeMs
         || !independentReviewQuorum(binding, record.reviews, reviewKeys, claimTime, decision.reviewers, grants, consumed)) return deny('authorization_expired_before_claim');
-      await tx.claim(binding, [...new Set([record.ownerProof.nonce, ...reviewNonces])]);
+      // Consume only reviews that count, so untrusted extra entries cannot poison nonce storage.
+      const reviewNonces = validReviews(binding, record.reviews, reviewKeys, claimTime, grants, consumed).map(proof => proof.nonce);
+      if (reviewNonces.includes(ownerNonce)) return deny('nonce_collision');
+      await tx.claim(binding, payout, [...new Set([ownerNonce, ...reviewNonces])]);
       await tx.audit(reference, 'execution_started');
       return { binding } as const;
     });
@@ -87,7 +118,7 @@ export class IndependentWithdrawalExecutor {
     const digest = withdrawalDigest(binding);
     try {
       // Never retry this write. The isolated provider approval callback rechecks freeze/revocation before approval.
-      const result = await this.adapter.submit(binding);
+      const result = await this.adapter.submit(binding, payout);
       if (result.reference !== reference || result.digest !== digest || !result.receipt) throw new Error('Unbound provider receipt');
       await this.store.recordSubmission(reference, digest, result.receipt);
       return { reference, state: 'submitted' };

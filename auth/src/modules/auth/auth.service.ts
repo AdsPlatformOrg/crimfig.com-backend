@@ -6,6 +6,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import * as argon2 from 'argon2';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
+import { isAdministratorAnywhere } from '../mfa/mfa.policy';
 import { DATABASE_TOKEN } from '../database/database.module';
 import { TokensService, type RotationTiming } from '../tokens/tokens.service';
 import { EmailService } from '../email/email.service';
@@ -214,16 +215,14 @@ export class AuthService {
     const payload = this.verifyEmailToken(dto.token, 'password_reset');
 
     const newHash = await argon2.hash(dto.newPassword, { type: argon2.argon2id });
-    await this.db
-      .update(schema.users)
-      .set({ passwordHash: newHash })
-      .where(eq(schema.users.id, payload.sub));
-
-    // Revoke all existing sessions after password reset
-    await this.db
-      .update(schema.refreshTokens)
-      .set({ revokedAt: new Date() })
-      .where(eq(schema.refreshTokens.userId, payload.sub));
+    await this.db.transaction(async tx => {
+      await tx.update(schema.users).set({ passwordHash: newHash }).where(eq(schema.users.id, payload.sub));
+      // Revoke all existing sessions after password reset
+      await tx.update(schema.refreshTokens).set({ revokedAt: new Date() }).where(eq(schema.refreshTokens.userId, payload.sub));
+      const changedAt = Date.now();
+      await schema.queueSecurityEmail(tx, { key: `password-changed:${payload.sub}:${changedAt}`, kind: 'password_changed', userId: payload.sub });
+      if (await isAdministratorAnywhere(tx, payload.sub)) await schema.queueSecurityEmail(tx, { key: `admin-password-changed:${payload.sub}:${changedAt}`, kind: 'admin_password_changed', userId: null });
+    });
 
     this.logger.audit('AUTH_PASSWORD_RESET_SUCCESS', { userId: payload.sub });
     return { message: 'Password reset successfully. Please log in with your new password.' };

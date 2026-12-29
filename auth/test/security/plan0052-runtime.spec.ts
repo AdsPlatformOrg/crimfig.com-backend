@@ -1,9 +1,11 @@
 jest.mock('pg', () => ({ Pool: jest.fn() }));
 jest.mock('http', () => ({ createServer: jest.fn(() => ({ listen: jest.fn(), on: jest.fn() })) }));
 jest.mock('@crimfig/shared', () => ({
+  FINANCIAL_PRIVATE_ROUTES: jest.requireActual('../../../shared/src/financial-security/private-api').FINANCIAL_PRIVATE_ROUTES,
+  trustedWorkloads: jest.requireActual('../../../shared/src/financial-security/private-api').trustedWorkloads,
   FINANCIAL_SECURITY_POLICY: jest.requireActual('../../../shared/src/financial-security/policy.config').FINANCIAL_SECURITY_POLICY,
   PostgresFinancialAuthority: class {}, IndependentWithdrawalExecutor: class {}, IsolatedPaystackAdapter: class {}, FinancialPrivateApi: class {},
-  ProviderApprovalGate: class {},
+  ProviderApprovalGate: class {}, FinancialIncidentOperations: class {},
 }));
 import { Pool } from 'pg';
 import { createServer } from 'http';
@@ -44,7 +46,7 @@ describe('PLAN-0052 isolated runtime composition (no listener or database starte
     pools(); const server = await startFinancialAuthority(); expect(server.listen).toHaveBeenCalled();
     expect(createServer).toHaveBeenCalledTimes(1);
   });
-  test.each(['/internal/v1/provider/request', '/internal/v1/provider/webhook'])('provider route %s reaches authenticated API handling', async path => {
+  test.each(['/internal/v1/provider/request', '/internal/v1/provider/webhook', '/internal/v1/provider/observe', '/internal/v1/withdrawals/ready', '/internal/v1/withdrawals/challenge-batch', '/internal/v1/incidents/act'])('private route %s reaches authenticated API handling', async path => {
     pools(); await startFinancialAuthority();
     const handler = (createServer as jest.Mock).mock.calls[0][0];
     const response: any = { setHeader: jest.fn(), writeHead: jest.fn().mockReturnThis(), end: jest.fn() };
@@ -53,11 +55,11 @@ describe('PLAN-0052 isolated runtime composition (no listener or database starte
     // Missing workload signatures are rejected by API handling, never hidden behind a route 404.
     expect(response.writeHead).toHaveBeenCalledWith(403);
   });
-  test('unknown routes remain inaccessible', async () => {
+  test.each(['/internal/v1/provider/arbitrary', '/internal/v1/withdrawals/review', '/internal/v1/withdrawals/authorize'])('unknown or removed route %s stays closed', async path => {
     pools(); await startFinancialAuthority();
     const handler = (createServer as jest.Mock).mock.calls[0][0];
     const response: any = { setHeader: jest.fn(), writeHead: jest.fn().mockReturnThis(), end: jest.fn() };
-    await handler({ method: 'POST', url: '/internal/v1/provider/arbitrary' }, response);
+    await handler({ method: 'POST', url: path }, response);
     expect(response.writeHead).toHaveBeenCalledWith(404);
   });
   test('health route returns service identity without operational secrets', async () => {

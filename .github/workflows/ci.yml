@@ -13,8 +13,29 @@ on:
     branches: [dev, production, main]
 
 jobs:
+  tested:
+    name: Check for an earlier pass
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      run: ${{ steps.tree.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: tree
+        run: bash scripts/ci-tested-tree.sh >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   ci:
     name: Lint, Typecheck, Test & Build
+    needs: tested
+    # Skipped only when these exact files already passed. If that check fails, the full run goes ahead.
+    if: ${{ !cancelled() && needs.tested.outputs.run != 'false' }}
     runs-on: ubuntu-latest
 
     steps:
@@ -65,16 +86,42 @@ jobs:
 
   release-build:
     name: Clean backend release image
+    needs: tested
+    # Skipped only when these exact files already passed. If that check fails, the full run goes ahead.
+    if: ${{ !cancelled() && needs.tested.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: docker build --tag crimfig-release-ci .
 
+  record-pass:
+    name: Remember that these files passed
+    needs: [tested, ci, release-build]
+    # Runs after a full pass, or when an earlier pass was reused, so the next step can find it.
+    if: ${{ !cancelled() && (needs.tested.outputs.run == 'false' || (needs.ci.result == 'success' && needs.release-build.result == 'success')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Save the result
+        # Without it, the next run only repeats the checks.
+        continue-on-error: true
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state=success -f context=tested-tree \
+            -f description="$(git rev-parse 'HEAD^{tree}')" --silent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+
   delivery-smoke:
     name: Staging release acceptance
     needs: release-build
     timeout-minutes: 20
-    if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # A skipped image build is fine: the same files were already built.
+    if: ${{ !cancelled() && (needs.release-build.result == 'success' || needs.release-build.result == 'skipped') && github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     environment: staging
     permissions:

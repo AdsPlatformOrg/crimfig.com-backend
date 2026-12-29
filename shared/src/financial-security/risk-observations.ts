@@ -3,6 +3,7 @@ import { FINANCIAL_SECURITY_POLICY as policy } from './policy.config';
 
 export interface IndependentFinancialObservation {
   digest: string; observedAt: number;
+  /** reserved: money locked in the wallet for this withdrawal. */
   clearedUsdCents: number; reservedUsdCents: number;
   providerFloatUsdCents: number;
   destinationVerifiedAt: number; lastAccountRecoveryAt: number | null;
