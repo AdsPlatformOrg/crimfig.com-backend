@@ -122,6 +122,10 @@ export interface PublisherCohortMetrics {
   asnConcentrationRatio: number; // 0..1
   continuityRepeatClickCount: number;
   distinctCampaignsClicked: number;
+  /** Different visitors who clicked. When present, the click rate is the share of visitors who clicked. */
+  clickingVisitorCount?: number;
+  /** Share of clicking visitors who clicked the most-clicked campaign, 0..1. */
+  dominantCampaignShare?: number;
   advertiserDisputeCount: number;
 }
 
@@ -139,7 +143,7 @@ export function assessPublisherTrafficQuality(
   cohort: PublisherCohortMetrics,
   enforcementMode: TrafficQualityEnforcementMode = 'report_only',
 ): PublisherTrafficAssessment {
-  const clickToVisitRatio = cohort.visitorCount > 0 ? cohort.clickCount / cohort.visitorCount : 0;
+  const clickToVisitRatio = cohort.visitorCount > 0 ? (cohort.clickingVisitorCount ?? cohort.clickCount) / cohort.visitorCount : 0;
   const highSignals: string[] = [];
   const supportingSignals: string[] = [];
 
@@ -151,6 +155,11 @@ export function assessPublisherTrafficQuality(
   ) {
     highSignals.push('publisher_ctr_spike');
   }
+  // A group sent to click: far more visitors click than on any ordinary page, mostly on one advertiser.
+  if (cohort.clickingVisitorCount !== undefined && cohort.visitorCount >= 10 && clickToVisitRatio >= 0.45) {
+    supportingSignals.push('extreme_click_share');
+    if ((cohort.dominantCampaignShare ?? 0) >= 0.8) supportingSignals.push('single_advertiser_concentration');
+  }
   // 2. Group behavior: synchronized click bursts across distinct IPs/devices
   if (cohort.distinctIpCount >= 5 && cohort.synchronizedBurstRatio >= 0.6) {
     highSignals.push('group_timing_cluster');
@@ -159,16 +168,16 @@ export function assessPublisherTrafficQuality(
   if (cohort.medianRenderToClickMs !== null && cohort.medianRenderToClickMs < 1500 && cohort.clickCount >= 5) {
     highSignals.push('low_landing_engagement');
   }
-  // 4. Referrer & acquisition source (supporting only, never standalone)
-  if (cohort.dominantSourceShare >= 0.85 && cohort.clickCount >= 5 && cohort.dominantSourceClass !== 'search') {
+  // 4. Referrer & acquisition source (supporting only, never standalone; a missing referrer never counts)
+  if (cohort.dominantSourceShare >= 0.85 && cohort.clickCount >= 5 && cohort.dominantSourceClass !== 'search' && cohort.dominantSourceClass !== 'direct_or_unknown') {
     supportingSignals.push('acquisition_source_concentration');
   }
-  // 5. Network intelligence (supporting only)
+  // 5. Neighbouring IP addresses (supporting only; provider data is not collected)
   if (cohort.asnConcentrationRatio >= 0.7 && cohort.distinctIpCount >= 5) {
     supportingSignals.push('network_asn_cluster');
   }
-  // 6. Session continuity repeat clicks
-  if (cohort.continuityRepeatClickCount >= 3) {
+  // 6. Repeat clicks on the same ad, when they are a real share of all clicks
+  if (cohort.continuityRepeatClickCount >= 3 && cohort.continuityRepeatClickCount >= cohort.clickCount * 0.2) {
     highSignals.push('session_continuity_repeat');
   }
   // 7. Cross-campaign sweep
@@ -180,15 +189,17 @@ export function assessPublisherTrafficQuality(
     supportingSignals.push('advertiser_dispute_signal');
   }
 
+  // This report is about groups. One visitor clicking again and again is already unpaid by the visitor limits.
+  const isGroup = (cohort.clickingVisitorCount ?? cohort.clickCount) >= 5;
   // Require multiple corroborating signals: >= 2 high signals, OR 1 high + >= 2 supporting.
-  const wouldQuarantineIfEnforced =
-    highSignals.length >= 2 || (highSignals.length >= 1 && supportingSignals.length >= 2);
+  const wouldQuarantineIfEnforced = isGroup &&
+    (highSignals.length >= 2 || (highSignals.length >= 1 && supportingSignals.length >= 2));
 
   const disposition: TrafficQualityDisposition =
     enforcementMode === 'enforced' && wouldQuarantineIfEnforced ? 'quarantined' : 'eligible';
 
   return {
-    modelVersion: 'ptq-v1',
+    modelVersion: 'ptq-v2',
     enforcementMode,
     disposition,
     wouldQuarantineIfEnforced,

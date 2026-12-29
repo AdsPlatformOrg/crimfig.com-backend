@@ -74,6 +74,9 @@ export const adsInteractions = pgTable(
 
     // Referrer URL (where the click came from)
     referrer: text('referrer'),
+    // PLAN-0111: where the visitor came from (origin only, never a full address)
+    initialPageReferrerOrigin: text('initial_page_referrer_origin'),
+    acquisitionSourceClass: varchar('acquisition_source_class', { length: 32 }),
 
     // PLAN-0047 / PLAN-0049: Evidence collection, viewability persistence & GIVT/SIVT classification
     eventId: uuid('event_id'),
@@ -99,6 +102,8 @@ export const adsInteractions = pgTable(
     index('ads_interactions_promoter_id_idx').on(t.promoterId),
     index('ads_interactions_serve_id_idx').on(t.serveId),
     index('ads_interactions_is_valid_idx').on(t.isValid),
+    index('ads_interactions_visitor_limit_idx').on(t.keyedIpHash, t.websiteId, t.type, t.createdAt).where(sql`${t.isValid}`),
+    index('ads_interactions_website_time_idx').on(t.websiteId, t.createdAt),
     index('ads_interactions_type_idx').on(t.type),
     index('ads_interactions_created_at_idx').on(t.createdAt),
   ],

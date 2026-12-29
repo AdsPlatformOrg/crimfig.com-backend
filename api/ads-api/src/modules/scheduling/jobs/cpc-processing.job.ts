@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'node:crypto';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type * as schema from '@crimfig/database/schema';
 import { DATABASE_TOKEN } from '../../database/database.module';
@@ -14,12 +14,14 @@ import { EvidenceService } from '../../delivery/evidence.service';
 import { AdOpportunityWorker } from '../../../../../billing-api/src/modules/ecosystem/ad-opportunity.worker';
 import { AdOpportunityService } from '../../../../../billing-api/src/modules/ecosystem/ad-opportunity.service';
 import { AdSettlementService } from '../../../../../billing-api/src/modules/ecosystem/ad-settlement.service';
+import { notHeldForReview } from '../../../../../billing-api/src/modules/ecosystem/click-hold';
 import { CampaignEscrowService } from '../../../../../billing-api/src/modules/ecosystem/campaign-escrow.service';
 import {
   type CronExecutionContext,
   type CronJobHandler,
   type CronJobResult,
   CronJobRegistry,
+  CronLeaseLostError,
 } from '../cron-job-registry';
 import { TrafficQualityJob } from './traffic-quality.job';
 import { RewardsReconciliationJob } from './rewards-reconciliation.job';
@@ -130,12 +132,42 @@ export class CpcProcessingJob implements CronJobHandler {
       targetCampaigns = rows.map((r) => String(r.id)).filter((id) => UUID_REGEX.test(id));
     }
 
+    // The traffic report runs first, so suspicious clicks are held before they can be billed (PLAN-0190).
+    // If it fails, billing still runs and the 72-hour payout hold remains; the job then reports the failure.
+    let trafficQualityFailure: unknown;
+    let trafficQualitySummary: Record<string, unknown> | { skippedDisabled: true } = {
+      skippedDisabled: true,
+    };
+    let trafficQualityCheckpoint: Record<string, unknown> | null =
+      (context.lastCheckpoint?.trafficQualityCheckpoint as Record<string, unknown> | undefined) ?? null;
+    if (this.registry.isJobEnabled('ads.traffic.quality', env)) {
+      await context.assertLeaseOwnership();
+      const tqContext: CronExecutionContext = {
+        ...context,
+        jobKey: 'ads.traffic.quality',
+        mode: this.registry.resolveMode('ads.traffic.quality', env),
+        lastCheckpoint: trafficQualityCheckpoint,
+        saveCheckpoint: async (cp) => {
+          await context.assertLeaseOwnership();
+          trafficQualityCheckpoint = cp;
+        },
+      };
+      try {
+        const tqResult = await this.trafficQualityJob.execute(tqContext);
+        trafficQualitySummary = tqResult.summary ?? {};
+      } catch (error) {
+        if (error instanceof CronLeaseLostError) throw error;
+        trafficQualityFailure = error;
+      }
+    }
+
     const batchSize = resolveCpcBatchSize(env);
     let candidatesEvaluated = 0;
     let eligibleAssessed = 0;
     let quarantinedAssessed = 0;
     let assessmentFailures = 0;
     let recoveryFailures = 0;
+    let rejectedClicks = 0;
 
     if (targetCampaigns.length > 0) {
       await context.assertLeaseOwnership();
@@ -227,6 +259,7 @@ export class CpcProcessingJob implements CronJobHandler {
               )
           )
           AND NOT EXISTS (SELECT 1 FROM ads_event_assessments a WHERE a.event_id = e.id)
+          AND ${notHeldForReview(sql`e.id`)}
           AND NOT EXISTS (
             SELECT 1 FROM ads_interactions repeat WHERE repeat.serve_id = s.id
               AND repeat.type = 'click' AND repeat.verification_version = 2
@@ -263,6 +296,8 @@ export class CpcProcessingJob implements CronJobHandler {
         }
       }
 
+      rejectedClicks = await this.invalidateRejectedClicks(context, evidence, scope, batchSize, () => assessmentFailures++);
+
       // 5. Reconcile claimed reservations and settle finally eligible clicks via Billing authority
       await context.assertLeaseOwnership();
       const worker = new AdOpportunityWorker(
@@ -278,29 +313,7 @@ export class CpcProcessingJob implements CronJobHandler {
       });
     }
 
-    // 6. Execute shared 5-minute cycle tasks (Traffic Quality & Rewards Reconciliation) in sequence
-    // with isolated sub-checkpoints and explicit mode resolution (PLAN-0155 G11)
-    let trafficQualitySummary: Record<string, unknown> | { skippedDisabled: true } = {
-      skippedDisabled: true,
-    };
-    let trafficQualityCheckpoint: Record<string, unknown> | null =
-      (context.lastCheckpoint?.trafficQualityCheckpoint as Record<string, unknown> | undefined) ?? null;
-    if (this.registry.isJobEnabled('ads.traffic.quality', env)) {
-      await context.assertLeaseOwnership();
-      const tqContext: CronExecutionContext = {
-        ...context,
-        jobKey: 'ads.traffic.quality',
-        mode: this.registry.resolveMode('ads.traffic.quality', env),
-        lastCheckpoint: trafficQualityCheckpoint,
-        saveCheckpoint: async (cp) => {
-          await context.assertLeaseOwnership();
-          trafficQualityCheckpoint = cp;
-        },
-      };
-      const tqResult = await this.trafficQualityJob.execute(tqContext);
-      trafficQualitySummary = tqResult.summary ?? {};
-    }
-
+    // 6. Rewards reconciliation shares this 5-minute cycle (PLAN-0155 G11)
     let rewardsSummary: Record<string, unknown> | { skippedDisabled: true } = {
       skippedDisabled: true,
     };
@@ -341,6 +354,8 @@ export class CpcProcessingJob implements CronJobHandler {
       );
     }
 
+    if (trafficQualityFailure) throw trafficQualityFailure;
+
     const checkpoint = {
       windowStart: start,
       lastProcessedAt: context.triggerTime.toISOString(),
@@ -348,6 +363,7 @@ export class CpcProcessingJob implements CronJobHandler {
       candidatesEvaluated,
       eligibleAssessed,
       quarantinedAssessed,
+      rejectedClicks,
       trafficQualityCheckpoint,
       rewardsCheckpoint,
     };
@@ -368,5 +384,44 @@ export class CpcProcessingJob implements CronJobHandler {
       },
     };
   }
-}
 
+  /** Turns a person's "reject" into the signed invalid assessment that releases the advertiser's reserved money. */
+  private async invalidateRejectedClicks(
+    context: CronExecutionContext,
+    evidence: EvidenceService,
+    scope: SQL,
+    batchSize: number,
+    onFailure: () => void,
+  ): Promise<number> {
+    const result = await this.db.execute<{ event_id: string; campaign_id: string; reviewer: string | null; latest_id: string | null }>(sql`
+      SELECT held.event_id, s.campaign_id, review.resolved_by AS reviewer, latest.id AS latest_id
+      FROM ads_click_hold_events held
+      JOIN ads_click_quarantine_cohorts review ON review.id = held.cohort_id AND review.status = 'rejected'
+      JOIN ads_interactions e ON e.id = held.event_id
+      JOIN ads_serves s ON s.id = e.serve_id
+      JOIN ads_opportunity_reservations r ON r.id = s.opportunity_reservation_id
+      LEFT JOIN LATERAL (SELECT a.id, a.outcome FROM ads_event_assessments a WHERE a.event_id = e.id
+        ORDER BY a.created_at DESC, a.id DESC LIMIT 1) latest ON true
+      WHERE s.campaign_id IN (${scope}) AND r.settled_at IS NULL AND latest.outcome IS DISTINCT FROM 'invalid'
+      ORDER BY held.created_at, held.event_id LIMIT ${batchSize}
+    `);
+    const rows = ((result as any).rows ?? result) as Array<{ event_id: string; campaign_id: string; reviewer: string | null; latest_id: string | null }>;
+    let done = 0;
+    for (const row of rows) {
+      await context.assertLeaseOwnership();
+      try {
+        await evidence.assess(row.event_id, row.reviewer ?? cpcServiceActorId(row.campaign_id), {
+          requestId: cpcAssessmentRequestId(row.event_id, 'plan0190-review-rejected'),
+          policyVersion: 'plan0190-traffic-review-v1',
+          outcome: 'invalid',
+          reasonCodes: ['TRAFFIC_REVIEW_REJECTED'],
+          supersedesId: row.latest_id ?? undefined,
+        });
+        done++;
+      } catch {
+        onFailure();
+      }
+    }
+    return done;
+  }
+}

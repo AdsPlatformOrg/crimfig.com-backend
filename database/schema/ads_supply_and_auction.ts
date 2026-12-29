@@ -9,7 +9,9 @@ import {
   timestamp,
   jsonb,
   index,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { users } from './users';
 import { adsCampaigns } from './ads_campaigns';
 import { adsCreatives } from './ads_creatives';
@@ -245,6 +247,8 @@ export const adsSupplyStateHistory = pgTable(
       t.entityId,
       t.createdAt,
     ),
+    uniqueIndex('ads_trust_score_change_once_uq').on(t.requestId, t.entityType, t.entityId)
+      .where(sql`${t.dimension} = 'trust_score' AND ${t.requestId} IS NOT NULL`),
   ],
 );
 

@@ -459,16 +459,14 @@ export class PromotersService {
   }
 
   /**
-   * Get promoter quality metrics and trust score
+   * What a promoter may see: whether the account is active. Click checks and the trust score stay with staff (PLAN-0190).
    */
   async getQualityMetrics(promoterId: string) {
     const [promoter] = await this.db
       .select({
         id: adsPromoters.id,
-        trustScore: adsPromoters.trustScore,
         isSuspended: adsPromoters.isSuspended,
         suspensionReason: adsPromoters.suspensionReason,
-        updatedAt: adsPromoters.updatedAt,
       })
       .from(adsPromoters)
       .where(eq(adsPromoters.id, promoterId))
@@ -478,35 +476,11 @@ export class PromotersService {
       throw new NotFoundException('Promoter not found');
     }
 
-    const [stats] = await this.db
-      .select({
-        total: sql<number>`count(*)::int`,
-        valid: sql<number>`count(*) filter (where ${adsInteractions.isValid} = true)::int`,
-        invalid: sql<number>`count(*) filter (where ${adsInteractions.isValid} = false)::int`,
-      })
-      .from(adsInteractions)
-      .where(eq(adsInteractions.promoterId, promoterId));
-
-    const total = stats?.total || 0;
-    const invalid = stats?.invalid || 0;
-    const valid = stats?.valid || 0;
-    const invalidRatePct =
-      total > 0 ? Math.round((invalid / total) * 10000) / 100 : 0;
-
     return {
       promoterId: promoter.id,
-      trustScore: promoter.trustScore ?? 70,
       isSuspended: Boolean(promoter.isSuspended),
       suspensionReason: promoter.suspensionReason,
-      totalInteractions: total,
-      validInteractions: valid,
-      invalidInteractions: invalid,
-      invalidRatePct,
-      status: promoter.isSuspended
-        ? 'suspended'
-        : (promoter.trustScore ?? 70) >= 60
-          ? 'good'
-          : 'warning',
+      status: promoter.isSuspended ? 'suspended' : 'active',
     };
   }
 }
