@@ -66,7 +66,9 @@ export class TrackInteractionDto {
   @IsOptional() @IsUUID() opportunityId?: string;
   @IsOptional() @IsUUID() sdkInitializationId?: string;
   @IsOptional() @IsInt() @Min(0) @Max(1000) instanceIndex?: number;
-  @IsOptional() @IsInt() @Min(0) @Max(1000) instancesDetected?: number;}
+  @IsOptional() @IsInt() @Min(0) @Max(1000) instancesDetected?: number;
+  @IsOptional() @IsString() @MaxLength(255) pageReferrerOrigin?: string;
+}
 
 export class ViewabilityTelemetryDto {
   @IsOptional() @IsUUID() eventId?:string;
@@ -85,7 +87,9 @@ export class ViewabilityTelemetryDto {
   @IsOptional() @IsUUID() opportunityId?: string;
   @IsOptional() @IsUUID() sdkInitializationId?: string;
   @IsOptional() @IsInt() @Min(0) @Max(1000) instanceIndex?: number;
-  @IsOptional() @IsInt() @Min(0) @Max(1000) instancesDetected?: number;}
+  @IsOptional() @IsInt() @Min(0) @Max(1000) instancesDetected?: number;
+  @IsOptional() @IsString() @MaxLength(255) pageReferrerOrigin?: string;
+}
 
 export class RateAdvertDto {
   @IsOptional() @IsUUID() eventId?: string;
@@ -125,6 +129,7 @@ export class DeliveryController {
       clientIp,
       claimedIp: resolveClaimedIp(req as any),
       claims: pickClaims(dto),
+      pageReferrerOrigin: dto.pageReferrerOrigin,
       userAgent,
       referrer,
       visibleRatio: dto.visibleRatio,
@@ -189,6 +194,7 @@ export class DeliveryController {
       clientIp,
       claimedIp: resolveClaimedIp(req as any),
       claims: pickClaims(dto),
+      pageReferrerOrigin: dto.pageReferrerOrigin,
       userAgent,
       referrer,
     });

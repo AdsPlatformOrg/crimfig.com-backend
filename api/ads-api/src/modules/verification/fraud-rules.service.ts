@@ -1,9 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as crypto from 'crypto';
 import {
-  FRAUD_CLICK_DEDUPE_WINDOW_MS,
   FRAUD_MIN_VIEW_TO_CLICK_MS,
-  FRAUD_MAX_HOURLY_IP_CLICKS,
   FRAUD_MAX_HOURLY_IP_IMPRESSIONS,
   KNOWN_BOT_USER_AGENTS,
   FRAUD_REASON_CODES,
@@ -56,6 +54,8 @@ export interface SupplyRiskParams {
   originOrRefererHost?: string;
   registeredDomain?: string;
   trustScore?: number;
+  /** Views already counted for this IP address on this website in the last hour. */
+  recentViews?: number;
 }
 
 export interface ValidationResult {
@@ -71,10 +71,7 @@ export interface ValidationResult {
 export class FraudRulesService {
   private readonly logger = new Logger(FraudRulesService.name);
 
-  // In-memory sliding window caches (mirrors Redis key pattern if Redis is detached)
-  private readonly recentClicks = new Map<string, number>();
-  private readonly hourlyIpImpressions = new Map<string, number[]>();
-  private readonly hourlyIpClicks = new Map<string, number[]>();
+  // Fast repeat check for this process. DeliveryService repeats it against saved events.
   private readonly seenServeEvents = new Set<string>();
 
   /**
@@ -125,7 +122,6 @@ export class FraudRulesService {
     reasonCode?: string;
   } {
     const ua = (params.userAgent || '').toLowerCase();
-    const ip = params.clientIp || 'unknown';
 
     // 1. GIVT: Known crawler / headless user-agent or missing UA
     if (!ua || KNOWN_BOT_USER_AGENTS.some((bot) => ua.includes(bot))) {
@@ -151,13 +147,8 @@ export class FraudRulesService {
       }
     }
 
-    // 3. SIVT: Excessive IP request velocity on the same slot
-    const now = Date.now();
-    const rateKey = `rate:imp:${ip}:${params.slotTagId}`;
-    const recentImps = (this.hourlyIpImpressions.get(rateKey) || []).filter(
-      (ts) => now - ts < 60 * 60 * 1000,
-    );
-    if (recentImps.length >= FRAUD_MAX_HOURLY_IP_IMPRESSIONS) {
+    // 3. SIVT: this IP address already used its hourly views on this website
+    if ((params.recentViews ?? 0) >= FRAUD_MAX_HOURLY_IP_IMPRESSIONS) {
       return {
         trafficRiskStatus: 'suspicious',
         ivtCategory: 'SIVT',
@@ -185,7 +176,6 @@ export class FraudRulesService {
    */
   validateClick(params: ClickValidationParams): ValidationResult {
     const ua = (params.userAgent || '').toLowerCase();
-    const ip = params.clientIp || 'unknown';
 
     // 0. Duplicate (serveId, click) check
     if (this.isDuplicateServeEvent(params.serveId, 'click')) {
@@ -226,41 +216,7 @@ export class FraudRulesService {
       }
     }
 
-    // 3. GIVT: Rapid Click Deduplication (Burst protection within 30s)
-    const dedupeKey = `clk:${ip}:${params.placementId}`;
-    const lastClickTime = this.recentClicks.get(dedupeKey);
-    const now = Date.now();
-
-    if (lastClickTime && now - lastClickTime < FRAUD_CLICK_DEDUPE_WINDOW_MS) {
-      return {
-        isValid: false,
-        reasonCode: FRAUD_REASON_CODES.DUP_CLICK,
-        ivtCategory: 'GIVT',
-        assessmentStatus: 'invalidated',
-        financialEligibility: 'invalid',
-        trafficRiskStatus: 'suspicious',
-      };
-    }
-    this.recentClicks.set(dedupeKey, now);
-
-    // 4. SIVT: Hourly IP Click Rate Cap
-    const ipRateKey = `rate:clk:${ip}:${params.placementId}`;
-    const clickTimestamps = (this.hourlyIpClicks.get(ipRateKey) || []).filter(
-      (ts) => now - ts < 60 * 60 * 1000,
-    );
-    if (clickTimestamps.length >= FRAUD_MAX_HOURLY_IP_CLICKS) {
-      return {
-        isValid: false,
-        reasonCode: FRAUD_REASON_CODES.IP_RATE_CLK,
-        ivtCategory: 'SIVT',
-        assessmentStatus: 'invalidated',
-        financialEligibility: 'invalid',
-        trafficRiskStatus: 'high_risk',
-      };
-    }
-    clickTimestamps.push(now);
-    this.hourlyIpClicks.set(ipRateKey, clickTimestamps);
-
+    // Limits per IP address and website are applied when the click is saved (visitor-limits.ts).
     return {
       isValid: true,
       ivtCategory: 'unclassified',
@@ -275,7 +231,6 @@ export class FraudRulesService {
    */
   validateImpression(params: ImpressionValidationParams): ValidationResult {
     const ua = (params.userAgent || '').toLowerCase();
-    const ip = params.clientIp || 'unknown';
     const eventType =
       params.eventType ||
       (params.isViewableEvent ? 'viewable_impression' : 'impression');
@@ -328,25 +283,7 @@ export class FraudRulesService {
       }
     }
 
-    // 3. SIVT: Hourly IP Impression Cap
-    const now = Date.now();
-    const ipRateKey = `rate:imp:${ip}:${params.placementId}`;
-    const impTimestamps = (
-      this.hourlyIpImpressions.get(ipRateKey) || []
-    ).filter((ts) => now - ts < 60 * 60 * 1000);
-    if (impTimestamps.length >= FRAUD_MAX_HOURLY_IP_IMPRESSIONS) {
-      return {
-        isValid: false,
-        reasonCode: FRAUD_REASON_CODES.IP_RATE_IMP,
-        ivtCategory: 'SIVT',
-        assessmentStatus: 'invalidated',
-        financialEligibility: 'invalid',
-        trafficRiskStatus: 'high_risk',
-      };
-    }
-    impTimestamps.push(now);
-    this.hourlyIpImpressions.set(ipRateKey, impTimestamps);
-
+    // The hourly view limit is applied when the event is saved (visitor-limits.ts).
     return {
       isValid: true,
       ivtCategory: 'unclassified',

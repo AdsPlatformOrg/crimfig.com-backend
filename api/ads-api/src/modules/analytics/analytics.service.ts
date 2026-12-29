@@ -56,7 +56,6 @@ export class AnalyticsService {
     const [impressionsResult] = await this.db
       .select({
         count: sql<number>`count(*) filter (where ${adsInteractions.isValid} = true)`,
-        grossCount: sql<number>`count(*)`,
       })
       .from(adsInteractions)
       .where(and(eq(adsInteractions.promoterId, promoterId), eq(adsInteractions.type, 'impression')));
@@ -65,7 +64,6 @@ export class AnalyticsService {
     const [clicksResult] = await this.db
       .select({
         count: sql<number>`count(*) filter (where ${adsInteractions.isValid} = true)`,
-        grossCount: sql<number>`count(*)`,
       })
       .from(adsInteractions)
       .where(and(eq(adsInteractions.promoterId, promoterId), eq(adsInteractions.type, 'click')));
@@ -77,9 +75,7 @@ export class AnalyticsService {
       .where(eq(adsPromoterEarnings.promoterId, promoterId));
 
     const totalImpressions = Number(impressionsResult?.count ?? 0);
-    const grossImpressions = Number((impressionsResult as any)?.grossCount ?? totalImpressions);
     const totalClicks = Number(clicksResult?.count ?? 0);
-    const grossClicks = Number((clicksResult as any)?.grossCount ?? totalClicks);
     const totalEarningsCents = Number(earningsResult?.total || 0);
     const ctr = totalImpressions > 0 ? (totalClicks / totalImpressions) * 100 : 0;
 
@@ -90,20 +86,16 @@ export class AnalyticsService {
         type: adsInteractions.type,
         source: adsInteractions.source,
         referrer: adsInteractions.referrer,
-        isValid: adsInteractions.isValid,
-        assessmentStatus: adsInteractions.assessmentStatus,
         createdAt: adsInteractions.createdAt,
       })
       .from(adsInteractions)
-      .where(eq(adsInteractions.promoterId, promoterId))
+      .where(and(eq(adsInteractions.promoterId, promoterId), eq(adsInteractions.isValid, true)))
       .orderBy(desc(adsInteractions.createdAt))
       .limit(20);
 
     return {
       impressions: totalImpressions,
-      grossImpressions,
       clicks: totalClicks,
-      grossClicks,
       ctr: parseFloat(ctr.toFixed(2)),
       earningsUsd: totalEarningsCents / 100,
       recentActivity: recentLogs,
@@ -122,7 +114,6 @@ export class AnalyticsService {
     const [impressionsRow] = await this.db
       .select({
         validCount: sql<number>`count(*) filter (where ${adsInteractions.isValid} = true)`,
-        grossCount: sql<number>`count(*)`,
       })
       .from(adsInteractions)
       .where(
@@ -137,7 +128,6 @@ export class AnalyticsService {
     const [clicksRow] = await this.db
       .select({
         validCount: sql<number>`count(*) filter (where ${adsInteractions.isValid} = true)`,
-        grossCount: sql<number>`count(*)`,
       })
       .from(adsInteractions)
       .where(
@@ -314,9 +304,7 @@ export class AnalyticsService {
       },
       performance: {
         impressions: validImpressions,
-        grossImpressions: Number(impressionsRow?.grossCount ?? 0),
         clicks: validClicks,
-        grossClicks: Number(clicksRow?.grossCount ?? 0),
         ctr: validImpressions > 0 ? parseFloat(((validClicks / validImpressions) * 100).toFixed(2)) : 0,
         acquisitions: Number(acquisitionsRow?.count ?? 0),
         acquisitionsSupported: true,

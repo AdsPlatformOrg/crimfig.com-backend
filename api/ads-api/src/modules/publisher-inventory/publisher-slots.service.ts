@@ -682,7 +682,6 @@ export class PublisherSlotsService {
         viewableImpressions: sql<number>`count(distinct coalesce(${adsInteractions.serveId}, ${adsInteractions.id}))
           filter (where ${adsInteractions.type} = 'viewable_impression' and ${adsInteractions.isValid} = true)::int`,
         clicks: sql<number>`count(*) filter (where ${adsInteractions.type} = 'click' and ${adsInteractions.isValid} = true)::int`,
-        filteredInvalid: sql<number>`count(*) filter (where ${adsInteractions.isValid} = false)::int`,
       })
       .from(adsInteractions)
       .where(and(eq(adsInteractions.slotId, slot.id), eq(adsInteractions.promoterId, promoterId)));
@@ -715,7 +714,6 @@ export class PublisherSlotsService {
         impressions: eventMetrics?.impressions || 0,
         viewableImpressions: eventMetrics?.viewableImpressions || 0,
         clicks: eventMetrics?.clicks || 0,
-        filteredInvalidEvents: eventMetrics?.filteredInvalid || 0,
       },
     };
   }

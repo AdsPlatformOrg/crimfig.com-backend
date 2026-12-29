@@ -42,6 +42,7 @@ export * from './ads_house_creatives';
 export * from './crimfig_geo';
 export * from './ads_promoters';                // includes: adsPromoters, adsPromoterWebsites, adsPromoterApps, adsPlacements
 export * from './ads_interactions';             // includes: adsInteractions, adsPromoterEarnings, adsReelsConsents, adsEmbedRunAudits
+export * from './ads_traffic_quality';          // PLAN-0111 / PLAN-0190: traffic report, held clicks, appeals
 export * from './ads_user_table_preferences';   // includes: adsUserTablePreferences
 export * from './ads_metrics_hourly';           // includes: adsMetricsHourly
 export * from './ads_campaign_escrows';          // includes: adsCampaignEscrows
