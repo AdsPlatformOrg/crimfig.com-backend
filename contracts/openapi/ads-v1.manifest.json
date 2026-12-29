@@ -2,7 +2,7 @@
   "service": "ads",
   "contractVersion": 1,
   "dialect": "3.0",
-  "sha256": "b7a1cfe1f984f6430457dcaa5971a8fb0a87f440c2a46a7add6b07d451f633c7",
+  "sha256": "81174f6fe703adc1bce96aa1e2c1771a9db17566cd101599797ec457cf49bd2f",
   "operations": [
     "DELETE /api/v1/campaigns/{id}/ad-stacks/{stackId}",
     "DELETE /api/v1/campaigns/{id}/ad-stacks/{stackId}/live",
@@ -11,6 +11,7 @@
     "DELETE /api/v1/uploads/{assetId}",
     "GET /api/v1/admin/ads/auction-decisions",
     "GET /api/v1/admin/ads/auction-decisions/{requestId}",
+    "GET /api/v1/admin/ads/moderation/campaigns/{id}/approved-ads",
     "GET /api/v1/admin/ads/moderation/campaigns/{id}/change-audit",
     "GET /api/v1/admin/ads/moderation/campaigns/{id}/review-requests/{requestId}",
     "GET /api/v1/admin/ads/moderation/campaigns/{id}/submission",
@@ -47,6 +48,7 @@
     "PATCH /api/v1/campaigns/{id}",
     "PATCH /api/v1/campaigns/{id}/ad-stacks/{stackId}",
     "PATCH /api/v1/campaigns/{id}/ad-stacks/{stackId}/live-settings",
+    "PATCH /api/v1/campaigns/{id}/creatives/{creativeId}/live-content",
     "PATCH /api/v1/campaigns/{id}/creatives/{creativeId}/status",
     "PATCH /api/v1/campaigns/{id}/live-settings",
     "PATCH /api/v1/publisher/slots/{slotId}",
@@ -58,6 +60,7 @@
     "POST /api/v1/admin/ads/moderation/creatives/{id}/decision",
     "POST /api/v1/admin/ads/moderation/creatives/{id}/manager-approval",
     "POST /api/v1/admin/ads/moderation/creatives/{id}/primary-review",
+    "POST /api/v1/admin/ads/moderation/creatives/{id}/stop",
     "POST /api/v1/admin/ads/moderation/items/{targetType}/{id}/claim",
     "POST /api/v1/admin/ads/moderation/items/{targetType}/{id}/claim/release",
     "POST /api/v1/admin/ads/moderation/items/{targetType}/{id}/claim/renew",
@@ -98,6 +101,6 @@
     "PUT /api/v1/campaigns/{id}/creatives/{creativeId}/submit-replacement",
     "PUT /api/v1/campaigns/{id}/status"
   ],
-  "sourceSha256": "d2ef50396e08fc0df9fb06ac0651b600a57f295a1ca46d9721000ec7e530f62b",
+  "sourceSha256": "a8942475ac902dc0c3f7948bb1e6b38f33af04b26389f529d0e2529828e743df",
   "generator": "openapi-typescript@7.13.0"
 }
