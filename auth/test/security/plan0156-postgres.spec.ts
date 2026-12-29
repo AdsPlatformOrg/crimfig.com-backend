@@ -278,6 +278,38 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
       await pool.query("DELETE FROM users WHERE id=ANY($1)", [filler]);
     }
   });
+  it("finds any account by name, email or ID, and only for a Platform Admin", async () => {
+    const admin = await user(true),
+      plain = await user(),
+      found = randomUUID();
+    await pool.query(
+      "INSERT INTO users(id,status,email,created_at) VALUES($1,'ACTIVE','Old.Person_50%@example.test',now()-interval '9 years')",
+      [found],
+    );
+    await pool.query(
+      "INSERT INTO individual_profiles(user_id,full_name) VALUES($1,'Zainab Uncommon')",
+      [found],
+    );
+    const search = (text: string, actor?: string) =>
+      request(actor, "/accounts?search=" + encodeURIComponent(text));
+    expect((await search("zainab")).status).toBe(401);
+    expect((await search("zainab", plain)).status).toBe(403);
+    expect((await search("x".repeat(201), admin)).status).toBe(400);
+    const expected = {
+      id: found,
+      email: "Old.Person_50%@example.test",
+      status: "ACTIVE",
+      name: "Zainab Uncommon",
+    };
+    for (const text of ["  ZAINAB unc ", "old.person_50%", found]) {
+      const res = await search(text, admin);
+      expect(res.headers.get("cache-control")).toContain("no-store");
+      expect(((await res.json()) as any).data).toEqual([expected]);
+    }
+    // Wildcards are plain text, and lists stay short.
+    expect(((await (await search("old%person", admin)).json()) as any).data).toEqual([]);
+    expect(((await (await search("", admin)).json()) as any).data.length).toBeLessThanOrEqual(20);
+  });
   it("does not mutate a grant on proposal and rejects self-approval and altered proposal retry", async () => {
     const f = await fixture(),
       p = input(f.target, f.actor);

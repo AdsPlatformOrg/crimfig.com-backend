@@ -1764,6 +1764,19 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
           expect.objectContaining({event_id:null,valid:null,reason:null}),
         ]));
         expect((await get('campaign='+randomUUID(),staff.id)).body.data.total).toBe(0);
+        const slots=async(query:string,actor?:string)=>{
+          const access=actor&&jwt.sign({sub:actor,email:'fixture@example.test',type:'access'},{expiresIn:'1m'});
+          const response=await fetch((await app.getUrl())+'/admin/ads/click-audit/slots?'+query,{headers:access?{Authorization:'Bearer '+access}:{},signal:AbortSignal.timeout(5000)});
+          return {status:response.status,body:await response.json() as any};
+        };
+        const [site]=await db.insert(schema.adsPromoterWebsites).values({promoterId:f.promoter.id,url:'https://slots.example.test',domain:'slots.example.test',verificationToken:randomUUID(),verificationMethod:'dns_txt'}).returning();
+        const [made]=await db.insert(schema.adstationSlots).values({websiteId:site.id,promoterId:f.promoter.id,name:'Article 50% header',slotTagId:'cf-slot-click-audit-search'}).returning();
+        const known={id:made.id,name:made.name,domain:site.domain,website:site.id};
+        const slotRow={id:known.id,name:known.name,domain:known.domain};
+        expect((await slots('')).status).toBe(401); expect((await slots('',owner)).status).toBe(403); expect((await slots('website=bad',staff.id)).status).toBe(400);
+        expect((await slots('search='+known.id,staff.id)).body.data).toEqual([slotRow]);
+        expect((await slots('website='+known.website+'&search='+encodeURIComponent(known.name.toUpperCase()),staff.id)).body.data).toContainEqual(slotRow);
+        expect((await slots('website='+randomUUID(),staff.id)).body.data).toEqual([]); expect((await slots('search='+encodeURIComponent('Article%header'),staff.id)).body.data).toEqual([]);
         const campaignPage=await campaigns.campaignPage(owner,'all',1,10,'','clicks_desc');
         expect(campaignPage.items[0]).toMatchObject({clicksCount:4,validClicksCount:1,billedClicksCount:0});
       } finally { await app.close(); }
