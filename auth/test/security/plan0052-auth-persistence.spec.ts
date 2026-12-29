@@ -1,6 +1,6 @@
 jest.mock('otplib', () => ({ verifySync: jest.fn().mockReturnValue({ valid: true }), generateSecret: jest.fn(), generateURI: jest.fn() }));
 jest.mock('../../src/config/config', () => ({ config: { ENCRYPTION: { KEY: '00'.repeat(32) }, FINANCIAL_AUTH: {
-  AUTHORITY_PUBLIC_KEYS: '{}', SIGNING_PRIVATE_KEY: undefined, SIGNING_KEY_ID: undefined, EXPLICIT_PLATFORM_GRANTS: '{}' } } }));
+  AUTHORITY_PUBLIC_KEYS: '{}', SIGNING_PRIVATE_KEY: undefined, EXPLICIT_PLATFORM_GRANTS: '{}' } } }));
 jest.mock('@crimfig/shared', () => ({
   ...jest.requireActual('../../../shared/src/financial-security/policy.config'),
   ...jest.requireActual('../../../shared/src/financial-security/proof-issuer'),
@@ -29,7 +29,7 @@ describe('PLAN-0052 concrete Auth persistence and TOTP', () => {
   };
   beforeEach(() => { mail.sendWithdrawalCode.mockClear(); jest.spyOn(Date, 'now').mockReturnValue(now);
     Object.assign(config.FINANCIAL_AUTH, { AUTHORITY_PUBLIC_KEYS: JSON.stringify({ authority: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString() }),
-      SIGNING_PRIVATE_KEY: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), SIGNING_KEY_ID: 'auth' }); });
+      SIGNING_PRIVATE_KEY: pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() }); });
   afterEach(() => jest.restoreAllMocks());
   const mail = { sendWithdrawalCode: jest.fn().mockResolvedValue(true) };
   function dbWith(reads: unknown[][]) {
@@ -54,7 +54,7 @@ describe('PLAN-0052 concrete Auth persistence and TOTP', () => {
   });
   test('Auth fetches an actor-bound signed proposal before registration', async () => {
     const key = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-    Object.assign(config.FINANCIAL_AUTH, { AUTHORITY_URL: 'https://authority.invalid/', WORKLOAD_PRIVATE_KEY: key, WORKLOAD_KEY_ID: 'auth-client' });
+    Object.assign(config.FINANCIAL_AUTH, { AUTHORITY_URL: 'https://authority.invalid/', SIGNING_PRIVATE_KEY: key });
     const s = dbWith([]), service = new FinancialAuthorizationService(s.db, {} as any, mail as any);
     const register = jest.spyOn(service, 'register').mockResolvedValue({ challengeId: p().challengeId } as any);
     const network = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {

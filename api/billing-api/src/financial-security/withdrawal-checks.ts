@@ -2,7 +2,7 @@
  * The Ads API runs them on its NestJS schedule, so Billing, which asks for payouts, does not also vouch for them. */
 import { createPrivateKey } from 'crypto';
 import { Pool } from 'pg';
-import { BrevoUrgentEmailTransport, FinancialAlertMonitor, FinancialEvidenceService, FinancialNoticeWorker, PostgresFinancialAuthority } from '@crimfig/shared';
+import { BrevoUrgentEmailTransport, financialKeyId, FinancialAlertMonitor, FinancialEvidenceService, FinancialNoticeWorker, PostgresFinancialAuthority } from '@crimfig/shared';
 import { GatewayEvidenceProvider, PostgresEvidenceSource } from './evidence-source';
 import { assertLimitedRole, requiredSetting } from './worker-runtime';
 
@@ -28,7 +28,7 @@ export async function createWithdrawalChecks(): Promise<WithdrawalChecks> {
     await assertLimitedRole(sourcePool, ['users', 'auth_financial_identities', 'platform_user_role_grants', 'billing_wallets', 'billing_transactions', 'billing_provider_events', 'billing_bank_accounts', 'billing_exchange_rates'].map(t => [t, WRITE] as const));
     const source = new PostgresEvidenceSource(sourcePool);
     const evidence = new FinancialEvidenceService(authority, new PostgresFinancialAuthority(authority), source,
-      new GatewayEvidenceProvider(gateway.origin, requiredSetting('BILLING_FINANCIAL_WORKLOAD_KEY_ID'), privateKey, keys, environment), environment);
+      new GatewayEvidenceProvider(gateway.origin, financialKeyId(privateKey), privateKey, keys, environment), environment);
     const monitor = new FinancialAlertMonitor(alerts, new PostgresFinancialAuthority(alerts), transport, environment);
     const notices = new FinancialNoticeWorker(alerts, transport, id => source.emailOf(id), environment);
     return { evidence: () => evidence.tick(), alerts: () => monitor.tick(), notices: () => notices.tick(), close };
