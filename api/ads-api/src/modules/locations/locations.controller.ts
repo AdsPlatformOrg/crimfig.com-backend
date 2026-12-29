@@ -40,8 +40,8 @@ export class LocationsController {
 
   @Get('hierarchy')
   @ApiOperation({ summary: 'Browse the canonical CrimFig geography hierarchy' })
-  async hierarchy(@Query('parentId') parentId?: string) {
-    return { status: 'success', data: await this.locations.getHierarchy(parentId) };
+  async hierarchy(@Query('parentId') parentId?: string, @Query('scope') scope?: string) {
+    return { status: 'success', data: scope === 'country' ? await this.locations.getCountries() : await this.locations.getHierarchy(parentId) };
   }
 
   @Get('suggestions')
