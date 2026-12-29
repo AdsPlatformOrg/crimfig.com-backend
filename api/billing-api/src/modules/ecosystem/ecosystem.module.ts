@@ -4,6 +4,7 @@ import {RewardProgramService} from '../rewards/reward-program.service';
 import {RewardProgramController} from '../rewards/reward-program.controller';
 import { Module } from '@nestjs/common';
 import { EcosystemController } from './ecosystem.controller';
+import { AdminEnvKeysController } from './admin-env-keys.controller';
 import { CampaignEscrowService } from './campaign-escrow.service';
 import { WalletModule } from '../wallet/wallet.module';
 import { AdClearanceService } from './ad-clearance.service';
@@ -19,7 +20,7 @@ import { FinancialPolicyController } from '../security/financial-policy.controll
 
 @Module({
   imports: [WalletModule],
-  controllers: [RewardProgramInternalController,RewardProgramController,EcosystemController, AdClearanceController, AdRejectionController,AdOpportunityController, FinancialPolicyController],
+  controllers: [RewardProgramInternalController,RewardProgramController,EcosystemController, AdClearanceController, AdRejectionController,AdOpportunityController, FinancialPolicyController, AdminEnvKeysController],
   providers: [RewardProgramWorker,RewardProgramService,
     CampaignEscrowService,
     AdOpportunityService,
