@@ -1,5 +1,7 @@
 import { UrgentEmailTransport } from './alerts';
 
+const SENDER_NAME = 'CRIMFIG';
+
 /** Dedicated sender credentials; no ordinary error-monitor suppression or opt-out. */
 export class BrevoUrgentEmailTransport implements UrgentEmailTransport {
   constructor(private readonly apiKey: string, private readonly sender: string, private readonly request: typeof fetch = fetch) {
@@ -9,7 +11,7 @@ export class BrevoUrgentEmailTransport implements UrgentEmailTransport {
     const response = await this.request('https://api.brevo.com/v3/smtp/email',{
       method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),
       headers:{'api-key':this.apiKey,'Content-Type':'application/json'},
-      body:JSON.stringify({sender:{email:this.sender},to:[input.recipient].flat().map(email=>({email})),subject:input.subject,textContent:input.text,
+      body:JSON.stringify({sender:{name:SENDER_NAME,email:this.sender},to:[input.recipient].flat().map(email=>({email})),subject:input.subject,textContent:input.text,
         headers:{'X-CrimFig-Alert-ID':input.messageId},tags:['financial-security']}),
     });
     const result:any = await response.json();

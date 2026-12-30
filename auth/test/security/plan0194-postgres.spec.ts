@@ -212,7 +212,8 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
     await q("DELETE FROM platform_user_role_grants WHERE user_id=$1 AND scope='billing'", [ben]); await ask(); expect(await emails()).toEqual(['computer_waiting:3']); expect((await computers.list(ada)).otherApprovers).toBe(1);
   });
   test('the setup command makes a login that can only register computers, and never sends its password', async () => {
-    const client = await admin.connect(), stored = async () => (await one("SELECT rolpassword FROM pg_authid WHERE rolname='crimfig_registrar'")).rolpassword as string;
+    // Opened before CONNECT is taken away, so the check below reaches the server however long the pool has been idle.
+    const gateway = await pools.gateway.connect(), client = await admin.connect(), stored = async () => (await one("SELECT rolpassword FROM pg_authid WHERE rolname='crimfig_registrar'")).rolpassword as string;
     try {
       await q('REVOKE CONNECT ON DATABASE plan0009_test FROM PUBLIC');
       const seen: string[] = [], real = client.query.bind(client); (client as any).query = (text: any, values?: any) => { seen.push(JSON.stringify([text, values])); return real(text, values); };
@@ -220,9 +221,9 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
       await q("ALTER ROLE crimfig_registrar PASSWORD 'made-up-three'"); const salt = Buffer.from((await stored()).split(/[:$]/)[2], 'base64'); expect(prepare.storedPassword('made-up-three', salt)).toBe(await stored());
       const url = new URL(process.env.PLAN0009_PG_URL!); url.username = 'crimfig_registrar'; const login = new Pool({ connectionString: url.href, max: 1 });
       try { await prepare.checkLogin(login); await assertRegistrarRole(login); } finally { await login.end(); }
-      await expect(prepare.checkLogin(pools.gateway)).rejects.toThrow('wrong permissions');
+      await expect(prepare.checkLogin(gateway)).rejects.toThrow('wrong permissions');
       await q('GRANT crimfig_gateway TO crimfig_registrar'); await expect(prepare.saveLogin(client, 'x')).rejects.toThrow('another group');
-    } finally { client.release(); await q('GRANT CONNECT ON DATABASE plan0009_test TO PUBLIC; REVOKE CONNECT ON DATABASE plan0009_test FROM crimfig_registrar; DROP ROLE crimfig_registrar'); }
+    } finally { gateway.release(); client.release(); await q('GRANT CONNECT ON DATABASE plan0009_test TO PUBLIC; REVOKE CONNECT ON DATABASE plan0009_test FROM crimfig_registrar; DROP ROLE crimfig_registrar'); }
   });
   test('a wrong key ID keeps the code, and stopping needs no code', async () => {
     const id = await ask(), kept = await code(), wrong = laptop.id.endsWith('00000000') ? '11111111' : '00000000';

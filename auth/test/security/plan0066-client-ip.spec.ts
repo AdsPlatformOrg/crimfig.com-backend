@@ -1,9 +1,12 @@
 import { resolveClientIp, resolveClaimedIp } from '../../../api/ads-api/src/modules/delivery/client-ip';
 
+const EDGE_SECRET = 'plan0199-made-up-test-secret-value-1';
+const trusted = { TRUST_CF_CONNECTING_IP: 'true', CLOUDFLARE_EDGE_SECRET: EDGE_SECRET };
+
 test('malformed forwarding entries cannot shift the configured hop or establish an address', () => {
-  const request = { headers: { 'x-forwarded-for': '198.51.100.7, , 10.0.0.2', 'cf-connecting-ip': '999.999.999.999' },
+  const request = { headers: { 'x-forwarded-for': '198.51.100.7, , 10.0.0.2', 'cf-connecting-ip': '999.999.999.999', 'x-crimfig-edge-proof': EDGE_SECRET },
     socket: { remoteAddress: '10.0.0.9' } };
-  expect(resolveClientIp(request, { TRUST_CF_CONNECTING_IP: 'true', TRUSTED_PROXY_HOPS: '2' })).toBe('10.0.0.9');
+  expect(resolveClientIp(request, { ...trusted, TRUSTED_PROXY_HOPS: '2' })).toBe('10.0.0.9');
   expect(resolveClaimedIp({ headers: { 'x-forwarded-for': ':::1' } })).toBeNull();
 });
 
@@ -32,7 +35,7 @@ describe('PLAN-0066 F1 trusted client IP resolution', () => {
   it('rejects malformed header values and falls back to the socket address', () => {
     expect(resolveClientIp(req({ 'x-forwarded-for': '<script>' }), {})).toBe('10.0.0.9');
     expect(
-      resolveClientIp(req({ 'cf-connecting-ip': 'not an ip' }), { TRUST_CF_CONNECTING_IP: 'true' }),
+      resolveClientIp(req({ 'cf-connecting-ip': 'not an ip', 'x-crimfig-edge-proof': EDGE_SECRET }), trusted),
     ).toBe('10.0.0.9');
   });
 
@@ -49,9 +52,17 @@ describe('PLAN-0066 F1 trusted client IP resolution', () => {
   });
 
   // Valid behaviour
-  it('honours cf-connecting-ip when explicitly trusted', () => {
+  it('ignores cf-connecting-ip without the right edge secret, even when the switch is on', () => {
+    for (const proof of [{}, { 'x-crimfig-edge-proof': 'wrong' }] as Record<string, string>[]) {
+      expect(
+        resolveClientIp(req({ 'cf-connecting-ip': '6.6.6.6', 'x-forwarded-for': '198.51.100.7', ...proof }), trusted),
+      ).toBe('198.51.100.7');
+    }
+  });
+
+  it('honours cf-connecting-ip when trusted and proven', () => {
     expect(
-      resolveClientIp(req({ 'cf-connecting-ip': '203.0.113.5' }), { TRUST_CF_CONNECTING_IP: 'true' }),
+      resolveClientIp(req({ 'cf-connecting-ip': '203.0.113.5', 'x-crimfig-edge-proof': EDGE_SECRET }), trusted),
     ).toBe('203.0.113.5');
   });
 

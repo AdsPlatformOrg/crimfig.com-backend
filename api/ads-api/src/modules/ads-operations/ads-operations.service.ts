@@ -1,19 +1,29 @@
 import { readinessReport, websiteReadiness } from '../delivery/readiness-report';
-import { paidDeliveryDiagnostics } from '../delivery/paid-delivery-policy';
-import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { paidAdsStatus } from '../delivery/paid-ads-status';
+import { OpportunityClient } from '../billing/opportunity-client';
+import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, ForbiddenException, Optional } from '@nestjs/common';
 import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
-import { adstationSlots, adsPromoterWebsites, adsServes, adsInteractions, adsAuctionDecisions, adsSupplyStateHistory } from '@crimfig/database/schema';
+import { adstationSlots, adsPromoterWebsites, adsServes, adsInteractions, adsAuctionDecisions, adsPromoters, adsSupplyStateHistory, queueSecurityEmail } from '@crimfig/database/schema';
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
 import { canShowDirectAds } from '../adstation/network-delivery-mode';
 import { countDirectRenders, lifecycleAfterInstallationCheck } from '../publisher-inventory/installation-evidence';
+import { buildSlotEmbed } from '../publisher-inventory/publisher-slots.service';
 import { and, eq, asc, desc, gte, sql, or, ilike, inArray } from 'drizzle-orm';
 
 
 @Injectable()
 export class AdsOperationsService {
-  constructor(@Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>) {}
+  constructor(
+    @Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>,
+    @Optional() private readonly billing?: OpportunityClient,
+  ) {}
+
+  /** Whether paid ads can run, as checked by Ads and Billing together. */
+  paidAdsStatus() {
+    return paidAdsStatus(this.db, this.billing);
+  }
 
   /**
    * Super Admin Enforcement: Suspend or Reinstate Website Direct Deals & Policy Status
@@ -90,9 +100,14 @@ export class AdsOperationsService {
   ) {
     if (!['approved', 'rejected', 'testing', 'suspended'].includes(decision)) throw new BadRequestException('Unsupported website policy decision.');
     if (reason !== undefined && (typeof reason !== 'string' || reason.length > 1000)) throw new BadRequestException('Review reason must be at most 1000 characters.');
+    if (decision !== 'approved' && !reason?.trim()) throw new BadRequestException('Give a reason when you take a website off paid ads.');
     return this.db.transaction(async tx => {
       await tx.execute(sql`set local lock_timeout='5s'`);
       await tx.execute(sql`set local statement_timeout='8s'`);
+      // Slots first, then the website: the same order as an installation check, so the two cannot deadlock.
+      const slots = decision === 'approved'
+        ? await tx.select().from(adstationSlots).where(eq(adstationSlots.websiteId, websiteId)).orderBy(asc(adstationSlots.id)).for('update')
+        : [];
       const [existing] = await tx
         .select()
         .from(adsPromoterWebsites)
@@ -140,6 +155,31 @@ export class AdsOperationsService {
         actorRole: 'ads_admin',
         reason: reason || `Website policy set to ${decision}`,
       });
+
+      // Saving the same decision again tells the owner nothing new.
+      if (decision !== existing.policyStatus && (decision === 'approved' || decision === 'rejected')) {
+        const [owner] = await tx.select({ userId: adsPromoters.userId }).from(adsPromoters).where(eq(adsPromoters.id, existing.promoterId)).limit(1);
+        if (owner) await queueSecurityEmail(tx, { key: `website-result:${websiteId}:${updated.policyRevision}`, kind: decision === 'approved' ? 'website_approved' : 'website_rejected',
+          userId: owner.userId, detail: { websiteId, domain: existing.domain, ...(decision === 'rejected' ? { reason: reason!.trim() } : {}) } });
+      }
+
+      // A slot installed before approval waits in testing. Nothing else would turn it on.
+      const waiting = slots.filter(slot => slot.lifecycleStatus === 'testing' && slot.isActive && !slot.retiredAt &&
+        slot.installationStatus === 'verified' && lifecycleAfterInstallationCheck(slot, decision, true) === 'active');
+      if (waiting.length) {
+        await tx.update(adstationSlots).set({ lifecycleStatus: 'active', updatedAt: new Date() })
+          .where(inArray(adstationSlots.id, waiting.map(slot => slot.id)));
+        await tx.insert(adsSupplyStateHistory).values(waiting.map(slot => ({
+          entityType: 'slot',
+          entityId: slot.id,
+          dimension: 'lifecycle_status',
+          fromState: 'testing',
+          toState: 'active',
+          actorId: reviewerId || null,
+          actorRole: 'ads_admin',
+          reason: 'Website approved and installation already verified',
+        })));
+      }
       return updated;
     });
   }
@@ -173,6 +213,8 @@ export class AdsOperationsService {
           ilike(adsAuctionDecisions.slotTagId, q),
           sql`${adsAuctionDecisions.requestId}::text ILIKE ${q}`,
           ilike(adsAuctionDecisions.inventoryClass, q),
+          sql`${adsAuctionDecisions.winnerCampaignId}::text ILIKE ${q}`,
+          sql`${adsAuctionDecisions.runnerUpCampaignId}::text ILIKE ${q}`,
         ),
       );
     }
@@ -240,7 +282,7 @@ export class AdsOperationsService {
       slot = s || null;
     }
 
-    const platformDiagnostics = paidDeliveryDiagnostics();
+    const paidAds = await this.paidAdsStatus();
     let pricingBreakdown: Record<string, unknown> | null = null;
     if (row.inventoryClass === 'paid' && row.opportunityReservationId && row.serveId) {
       const result = await this.db.execute(sql`
@@ -278,7 +320,7 @@ export class AdsOperationsService {
       ...row,
       website,
       slot,
-      platformDiagnostics,
+      paidAds,
       pricingBreakdown,
       billingPriceNanos:
         typeof row.billingPriceNanos === 'bigint'
@@ -485,8 +527,29 @@ export class AdsOperationsService {
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   }
 
+  /** Staff: read the code of any slot, to send to the person who runs the website. Changes nothing. */
+  async adminGetSlotEmbed(slotId: string) {
+    const [row] = await this.db
+      .select({ slot: adstationSlots, website: adsPromoterWebsites })
+      .from(adstationSlots)
+      .innerJoin(adsPromoterWebsites, eq(adsPromoterWebsites.id, adstationSlots.websiteId))
+      .where(eq(adstationSlots.id, slotId))
+      .limit(1);
+    if (!row) throw new NotFoundException('Ad slot not found');
+    const { slot, website } = row;
+    return {
+      slotId: slot.id,
+      slotTagId: slot.slotTagId,
+      domain: website.domain,
+      ownershipVerified: website.verificationStatus === 'verified' && !!website.verificationExpiresAt && website.promoterId === slot.promoterId,
+      retired: !!slot.retiredAt,
+      ...buildSlotEmbed(slot, website),
+    };
+  }
+
   /**
-   * Admin / Staff: Trigger slot installation evidence check on behalf of promoter (`POST /api/v1/adstation/admin/slots/:id/check-installation`)
+   * Staff: look for ad views in the last 24 hours and mark the slot as installed when there are some.
+   * No views can mean a quiet website, so without them this changes nothing: one click must not stop a paying slot.
    */
   async adminCheckSlotInstallation(slotId: string) {
     return this.db.transaction(async (tx) => {
@@ -503,6 +566,7 @@ export class AdsOperationsService {
       if (!slot) {
         throw new NotFoundException('AdStation slot not found');
       }
+      if (slot.retiredAt) throw new BadRequestException('Retired slots cannot be checked.');
 
       const [website] = await tx
         .select()
@@ -553,10 +617,8 @@ export class AdsOperationsService {
         (interactionStats?.renderCount || 0) +
         (interactionStats?.impressionCount || 0);
       const directRenders = canShowDirectAds(slot.slotType)
-      ? await countDirectRenders(tx, slot.id, new Date(Date.now() - 24 * 60 * 60 * 1000)) : 0;
-    const isInstalled = (totalServes > 0 && totalRenders > 0) || directRenders > 0;
-
-      const nextInstallationStatus = isInstalled ? 'verified' : 'missing';
+        ? await countDirectRenders(tx, slot.id, new Date(Date.now() - 24 * 60 * 60 * 1000)) : 0;
+      const isInstalled = (totalServes > 0 && totalRenders > 0) || directRenders > 0;
       const nextLifecycleStatus = lifecycleAfterInstallationCheck(slot, website.policyStatus, isInstalled);
 
       const diagnostic = isInstalled
@@ -565,14 +627,28 @@ export class AdsOperationsService {
           ? `Ad requests detected on ${website.domain}, but no render receipt has been received. Check delivery errors and load the publisher page again.`
           : `No ad requests received yet for slot tag "${slot.slotTagId}" on https://${website.domain}. Ensure the slot snippet is embedded and traffic is loading the page.`;
 
+      if (!isInstalled) {
+        return {
+          isInstalled,
+          changed: false,
+          installationStatus: slot.installationStatus,
+          lifecycleStatus: slot.lifecycleStatus,
+          serveCount: totalServes,
+          renderBeaconCount: totalRenders,
+          lastServedAt: serveStats?.lastServedAt || null,
+          diagnostic,
+          slot,
+        };
+      }
+
       const [updatedSlot] = await tx
         .update(adstationSlots)
         .set({
-          installationStatus: nextInstallationStatus,
+          installationStatus: 'verified',
           installationCheckedAt: new Date(),
           installationDiagnostic: diagnostic,
           lifecycleStatus: nextLifecycleStatus,
-          isConsiderationVerified: slot.isConsiderationSlot ? isInstalled : slot.isConsiderationVerified,
+          isConsiderationVerified: slot.isConsiderationSlot || slot.isConsiderationVerified,
           considerationLastCheckedAt: slot.isConsiderationSlot
             ? new Date()
             : slot.considerationLastCheckedAt,
@@ -581,7 +657,7 @@ export class AdsOperationsService {
         .where(eq(adstationSlots.id, slot.id))
         .returning();
 
-      if (slot.isConsiderationSlot && isInstalled) {
+      if (slot.isConsiderationSlot) {
         await tx
           .update(adsPromoterWebsites)
           .set({
@@ -594,6 +670,7 @@ export class AdsOperationsService {
 
       return {
         isInstalled,
+        changed: true,
         installationStatus: updatedSlot.installationStatus,
         lifecycleStatus: updatedSlot.lifecycleStatus,
         serveCount: totalServes,
@@ -612,14 +689,16 @@ export class AdsOperationsService {
   async adminUpdateSlotLifecycle(
     slotId: string,
     targetLifecycle: 'active' | 'testing' | 'paused' | 'suspended',
-    reason: string,
+    reason: string | undefined,
     reviewerId?: string,
   ) {
     if (!['active', 'testing', 'paused', 'suspended'].includes(targetLifecycle)) {
       throw new BadRequestException('Invalid target lifecycle status');
     }
-    if (!reason || reason.trim().length < 5) {
-      throw new BadRequestException('A reason of at least 5 characters is required for lifecycle transitions.');
+    if (reason !== undefined && typeof reason !== 'string') throw new BadRequestException('Invalid reason.');
+    const note = reason?.trim();
+    if (!note && targetLifecycle !== 'active') {
+      throw new BadRequestException('Give a reason when you take an ad slot out of delivery.');
     }
 
     return this.db.transaction(async (tx) => {
@@ -697,7 +776,7 @@ export class AdsOperationsService {
         toState: targetLifecycle,
         actorId: reviewerId || null,
         actorRole: 'ads_admin',
-        reason: reason.trim(),
+        reason: note || `Slot set to ${targetLifecycle}`,
       });
 
       return {
@@ -715,12 +794,13 @@ export class AdsOperationsService {
   async adminReviewDirectSlot(
     slotId: string,
     decision: 'approved' | 'rejected',
-    reason: string,
+    reason: string | undefined,
     reviewerId?: string,
   ) {
-    if (!reason || reason.trim().length < 5) {
-      throw new BadRequestException('A review reason of at least 5 characters is required.');
-    }
+    if (!['approved', 'rejected'].includes(decision)) throw new BadRequestException('Invalid review decision.');
+    if (reason !== undefined && typeof reason !== 'string') throw new BadRequestException('Invalid reason.');
+    const note = reason?.trim();
+    if (!note && decision === 'rejected') throw new BadRequestException('Give a reason when you reject an ad slot.');
 
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`set local lock_timeout='5s'`);
@@ -762,7 +842,7 @@ export class AdsOperationsService {
           approvedRevision: decision === 'approved' ? slot.policyRevision : null,
           reviewedAt: new Date(),
           reviewedBy: reviewerId || null,
-          reviewReason: reason.trim(),
+          reviewReason: note || null,
           lifecycleStatus: nextLifecycle,
           updatedAt: new Date(),
         })
@@ -777,7 +857,7 @@ export class AdsOperationsService {
         toState: decision,
         actorId: reviewerId || null,
         actorRole: 'ads_admin',
-        reason: `Revision ${slot.policyRevision} ${decision}: ${reason.trim()}`,
+        reason: `Revision ${slot.policyRevision} ${decision}${note ? `: ${note}` : ''}`,
       });
 
       return {

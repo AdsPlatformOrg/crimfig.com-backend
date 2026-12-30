@@ -48,9 +48,7 @@ describe('PLAN-0085: Slot Installation Verification, Auction Decisions Serializa
       };
 
       // When platform paid serving is not enabled:
-      const diagnostics = slotDeliveryDiagnostics(slot, website, {
-        ADS_PAID_SERVING_ENABLED: 'false',
-      });
+      const diagnostics = slotDeliveryDiagnostics(slot, website, false);
 
       expect(diagnostics.status).toBe('blocked');
       expect(diagnostics.blockers).toContain('WEBSITE_APPROVAL_REQUIRED');
@@ -72,25 +70,7 @@ describe('PLAN-0085: Slot Installation Verification, Auction Decisions Serializa
         isSuspended: false,
       };
 
-      const diagnostics = slotDeliveryDiagnostics(slot, website, {
-        ADS_PAID_SERVING_ENABLED: 'true',
-        ADS_PAID_RELEASE_ENABLED: 'true',
-        INTERNAL_ECOSYSTEM_KEY: 'mock-key',
-        BILLING_API_URL: 'http://localhost:3008',
-        ADS_EVIDENCE_HASH_SECRET: 'test-secret-min-32-characters-length-2026',
-        ADS_AUCTION_POLICY_APPROVAL: JSON.stringify({
-          version: 'v1',
-          approvedBy: 'JED',
-          approvedAt: '2026-11-03',
-          pricing: 'second_price',
-          bidderGrouping: 'advertiser',
-          floors: 'bid_and_clearing',
-          fractionalClosure: 'write_off_subcent',
-          pctrBasisPoints: 150,
-          eventWindowMs: 900000,
-          ingestionToleranceMs: 60000,
-        }),
-      });
+      const diagnostics = slotDeliveryDiagnostics(slot, website, true);
 
       expect(diagnostics.blockers).toContain('SLOT_NOT_ACTIVE');
       expect(diagnostics.blockers).not.toContain('WEBSITE_APPROVAL_REQUIRED');

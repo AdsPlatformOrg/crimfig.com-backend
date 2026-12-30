@@ -170,7 +170,7 @@ export class AdstationService extends PublisherSlotsService {
       .for('share').limit(1);
 
     if (!website) {
-      throw new NotFoundException('Promoter website not found or unauthorized');
+      throw new NotFoundException('Publisher website not found or unauthorized');
     }
     const [previous] = id ? await tx.select().from(adstationDirectCampaigns)
       .where(and(eq(adstationDirectCampaigns.id, id), eq(adstationDirectCampaigns.promoterId, promoterId),
@@ -282,7 +282,7 @@ export class AdstationService extends PublisherSlotsService {
   async websiteAnalytics(promoterId: string, websiteId: string, from: Date, to: Date) {
     const [site] = await this.db.select({ id: adsPromoterWebsites.id }).from(adsPromoterWebsites)
       .where(and(eq(adsPromoterWebsites.id, websiteId), eq(adsPromoterWebsites.promoterId, promoterId))).limit(1);
-    if (!site) throw new NotFoundException('Promoter website not found');
+    if (!site) throw new NotFoundException('Publisher website not found');
     const result = await this.db.execute(sql`
       SELECT 'direct' AS source, slot_id AS "slotId", direct_campaign_id AS "dealId",
         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
@@ -330,8 +330,8 @@ export class AdstationService extends PublisherSlotsService {
   }
 
   async removeDirectCampaign(id: string, actorId: string, reason: string) {
-    if (typeof reason !== 'string' || reason.trim().length < 8 || reason.trim().length > 500) {
-      throw new BadRequestException('Enter a moderation reason between 8 and 500 characters.');
+    if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500) {
+      throw new BadRequestException('Give a reason of up to 500 characters.');
     }
     return this.db.transaction(async tx => {
       const [deal] = await tx.select().from(adstationDirectCampaigns)

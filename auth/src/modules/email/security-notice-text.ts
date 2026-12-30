@@ -6,8 +6,10 @@ const CHECK_ADMINS = 'If you did not expect this, check the administrator list r
 const areas: Record<string, string> = { ads: 'Ads', auth: 'Accounts', billing: 'Billing', auth_finance: 'Withdrawal approvals' };
 const wait = 'Withdrawals wait 48 hours after this change.';
 /** Account owners never see why staff made a decision. Admin emails never name the account owner. */
-export function securityNoticeText(kind: SecurityEmailKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string } {
+export function securityNoticeText(kind: SecurityEmailKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string; link?: { label: string; path: string } } {
   const amount = usd(detail.amountUsdCents), bank = `${detail.bankName}, account ending ${detail.bankEnding}`;
+  const reason = detail.reason ? ` Reason: ${String(detail.reason).replace(/[.\s]*$/, '')}.` : '';
+  const campaign = `/campaigns/${detail.campaignId}`, website = `/publisher/websites/${detail.websiteId}`;
   switch (kind) {
     case 'password_changed': return { subject: 'Your password was changed', body: `The password for your CrimFig account was changed and you were signed out everywhere. ${wait}`, ignore: NOT_YOU };
     case 'admin_password_changed': return { subject: "An administrator's password was changed", body: `The password for an administrator account was changed and it was signed out everywhere. ${wait}`, ignore: CHECK_ADMINS };
@@ -39,5 +41,16 @@ export function securityNoticeText(kind: SecurityEmailKind, detail: Record<strin
     case 'approval_needed': return { subject: 'A withdrawal needs your approval', body: `A request to withdraw ${amount} is waiting. Open Withdrawals in the Billing administration console.` };
     case 'approval_reminder': return { subject: 'Withdrawals are still waiting', body: `${detail.count} withdrawal request${detail.count === 1 ? ' has' : 's have'} waited more than 24 hours. Open Withdrawals in the Billing administration console.` };
     case 'withdrawal_checks_stopped': return { subject: 'Withdrawal safety checks have stopped', body: 'The withdrawal safety checks have not reported for over 10 minutes. No withdrawal is sent until they work again. Check the financial worker service.' };
+    case 'campaign_approved': {
+      const refused = Number(detail.rejectedAds) || 0;
+      return { subject: 'Your campaign was approved', body: `Your campaign "${detail.title}" was approved. Its approved ads can show from its start date.${
+        refused ? ` ${refused} ${refused === 1 ? 'ad was' : 'ads were'} not approved. Open the campaign to see why.` : ''}`, link: { label: 'Open your campaign', path: campaign } };
+    }
+    case 'campaign_rejected': return { subject: 'Your campaign was not approved', body: `Your campaign "${detail.title}" was not approved, so it is not running.${reason} Open it to see what to fix, then submit it again.`,
+      link: { label: 'Fix your campaign', path: campaign } };
+    case 'website_approved': return { subject: 'Your website was approved', body: `${detail.domain} was approved for paid ads. Paid ads can show in every active ad slot that has your ad code.`, link: { label: 'Open your website', path: website } };
+    case 'website_rejected': return { subject: 'Your website was not approved', body: `${detail.domain} was not approved for paid ads.${reason} Fix this on your website, then ask for approval again.`, link: { label: 'Open your website', path: website } };
+    case 'website_proof_lost': return { subject: 'We can no longer confirm your website', body: `We could not find the proof that you own ${detail.domain}, so paid ads have stopped there. Put the CrimFig tag or DNS record back, then check it again.`,
+      link: { label: 'Confirm your website', path: `${website}#ownership-verification` } };
   }
 }

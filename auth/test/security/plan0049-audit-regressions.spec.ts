@@ -5,8 +5,8 @@ import {ForbiddenException} from '@nestjs/common';
 const now=new Date('2026-10-30T12:00:00Z');
 const reservation={opportunityId:'opportunity',campaignId:'campaign',remainingBudgetUsdCents:100,pricingModel:'cpc' as const,reservedNanos:100000000n,now};
 describe('PLAN-0049 paid release gate and simulated reservation regressions — failures first',()=>{
-  it.each([undefined,'true','TRUE','false'])('does not certify a simulated ledger for paid issuance with flag %s',value=>{
-    expect(paidDeliveryReadiness({ADS_PAID_SERVING_ENABLED:value}).ready).toBe(false);
+  it.each([true,false])('does not certify paid issuance without Billing details when the switch is %s',switchedOn=>{
+    expect(paidDeliveryReadiness(switchedOn,{}).ready).toBe(false);
   });
   it('legacy tokens and client mode parameters cannot bypass the paid release gate',async()=>{
     const db:any={select:jest.fn(),insert:jest.fn()};const tokens:any={assertConfigured:jest.fn()};

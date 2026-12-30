@@ -80,7 +80,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     }
     await q(`CREATE TABLE platform_roles(key text PRIMARY KEY,scopes text[]);
       CREATE TABLE platform_user_role_grants(user_id uuid,role_key text,scope text,state text DEFAULT 'active',valid_from timestamptz DEFAULT now()-interval '1 day',expires_at timestamptz,version integer DEFAULT 1)`);
-    for (const file of ['0027_financial_auth_challenges.sql', '0070_withdrawal_requests.sql', '0074_admin_security_reads.sql']) await q(readFileSync(resolve(__dirname, '../../../database/migrations', file), 'utf8').replace(/public\./g, `${model}.`));
+    for (const file of ['0027_financial_auth_challenges.sql', '0070_withdrawal_requests.sql', '0081_admin_security_reads.sql']) await q(readFileSync(resolve(__dirname, '../../../database/migrations', file), 'utf8').replace(/public\./g, `${model}.`));
     for (const name of ['gateway', 'worker', 'provisioner', 'reader']) {
       await q(`DROP ROLE IF EXISTS p188_${name}; CREATE ROLE p188_${name} LOGIN`);
       await q(name === 'reader' ? `GRANT USAGE ON SCHEMA ${model} TO p188_reader; GRANT SELECT ON ALL TABLES IN SCHEMA ${model} TO p188_reader` : `GRANT crimfig_${name} TO p188_${name}`);

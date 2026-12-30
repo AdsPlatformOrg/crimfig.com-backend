@@ -128,6 +128,13 @@ export class AdsOperationsController {
     return { status: 'success', data: result };
   }
 
+  @AdsRoles('ads_admin', 'super_admin', 'ads_reviewer', 'ads_manager', 'ads_support')
+  @Get('admin/ads/paid-ads-status')
+  @ApiOperation({ summary: 'Admin: Whether paid ads can run, checked with Ads and Billing' })
+  async paidAdsStatus() {
+    return { status: 'success', data: await this.operations.paidAdsStatus() };
+  }
+
   @AdsRoles('ads_admin', 'super_admin', 'ads_reviewer')
   @Get(['adstation/admin/auction-decisions', 'admin/ads/auction-decisions'])
   @ApiOperation({
@@ -164,6 +171,13 @@ export class AdsOperationsController {
     return { status: 'success', data: decision };
   }
 
+  @AdsRoles('ads_admin', 'super_admin')
+  @Get('admin/ads/slots/:id/embed')
+  @ApiOperation({ summary: 'Admin: Read the ad code of a slot to send to its website' })
+  async adminGetSlotEmbed(@Param('id', ParseUUIDPipe) id: string) {
+    return { status: 'success', data: await this.operations.adminGetSlotEmbed(id) };
+  }
+
   @AdsRoles('ads_admin', 'super_admin', 'ads_reviewer')
   @Post(['adstation/admin/slots/:id/check-installation', 'admin/ads/slots/:id/check-installation'])
   @ApiOperation({
@@ -182,7 +196,7 @@ export class AdsOperationsController {
   async adminUpdateSlotLifecycle(
     @Param('id', ParseUUIDPipe) id: string,
     @Body('targetLifecycle') targetLifecycle: 'active' | 'testing' | 'paused' | 'suspended',
-    @Body('reason') reason: string,
+    @Body('reason') reason: string | undefined,
     @Req() req: any,
   ) {
     const result = await this.operations.adminUpdateSlotLifecycle(
@@ -201,7 +215,7 @@ export class AdsOperationsController {
   async adminReviewDirectSlot(
     @Param('id', ParseUUIDPipe) id: string,
     @Body('decision') decision: 'approved' | 'rejected',
-    @Body('reason') reason: string,
+    @Body('reason') reason: string | undefined,
     @Req() req: any,
   ) {
     const result = await this.operations.adminReviewDirectSlot(
