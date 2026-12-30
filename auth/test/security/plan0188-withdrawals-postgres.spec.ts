@@ -408,6 +408,24 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     await evidence.tick(); await healthyFor(6); await monitor().tick(); expect(await hold()).toBe(true); expect(await q("SELECT event->>'kind' AS kind FROM financial_authority.incidents WHERE state<>'resolved'")).toEqual([{ kind: 'unmatched_outflow' }]);
     await expect(pools.worker.query("UPDATE financial_authority.incidents SET state='resolved'")).rejects.toThrow('permission denied');
   });
+  test('after a long outage the checks look back to when they last ran, so money that left meanwhile keeps the stop', async () => {
+    await evidence.tick(); await q("UPDATE financial_authority.service_heartbeats SET observed_at=now()-interval '40 hours' WHERE service='evidence'"); await monitor().tick(); expect(await hold()).toBe(true);
+    const seen: number[] = [], provider = (evidence as any).provider, list = provider.transfersSince.bind(provider); provider.transfersSince = (from: number) => { seen.push(from); return list(from); };
+    try { await evidence.tick(); await evidence.tick(); } finally { provider.transfersSince = list; }
+    // The second check still looks back that far, because the outage is still open.
+    expect(seen).toHaveLength(2); for (const from of seen) expect(from).toBeLessThan(Date.now() - 40 * 3600_000);
+    await healthyFor(6); await monitor().tick(); expect(await hold()).toBe(false);
+  });
+  test('a new stop made while a lift is being applied wins', async () => {
+    await evidence.tick(); await act(reviewer, 'freeze', 'environment:test'); const id = randomUUID(); await act(reviewer, 'unfreeze', 'environment:test', id);
+    const operations = new FinancialIncidentOperations(pools.gateway as any), apply = operations.act.bind(operations);
+    operations.act = async (...args: any[]) => { operations.act = apply; await operations.submit(signed(second, 'freeze', 'environment:test', randomUUID())); return (apply as any)(...args); };
+    expect(await operations.submit(signed(second, 'unfreeze', 'environment:test', id))).toEqual({ state: 'refused', reason: 'changed' }); expect(await hold()).toBe(true);
+  });
+  test('an administrator stop cannot be lifted while the checks are down', async () => {
+    await evidence.tick(); await act(reviewer, 'freeze', 'environment:test'); await outage(); await q("UPDATE financial_authority.service_heartbeats SET observed_at=now()-interval '31 seconds' WHERE service='evidence'");
+    expect(await act(reviewer, 'unfreeze', 'environment:test')).toEqual({ state: 'refused', reason: 'cause_still_open' }); expect(await hold()).toBe(true);
+  });
   test('a low Paystack balance starts nothing, warns once a day, and the payout goes out after a top-up', async () => {
     const w = await ask(); await evidence.tick(); await approve([w]); balance = 4_999_999; await worker.tick(); (worker as any).retryAt.clear(); await worker.tick();
     expect(submit).not.toHaveBeenCalled(); expect(await status(w.reference)).toBe('pending'); expect(await q("SELECT 1 FROM financial_authority.notices WHERE kind='paystack_balance_low'")).toHaveLength(1); expect((await client.securityStatus(reviewer, null)).lowBalanceSince).not.toBeNull();

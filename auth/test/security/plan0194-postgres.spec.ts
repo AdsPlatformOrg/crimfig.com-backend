@@ -12,7 +12,7 @@ import * as schema from '@crimfig/database/schema';
 import { adminActionMessage, computerKey, computerRequestMessage, financialKeyId, FINANCIAL_SECURITY_POLICY as policy, FinancialIncidentOperations, PostgresFinancialAuthority } from '@crimfig/shared';
 import { assertRegistrarRole, ComputerRegistrar } from '../../../api/billing-api/src/financial-security/computer-registration';
 import { PostgresEvidenceSource } from '../../../api/billing-api/src/financial-security/evidence-source';
-import { requireComputerWait } from '../../../api/billing-api/src/financial-security-main';
+import { requireComputerWait, requireSafeSending } from '../../../api/billing-api/src/financial-security-main';
 import { config } from '../../src/config/config';
 import { MfaService } from '../../src/modules/mfa/mfa.service';
 import { ApprovalComputersService } from '../../src/modules/platform-access/approval-computers.service';
@@ -49,9 +49,10 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
     // A computer registered before this change.
     await q("INSERT INTO financial_authority.admin_devices VALUES('device-old','old','old','old',true)");
     // The order of a real environment: permissions are already there when the wait is added.
+    await expect(requireSafeSending(admin)).rejects.toThrow('approval-computers-setup');
     await admin.query('CREATE ROLE crimfig_gateway NOLOGIN; CREATE ROLE crimfig_worker NOLOGIN'); expect(await prepare.inspectSafeSending(admin)).toEqual({ schema: false, grants: false });
     await admin.query(readFileSync(resolve(folder, 'authority-schema-004-safe-sending.sql'), 'utf8')); expect(await prepare.inspectSafeSending(admin)).toEqual({ schema: true, grants: false }); // stopped part way
-    await prepare.addSafeSending(admin); await prepare.addSafeSending(admin); expect(await prepare.inspectSafeSending(admin)).toEqual({ schema: true, grants: true });
+    await prepare.addSafeSending(admin); await prepare.addSafeSending(admin); expect(await prepare.inspectSafeSending(admin)).toEqual({ schema: true, grants: true }); await requireSafeSending(admin);
     expect((await prepare.inspectAuthority(admin)).wait).toBe(false); await expect(requireComputerWait(admin)).rejects.toThrow('approval-computers-setup');
     await prepare.addWait(admin); expect((await prepare.inspectAuthority(admin)).wait).toBe(true); await requireComputerWait(admin);
     await q(`CREATE SCHEMA ${model}`);

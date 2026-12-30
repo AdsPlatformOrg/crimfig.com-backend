@@ -145,6 +145,8 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
   async function clearanceFor(ids: string[]) {
     await pool.query("insert into platform_roles values('super_admin','{auth,auth_finance}') on conflict do nothing"); await pool.query('delete from platform_user_role_grants');
     for (const id of new Set(ids)) await pool.query("insert into platform_user_role_grants(user_id,role_key,scope) values($1,'super_admin','auth_finance')", [id]);
+    // From migration 0052. This database is built from the table definitions only.
+    await pool.query("create or replace function advertiser_recognition_metadata(value text) returns jsonb language plpgsql immutable as $$ begin return value::jsonb; exception when invalid_text_representation then return null; end $$");
     return new AdClearanceService(db);
   }
   beforeEach(async () => {
@@ -2516,6 +2518,9 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await pool.query('update ads_promoters set is_suspended=false');await pool.query('update ads_interactions set is_valid=false where id=$1',[event.id]);
     await worker.tick();expect(await paid()).toBe(0);expect((await svc.needsReview(reviewer)).items[0].reason).toBe('invalid_clicks');
     await pool.query('update ads_interactions set is_valid=true where id=$1',[event.id]);await again();
+    const [site]=await db.insert(schema.adsPromoterWebsites).values({promoterId:f.promoter.id,url:'https://held.example.test',domain:'held.example.test',verificationToken:randomUUID(),verificationMethod:'dns_txt',verificationStatus:'verified',isSuspended:true}).returning();
+    await pool.query('update ads_placements set website_id=$1 where id=$2',[site.id,f.placement.id]);await worker.tick();expect(await paid()).toBe(0);expect((await svc.needsReview(reviewer)).items[0].reason).toBe('website_suspended');
+    await pool.query('update ads_promoter_websites set is_suspended=false');await again();
     const results=await Promise.all(Array.from({length:4},()=>svc.releaseAutomatically(item.id)));expect(results.filter(r=>r==='cleared')).toHaveLength(1);await worker.tick();
     expect(await paid()).toBe(5);expect((await svc.needsReview(reviewer)).items).toEqual([]);
     expect(JSON.parse((await pool.query('select metadata from billing_transactions where id=$1',[item.billing_transaction_id])).rows[0].metadata).clearance).toMatchObject({preparedBy:'automatic',reviewedBy:'automatic',evidenceId:'automatic-fraud-checks'});

@@ -9,6 +9,7 @@ const REVIEW_REASONS: Record<string, string> = {
   'Settlement generation is under rejection review': 'being_rejected',
   'Publisher is not eligible for clearance': 'promoter_suspended',
   'Publisher account is not active': 'account_not_active',
+  'A website these earnings came from is suspended': 'website_suspended',
   'Some of these clicks are held for traffic review': 'clicks_held',
   'Claimed activity requires fraud reconciliation': 'invalid_clicks',
 };
@@ -102,6 +103,13 @@ export class AdClearanceService {
       sql`${s.billingProviderEvents.errorMessage} is distinct from 'review_dismissed'`,
       sql`${s.billingProviderEvents.reference} like ${'internal.ad.rejection:' + escrowId + ':' + promoterId + ':%'}`));
     if (rejection) throw new ConflictException('Settlement generation is under rejection review');
+  }
+  /** Settlement refuses a suspended website. One suspended during the 72 hours must not be paid without a person looking. */
+  private async assertNoSuspendedWebsite(tx: any, escrowId: string, promoterId: string) {
+    const suspended: any = await tx.execute(sql`SELECT 1 FROM ads_settlement_claims c JOIN ads_interactions e ON e.id=c.interaction_id JOIN ads_serves v ON v.id=c.serve_id
+      LEFT JOIN ads_placements p ON p.id=v.placement_id JOIN ads_promoter_websites w ON w.id IN (e.website_id,v.website_id,p.website_id)
+      WHERE c.escrow_id=${escrowId}::uuid AND c.promoter_id=${promoterId}::uuid AND w.is_suspended LIMIT 1`);
+    if ((suspended.rows ?? suspended).length) throw new ConflictException('A website these earnings came from is suspended');
   }
   /** Every fraud check runs here, for people and for the automatic release alike. Then the earning is paid into the wallet once. */
   private async credit(tx: Transaction, { item, receipt, meta, promoter }: Awaited<ReturnType<AdClearanceService['context']>>, proof: { draftId: string; preparedBy: string; reviewedBy: string; evidenceId: string }) {
@@ -239,6 +247,7 @@ export class AdClearanceService {
         // People already started to review this one, so they finish it.
         if (!draft) return 'skipped' as const;
         await this.assertNoRejection(tx, context.meta.escrowId, context.promoter.id);
+        await this.assertNoSuspendedWebsite(tx, context.meta.escrowId, context.promoter.id);
         await this.credit(tx, context, { draftId: draft.id, preparedBy: actor, reviewedBy: actor, evidenceId });
         return 'cleared' as const;
       });
@@ -265,13 +274,13 @@ export class AdClearanceService {
     await this.authorize(actor, this.db);
     const result: any = await this.db.execute(sql`SELECT i.id,i.earned_usd_cents,i.billed_usd_cents,i.hold_expires_at,i.campaign_id,i.promoter_id,c.error_message AS reason,
         ca.title AS campaign,u.email AS promoter_email,COALESCE(NULLIF(TRIM(p.full_name),''),NULLIF(TRIM(p.display_name),'')) AS promoter_name,
-        t.metadata::jsonb->>'escrowId' AS escrow_id,${actor}::uuid IN (pr.user_id,ca.advertiser_id) AS yours,
+        advertiser_recognition_metadata(t.metadata)->>'escrowId' AS escrow_id,${actor}::uuid IN (pr.user_id,ca.advertiser_id) AS yours,
         r.id AS review_id,r.raw_payload->>'preparedBy' AS prepared_by,r.raw_payload->>'evidenceId' AS review_reason
       FROM billing_provider_events c JOIN ads_promoter_settlement_items i ON c.reference='internal.ad.auto_check:'||i.id::text
       JOIN billing_transactions t ON t.id=i.billing_transaction_id JOIN ads_campaigns ca ON ca.id=i.campaign_id JOIN ads_promoters pr ON pr.id=i.promoter_id
       JOIN users u ON u.id=pr.user_id LEFT JOIN individual_profiles p ON p.user_id=u.id
       LEFT JOIN LATERAL (SELECT * FROM billing_provider_events d WHERE d.event_type='internal.ad.rejection' AND NOT d.processed
-        AND d.reference LIKE 'internal.ad.rejection:'||(t.metadata::jsonb->>'escrowId')||':'||i.promoter_id::text||':%' ORDER BY d.created_at DESC LIMIT 1) r ON true
+        AND d.reference LIKE 'internal.ad.rejection:'||(advertiser_recognition_metadata(t.metadata)->>'escrowId')||':'||i.promoter_id::text||':%' ORDER BY d.created_at DESC LIMIT 1) r ON true
       WHERE c.event_type='internal.ad.auto_check' AND i.clearance_status='pending' AND t.status='pending' ORDER BY i.hold_expires_at LIMIT 201`);
     const rows = result.rows ?? result;
     return { more: rows.length > 200, items: rows.slice(0, 200).map((r: any) => ({ itemId: r.id, escrowId: r.escrow_id, promoterId: r.promoter_id, promoter: r.promoter_name ?? r.promoter_email, promoterEmail: r.promoter_email,

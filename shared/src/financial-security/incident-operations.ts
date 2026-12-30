@@ -40,7 +40,7 @@ export class FinancialIncidentOperations {
       await db.query('COMMIT');
     }catch(error){await db.query('ROLLBACK');if(error instanceof LiftRefused)return{state:'refused',reason:error.reason};throw error;}finally{db.release();}
     if(proofs.length<(['unfreeze','resolve'].includes(proof.action)?2:1))return{state:'recorded'};
-    try{await this.act(proofs,now);}catch(error){
+    try{await this.act(proofs,now,true);}catch(error){
       if(!(error instanceof LiftRefused))throw error;
       const cleanup=await this.pool.connect();
       try{await cleanup.query('DELETE FROM financial_authority.pending_admin_actions WHERE request_id=$1',[proof.requestId]);}finally{cleanup.release();}
@@ -50,7 +50,8 @@ export class FinancialIncidentOperations {
   }
   /** An outage stop cannot be lifted while the checks are still not running. */
   private async assertCauseEnded(db:AuthorityConnection,resource:string){
-    const open=await db.query(`SELECT 1 FROM financial_authority.holds h JOIN financial_authority.incidents i ON i.id=h.reason WHERE h.scope=$1 AND h.active AND i.event->>'kind'='protection_outage'
+    const open=await db.query(`SELECT 1 FROM financial_authority.holds h JOIN financial_authority.incidents i ON i.id=h.reason OR (h.scope='environment:'||(i.event->>'environment') AND i.state NOT IN ('resolved','false_positive'))
+      WHERE h.scope=$1 AND h.active AND i.event->>'kind'='protection_outage'
       AND NOT EXISTS(SELECT 1 FROM financial_authority.service_heartbeats WHERE service='evidence' AND observed_at>clock_timestamp()-interval '30 seconds')`,[resource]);
     if(open.rows.length)throw new LiftRefused('cause_still_open');
   }
@@ -74,7 +75,7 @@ export class FinancialIncidentOperations {
       pending:(await db.query('SELECT request_id,action,resource,min(expires_at) AS expires_at,count(*)::integer AS signatures FROM financial_authority.pending_admin_actions WHERE expires_at>clock_timestamp() GROUP BY request_id,action,resource LIMIT 50')).rows,
     };}finally{db.release();}
   }
-  async act(proofs:AdminActionProof[],now=Date.now()):Promise<void>{
+  async act(proofs:AdminActionProof[],now=Date.now(),submitted=false):Promise<void>{
     if(!Array.isArray(proofs)||!proofs.length||proofs.length>20)throw new Error('Signed action required');
     const first=proofs[0],db=await this.pool.connect();
     try{
@@ -99,6 +100,8 @@ export class FinancialIncidentOperations {
         await db.query(`INSERT INTO financial_authority.holds AS h(scope,reason) VALUES($1,$2) ON CONFLICT(scope) DO UPDATE SET active=true,reason=EXCLUDED.reason,
           created_at=CASE WHEN h.active THEN h.created_at ELSE clock_timestamp() END`,[first.resource,first.requestId]);
       }else if(first.action==='unfreeze'){
+        // A stop made after these approvals were saved has deleted them, and must win.
+        if(submitted&&(await db.query('SELECT 1 FROM financial_authority.pending_admin_actions WHERE request_id=$1',[first.requestId])).rows.length<2)throw new LiftRefused('changed');
         await this.assertCauseEnded(db,first.resource);
         // Approvers sign for what they saw. Anything that happened after the first signature needs a new request.
         const seen=new Date(Math.min(...proofs.map(p=>p.issuedAt))),environment=first.resource.startsWith('environment:')?first.resource.slice(12):null;

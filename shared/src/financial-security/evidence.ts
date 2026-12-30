@@ -119,7 +119,11 @@ export class FinancialEvidenceService {
   }
   /** Money leaving Paystack without a matching approved withdrawal raises a RED alert and freezes the environment. */
   private async unmatchedOutflows(now: number): Promise<number> {
-    const rows = (await this.provider.transfersSince(now - RECONCILE_WINDOW_MS))
+    // After an outage, look back to when the checks last ran, so nothing that left meanwhile goes unseen when the stop ends by itself.
+    const last = (await this.write(query => query(`SELECT least((SELECT extract(epoch FROM observed_at)*1000 FROM financial_authority.service_heartbeats WHERE service='evidence'),
+      (SELECT min((event->>'observedAt')::numeric) FROM financial_authority.incidents WHERE event->>'kind'='protection_outage' AND event->>'environment'=$1 AND state NOT IN ('resolved','false_positive'))) AS at`, [this.environment]))).rows[0]?.at;
+    const since = Math.min(now - RECONCILE_WINDOW_MS, last == null ? now : Math.floor(Number(last)) - 60 * 60 * 1000);
+    const rows = (await this.provider.transfersSince(since))
       .filter(row => !['failed', 'abandoned', 'rejected', 'blocked'].includes(String(row.status)));
     if (!rows.length) return 0;
     const known = await this.write(query => query(`SELECT i.reference,i.binding,i.payout,a.outcome FROM financial_authority.intents i

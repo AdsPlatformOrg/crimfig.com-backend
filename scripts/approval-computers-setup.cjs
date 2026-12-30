@@ -37,6 +37,12 @@ async function addSafeSending(db) {
   if (!(await inspectSafeSending(db)).schema) await db.query(authoritySql('authority-schema-004-safe-sending.sql'));
   await db.query(authoritySql('authority-grants.sql'));
 }
+/** PLAN-0196: accounts named in the old Billing settings that would lose access, because they do not have the Withdrawal approvals permission. */
+async function withoutPermission(db, ids) {
+  const { rows } = await db.query(`SELECT w.id FROM unnest($1::text[]) w(id) WHERE NOT EXISTS(SELECT 1 FROM platform_user_role_grants g JOIN users u ON u.id=g.user_id
+    WHERE g.user_id::text=w.id AND u.status='ACTIVE' AND g.role_key='super_admin' AND g.scope='auth_finance' AND g.state='active' AND g.valid_from<=now() AND (g.expires_at IS NULL OR g.expires_at>now()))`, [ids]);
+  return rows.map(row => row.id);
+}
 /** A login that belongs to the registration group and nothing else. */
 async function saveLogin(db, password) {
   await db.query('BEGIN');
@@ -131,6 +137,14 @@ async function main([environment, flag], token) {
       say(`Main database: applied ${pending.join(', ')}`);
     }
 
+    // Only a person can give a permission, so this is reported and never changed here.
+    const billing = await read(idOf('BILLING-API')), listed = name => (billing[name] || '').split(',').map(id => id.trim().toLowerCase()).filter(Boolean);
+    for (const [name, effect] of [['BILLING_REWARDS_WORKER_OPERATOR_ID', 'paid-ad rewards will stop'], ['BILLING_SETTLEMENT_OPERATOR_IDS', 'they cannot review earnings or rewards']]) {
+      const missing = await withoutPermission(main.db, listed(name));
+      if (missing.length) need(`the Withdrawal approvals permission for ${missing.length} account(s) in ${name}, given in Platform access. Without it ${effect}`);
+      else say(`${name}: every account in it has the Withdrawal approvals permission`);
+    }
+
     // 3. The registration login and its settings.
     const saved = ads[SETTING] ? new URL(ads[SETTING]) : null, own = !saved || decodeURIComponent(saved.username) === LOGIN;
     if (!saved && !apply) need(`a registration login, saved as ${SETTING} on ADS-API`);
@@ -153,8 +167,8 @@ async function main([environment, flag], token) {
     if (open) { process.exitCode = 1; say(`WARNING: ${open} temporary database connection(s) could not be closed. Remove them in Railway now, under each database's networking settings.`); }
     else if (opened.length) say('Temporary database connections closed');
   }
-  if (left) { say(`NOT READY: ${left} thing(s) needed. Nothing was changed. Add --apply to make them.`); process.exitCode = 2; }
+  if (left) { say(`NOT READY: ${left} thing(s) needed.${apply ? ' Give the permissions listed above, then run this again.' : ' Nothing was changed. Add --apply to make them. Permissions are given in Platform access.'}`); process.exitCode = 2; }
   else say('READY: release the backend, then the frontend. Saved settings are used from the next deployment.');
 }
-module.exports = { storedPassword, inspectAuthority, addWait, inspectSafeSending, addSafeSending, saveLogin, checkLogin };
+module.exports = { storedPassword, inspectAuthority, addWait, inspectSafeSending, addSafeSending, withoutPermission, saveLogin, checkLogin };
 if (require.main === module) main(process.argv.slice(2), process.env.RAILWAY_API_TOKEN).catch(error => { console.error(`Stopped: ${error.message}`); process.exitCode = 1; });
