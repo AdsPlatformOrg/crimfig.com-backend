@@ -11,7 +11,7 @@ import { and, eq, desc, gte, sql, or } from 'drizzle-orm';
 import * as crypto from 'crypto';
 import { normalizeSlotPresetPolicy, CURRENT_IMAGE_PRESETS_POLICY_VERSION } from '../uploads/image-ad-presets';
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
-import { dealRunsInSlot } from '../adstation/deal-slots';
+import { dealRunsInSlot, dealUnfinished } from '../adstation/deal-slots';
 import { countDirectRenders, lifecycleAfterInstallationCheck } from './installation-evidence';
 import { canShowDirectAds, effectiveNetworkDeliveryMode, hasNetworkSupply, isNetworkDeliveryMode, resolveNetworkDeliveryMode } from '../adstation/network-delivery-mode';
 
@@ -52,7 +52,7 @@ function validateDirectDeliveryMode(mode: unknown) {
 /** Website-wide deals run in every AdStation slot, so the last such slot cannot be removed under them. */
 async function assertNoDirectCommitments(tx: any, slot: typeof adstationSlots.$inferSelect) {
   const deals: { slotId: string | null }[] = await tx.select({ slotId: schema.adstationDirectCampaigns.slotId }).from(schema.adstationDirectCampaigns)
-    .where(and(eq(schema.adstationDirectCampaigns.websiteId, slot.websiteId), eq(schema.adstationDirectCampaigns.status, 'active'), dealRunsInSlot(slot.id)));
+    .where(and(eq(schema.adstationDirectCampaigns.websiteId, slot.websiteId), eq(schema.adstationDirectCampaigns.status, 'active'), dealUnfinished(), dealRunsInSlot(slot.id)));
   if (deals.some(deal => deal.slotId !== null)) {
     throw new ConflictException('Pause or move the active sponsor deals in this slot first.');
   }

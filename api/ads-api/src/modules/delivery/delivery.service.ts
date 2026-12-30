@@ -259,34 +259,47 @@ export class DeliveryService {
     return null;
   }
 
-  private async recordDirectInteraction(token: string, eventType: 'impression' | 'viewable_impression' | 'click', clientIp?: string) {
+  /** Counts a sponsor ad event when it passes the checks. Returns where a click should go, or null when it must not open. */
+  private async recordDirectInteraction(token: string, eventType: 'impression' | 'viewable_impression' | 'click', clientIp?: string, userAgent?: string) {
     if (!this.adstation) return null;
     const payload = this.tokenService.verifyDirectToken(token, clientIp, eventType === 'click');
     if (!payload) return null;
-    const [campaign] = await this.db.select().from(adstationDirectCampaigns)
+    const [row] = await this.db.select({
+      deal: adstationDirectCampaigns, slot: adstationSlots, website: adsPromoterWebsites,
+      runsHere: sql<boolean>`${dealRunsInSlot(payload.placementId)}`,
+    }).from(adstationDirectCampaigns)
       .innerJoin(adstationSlots, and(
         eq(adstationSlots.id, payload.placementId),
         eq(adstationSlots.websiteId, adstationDirectCampaigns.websiteId),
         eq(adstationSlots.promoterId, payload.promoterId),
-        inArray(adstationSlots.slotType, ['direct', 'hybrid']),
-        eq(adstationSlots.isActive, true),
-        eq(adstationSlots.lifecycleStatus, 'active'),
-        isNull(adstationSlots.retiredAt),
       ))
+      .innerJoin(adsPromoterWebsites, eq(adsPromoterWebsites.id, adstationDirectCampaigns.websiteId))
       .where(and(
         eq(adstationDirectCampaigns.id, payload.campaignId),
         eq(adstationDirectCampaigns.promoterId, payload.promoterId),
-        eq(adstationDirectCampaigns.mediaAssetId, payload.creativeId),
-        eq(adstationDirectCampaigns.status, 'active'),
-        dealRunsInSlot(payload.placementId),
       )).limit(1);
-    const deal = campaign?.adstation_direct_campaigns;
-    const destination = deal && this.directDestination(deal.destinationUrl);
-    if (!deal || !destination) return null;
+    if (!row) return null;
+    const { deal, slot, website } = row;
+    const destination = this.directDestination(deal.destinationUrl);
+    // Staff removal archives a deal. Removed deals and blocked slots or websites never open.
+    if (!destination || !['active', 'paused', 'completed'].includes(deal.status) || website.isSuspended ||
+        slot.lifecycleStatus === 'suspended' || slot.manualReviewStatus === 'rejected') return null;
+
+    const running = deal.status === 'active' && (!deal.endsAt || deal.endsAt > new Date()) &&
+      deal.mediaAssetId === payload.creativeId && row.runsHere && canShowDirectAds(slot.slotType) &&
+      slot.isActive && slot.lifecycleStatus === 'active' && !slot.retiredAt &&
+      evaluateDirectSlotReadiness(slot, website).liveEligible;
+    // The saved event key already stops repeats, so the serve ID is left out of these checks.
+    const valid = eventType === 'click'
+      ? this.fraudRules.validateClick({ placementId: slot.id, clientIp, userAgent, tokenTimestampMs: payload.timestamp }).isValid
+      : !this.fraudRules.isKnownBot(userAgent);
+    // An ad that has just stopped still opens for someone who already had the page open, without being counted.
+    if (!running || !valid) return destination;
     await this.adstation.recordDirectEvent({
       promoterId: payload.promoterId, directCampaignId: deal.id, websiteId: deal.websiteId,
       slotId: payload.placementId, eventType, idempotencyKey: `direct:${payload.servedId}:${eventType}`,
       ...(eventType === 'viewable_impression' ? { isViewable: true, viewDurationMs: 1000 } : {}),
+      ...(clientIp ? { ipHash: this.fraudRules.computeKeyedIpHash(clientIp).keyedIpHash, limitVisitor: true } : {}),
     });
     return destination;
   }
@@ -2685,7 +2698,7 @@ export class DeliveryService {
     referrer?: string,
   ) {
     if (token.startsWith('direct_')) {
-      const destination = await this.recordDirectInteraction(token, 'click', clientIp);
+      const destination = await this.recordDirectInteraction(token, 'click', clientIp, userAgent);
       if (!destination) throw new NotFoundException('Direct ad is unavailable');
       return destination;
     }
@@ -2993,9 +3006,9 @@ export class DeliveryService {
     eventId?: string; occurredAt?: string;
   }, recovery?: RedirectEvidence) {
     if (params.impToken?.startsWith('direct_')) {
-      if (params.type === 'impression') await this.recordDirectInteraction(params.impToken, 'impression', params.clientIp);
+      if (params.type === 'impression') await this.recordDirectInteraction(params.impToken, 'impression', params.clientIp, params.userAgent);
       if (params.type === 'viewable_impression' && (params.visibleRatio ?? 0) >= 0.5 && (params.durationSeconds ?? 0) >= 1) {
-        await this.recordDirectInteraction(params.impToken, 'viewable_impression', params.clientIp);
+        await this.recordDirectInteraction(params.impToken, 'viewable_impression', params.clientIp, params.userAgent);
       }
       return;
     }

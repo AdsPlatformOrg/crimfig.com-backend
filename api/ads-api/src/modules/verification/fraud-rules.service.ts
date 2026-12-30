@@ -171,6 +171,11 @@ export class FraudRulesService {
     };
   }
 
+  isKnownBot(userAgent?: string): boolean {
+    const ua = (userAgent || '').toLowerCase();
+    return !ua || KNOWN_BOT_USER_AGENTS.some((bot) => ua.includes(bot));
+  }
+
   /**
    * Validate incoming ad click before recording and redirecting
    */

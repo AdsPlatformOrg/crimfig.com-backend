@@ -156,38 +156,12 @@ describe('AdStation Security & Zero Commission Invariants (PLAN-0018)', () => {
     expect(res2.eventId).toBe(res1.eventId);
   });
 
-  test('Consideration slot 48-hour grace state machine flags pending grace when unverified', async () => {
-    savedRows = [
-      {
-        id: 'web-1',
-        domain: 'publisher.com',
-        considerationSlotActive: false,
-        considerationSlotVerifiedAt: null,
-        createdAt: new Date(), // Just created within 48h
-      },
-    ];
-
-    const health = await adstationService.checkConsiderationSlotHealth('web-1');
-    expect(health.status).toBe('pending_review_grace');
-    expect(health.graceActive).toBe(true);
-    expect(health.graceRemainingHours).toBeGreaterThan(0);
-  });
-
-  test('Consideration slot 48-hour grace state machine suspends website when grace expires', async () => {
-    const pastDate = new Date(Date.now() - 50 * 60 * 60 * 1000); // 50 hours ago
-    savedRows = [
-      {
-        id: 'web-1',
-        domain: 'publisher.com',
-        considerationSlotActive: false,
-        considerationSlotVerifiedAt: null,
-        createdAt: pastDate,
-      },
-    ];
-
-    const health = await adstationService.checkConsiderationSlotHealth('web-1');
-    expect(health.status).toBe('suspended');
-    expect(health.graceActive).toBe(false);
-    expect(health.graceRemainingHours).toBe(0);
+  test('PLAN0218 website health reports the saved state and never suspends an older website', async () => {
+    const website = { id: 'web-1', domain: 'publisher.com', considerationSlotActive: false, considerationSlotVerifiedAt: null,
+      createdAt: new Date(Date.now() - 50 * 60 * 60 * 1000), isSuspended: false, suspensionReason: null as string | null };
+    savedRows = [website];
+    expect(await adstationService.checkConsiderationSlotHealth('web-1')).toEqual({ status: 'healthy' });
+    savedRows = [{ ...website, isSuspended: true, suspensionReason: 'Policy' }];
+    expect(await adstationService.checkConsiderationSlotHealth('web-1')).toEqual({ status: 'suspended', reason: 'Policy' });
   });
 });

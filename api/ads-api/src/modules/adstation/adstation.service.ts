@@ -7,6 +7,7 @@ import { and, eq, desc, inArray, or, sql } from 'drizzle-orm';
 
 import { PublisherSlotsService } from '../publisher-inventory/publisher-slots.service';
 import { chosenSlotIds } from './deal-slots';
+import { FRAUD_CLICK_DEDUPE_WINDOW_MS, FRAUD_MAX_HOURLY_IP_CLICKS, FRAUD_MAX_HOURLY_IP_IMPRESSIONS } from '../verification/fraud.constants';
 import { evaluateDirectSlotReadiness } from './adstation-gating';
 import { canShowDirectAds, hasNetworkSupply, isNetworkDeliveryMode, type NetworkDeliveryMode } from './network-delivery-mode';
 import { eligibleImageSizes, type selectGeneralSlotImage } from '../uploads/image-ad-presets';
@@ -446,6 +447,8 @@ export class AdstationService extends PublisherSlotsService {
     viewDurationMs?: number;
     ipHash?: string;
     userAgent?: string;
+    /** Stop counting one visitor's repeated views or clicks on one deal, using the Network hourly limits. */
+    limitVisitor?: boolean;
   }) {
     if (dto.promoterId) {
       const [campaign] = await this.db
@@ -509,6 +512,20 @@ export class AdstationService extends PublisherSlotsService {
     return this.db.transaction(async tx => {
       await tx.execute(sql`set local lock_timeout = '5s'`);
       await tx.execute(sql`set local statement_timeout = '8s'`);
+      if (dto.limitVisitor && input.ipHash) {
+        // Simultaneous events from one visitor on one deal wait for each other.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`sponsor-visitor:${input.ipHash}:${input.directCampaignId}`},0))`);
+        const recent = await tx.execute(sql`SELECT count(*)::int AS hour,
+            count(*) FILTER (WHERE created_at > now() - ${FRAUD_CLICK_DEDUPE_WINDOW_MS} * interval '1 millisecond')::int AS just_now
+          FROM adstation_ad_events WHERE direct_campaign_id = ${input.directCampaignId}::uuid AND event_type = ${input.eventType}
+            AND ip_hash = ${input.ipHash} AND idempotency_key LIKE 'direct:%' AND idempotency_key <> ${input.idempotencyKey}
+            AND created_at > now() - interval '1 hour'`);
+        const counts = recent.rows[0] as { hour: number; just_now: number };
+        const limited = input.eventType === 'click'
+          ? counts.just_now > 0 || counts.hour >= FRAUD_MAX_HOURLY_IP_CLICKS
+          : counts.hour >= FRAUD_MAX_HOURLY_IP_IMPRESSIONS;
+        if (limited) return { status: 'visitor_limit_ignored' };
+      }
       const [event] = await tx.insert(schema.adstationAdEvents).values(input)
         .onConflictDoNothing({ target: schema.adstationAdEvents.idempotencyKey })
         .returning();
@@ -540,101 +557,15 @@ export class AdstationService extends PublisherSlotsService {
     }, { isolationLevel: 'read committed' });
   }
 
-  /**
-   * Consideration Slot 48-Hour Grace State Machine (PLAN-0018 Phase 6)
-   */
+  /** Reports whether a website may show ads. Reading it never changes the website (PLAN-0218). */
   async checkConsiderationSlotHealth(websiteId: string, promoterId?: string) {
-    const [website] = await this.db
-      .select()
-      .from(adsPromoterWebsites)
-      .where(
-        promoterId
-          ? and(
-              eq(adsPromoterWebsites.id, websiteId),
-              eq(adsPromoterWebsites.promoterId, promoterId),
-            )
-          : eq(adsPromoterWebsites.id, websiteId),
-      )
+    const [website] = await this.db.select().from(adsPromoterWebsites)
+      .where(and(eq(adsPromoterWebsites.id, websiteId), promoterId ? eq(adsPromoterWebsites.promoterId, promoterId) : undefined))
       .limit(1);
-
-    if (!website) {
-      throw new NotFoundException('Website not found');
-    }
-
-    const considerationSlots = await this.db
-      .select()
-      .from(adstationSlots)
-      .where(
-        and(
-          eq(adstationSlots.websiteId, websiteId),
-          eq(adstationSlots.isConsiderationSlot, true),
-          eq(adstationSlots.isActive, true),
-        ),
-      );
-
-    const hasHealthyConsideration = considerationSlots.some(
-      (s) => s.isConsiderationVerified,
-    );
-
-    if (hasHealthyConsideration) {
-      if (website.considerationSlotActive === false) {
-        await this.db
-          .update(adsPromoterWebsites)
-          .set({
-            considerationSlotActive: true,
-            suspensionReason: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(adsPromoterWebsites.id, websiteId));
-      }
-      return {
-        status: 'healthy',
-        considerationVerified: true,
-        graceActive: false,
-      };
-    }
-
-    const referenceTime =
-      website.considerationSlotVerifiedAt ||
-      website.lastVerificationAttemptAt ||
-      website.createdAt;
-    const gracePeriodMs = 48 * 60 * 60 * 1000;
-    const elapsedMs = Date.now() - new Date(referenceTime).getTime();
-    const graceRemainingHours = Math.max(
-      0,
-      Math.round((gracePeriodMs - elapsedMs) / (60 * 60 * 1000)),
-    );
-
-    if (elapsedMs > gracePeriodMs) {
-      await this.db
-        .update(adsPromoterWebsites)
-        .set({
-          considerationSlotActive: false,
-          isSuspended: true,
-          policyStatus: 'suspended',
-          suspensionReason:
-            'Consideration slot requirement unfulfilled past 48-hour grace window.',
-          updatedAt: new Date(),
-        })
-        .where(eq(adsPromoterWebsites.id, websiteId));
-
-      return {
-        status: 'suspended',
-        considerationVerified: false,
-        graceActive: false,
-        graceRemainingHours: 0,
-        reason:
-          'Consideration slot requirement unfulfilled past 48-hour grace window.',
-      };
-    }
-
-    return {
-      status: 'pending_review_grace',
-      considerationVerified: false,
-      graceActive: true,
-      graceRemainingHours,
-      reason: `Consideration slot unverified. Please configure tag within ${graceRemainingHours} hours to avoid suspension.`,
-    };
+    if (!website) throw new NotFoundException('Website not found');
+    return website.isSuspended
+      ? { status: 'suspended', reason: website.suspensionReason ?? 'This website is suspended.' }
+      : { status: 'healthy' };
   }
 
 }
