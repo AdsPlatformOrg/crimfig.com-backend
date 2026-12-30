@@ -10,6 +10,10 @@ export function subscriptionPrice(appSlug: string, planId: string, interval: str
   return { planId: plan.id, appSlug: plan.appSlug, interval: interval as 'monthly' | 'annual', cents };
 }
 
+export function subscriptionForSale(appSlug: string, planId: string): boolean {
+  return APP_PLANS[appSlug]?.find(item => item.id === planId)?.available === true;
+}
+
 /** Calendar periods in UTC, clamped to month end (Jan 31 -> Feb 28/29, not March). */
 export function subscriptionPeriodEnd(start: Date, interval: 'monthly' | 'annual'): Date {
   if (!Number.isFinite(start.getTime()) || !['monthly', 'annual'].includes(interval)) throw new RangeError('Invalid subscription period');

@@ -55,6 +55,7 @@ import { AdRejectionService } from '../../../api/billing-api/src/modules/ecosyst
 import { AdClearanceService } from '../../../api/billing-api/src/modules/ecosystem/ad-clearance.service';
 import { AdSettlementService } from '../../../api/billing-api/src/modules/ecosystem/ad-settlement.service';
 import { SubscriptionPaymentsService } from '../../../api/billing-api/src/modules/subscriptions/subscription-payments.service';
+import { APP_PLANS } from '../../../api/billing-api/src/modules/subscriptions/subscription-catalog';
 import { SubscriptionRenewalWorker } from '../../../api/billing-api/src/modules/subscriptions/subscription-renewal.worker';
 import { RefundReviewService } from '../../../api/billing-api/src/modules/withdrawals/refund-review.service';
 import { WebhooksService } from '../../../api/billing-api/src/modules/webhooks/webhooks.service';
@@ -141,6 +142,8 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     try { const ids = await Promise.all(clients.map(client=>client.query('select pg_backend_pid() id'))); expect(new Set(ids.map(result=>result.rows[0].id)).size).toBe(3); } finally { clients.forEach(client=>client.release()); }
   }, 30000);
   beforeEach(async () => {
+    // No plan is on sale yet, so the payment tests put the Chat plans on sale themselves.
+    for (const plan of APP_PLANS.chat) plan.available = true;
     await pool.query('truncate ads_settlement_batches,billing_provider_events,billing_saved_cards,billing_transactions,billing_wallets,billing_exchange_rates,refresh_tokens,ads_campaign_escrows,ads_campaigns,users,apps cascade');
     owner=randomUUID();rateId=randomUUID();
     await pool.query('insert into users(id,email,status,is_email_verified) values($1,$2,$3,true)',[owner,'owner@example.test','ACTIVE']);
@@ -1455,6 +1458,20 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect(psp.initializeTransaction).toHaveBeenCalledTimes(1);
     expect((await pool.query('select cancel_at_period_end from billing_subscriptions')).rows[0].cancel_at_period_end).toBe(true);
   }, 30000);
+  test('a plan that is not for sale takes no new payment, but an earlier payment can still finish', async () => {
+    const psp: any = provider(); const svc = new SubscriptionPaymentsService(db, fx() as any, psp);
+    const started = { userId: owner, requestId: randomUUID(), appSlug: 'chat', planId: 'chat_pro', interval: 'monthly' as const };
+    const first = await svc.initialize(started);
+    for (const plan of APP_PLANS.chat) plan.available = false;
+    await expect(svc.initialize({ ...started, requestId: randomUUID() })).rejects.toThrow('not for sale');
+    expect((await pool.query("select count(*)::int count from billing_transactions where type='subscription_charge'")).rows[0].count).toBe(1);
+    expect(psp.initializeTransaction).toHaveBeenCalledTimes(1);
+    expect((await svc.initialize(started)).reference).toBe(first.reference);
+    const row = (await pool.query('select * from billing_transactions where reference=$1', [first.reference])).rows[0];
+    await svc.complete(row.reference, { reference: row.reference, status: 'success', currency: 'NGN', domain: 'test', amount: row.amount_ngn_kobo,
+      customer: { email: 'owner@example.test' }, metadata: { userId: owner, transactionId: row.id } });
+    expect((await svc.entitlement(owner, 'chat')).entitled).toBe(true);
+  });
   test('ambiguous subscription checkout is not resent by another service instance', async () => {
     const psp: any = provider(); psp.initializeTransaction.mockRejectedValue(Error('ack lost'));
     const input = { userId: owner, requestId: randomUUID(), appSlug: 'chat', planId: 'chat_pro', interval: 'annual' as const };
