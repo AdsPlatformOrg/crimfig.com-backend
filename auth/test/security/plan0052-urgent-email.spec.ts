@@ -15,6 +15,7 @@ describe('dedicated urgent email transport',()=>{
   test('provider acceptance preserves stable message identity',async()=>{
     const request=jest.fn().mockResolvedValue({ok:true,json:async()=>({messageId:'provider-id'})});
     expect(await new BrevoUrgentEmailTransport('fixture','sender@example.invalid',request).submit(input)).toEqual({providerId:'provider-id'});
+    expect(JSON.parse(request.mock.calls[0][1].body).sender).toEqual({name:'CRIMFIG',email:'sender@example.invalid'});
     expect(JSON.parse(request.mock.calls[0][1].body).headers['X-CrimFig-Alert-ID']).toBe('stable-id');
   });
 });
