@@ -11,6 +11,8 @@ export interface JwtPayload {
   sub: string;   // userId
   email: string;
   type: 'access' | 'refresh' | 'mfa_challenge';
+  jti?: string;  // one sign-in attempt, on mfa_challenge tokens only
+  exp?: number;
 }
 
 export interface TokenPair {
@@ -207,7 +209,7 @@ export class TokensService {
     });
   }
 
-  async issueMfaChallengeToken(userId: string): Promise<string> {
+  async issueMfaChallengeToken(userId: string, expiresIn: string = config.JWT.MFA_CHALLENGE_EXPIRES_IN): Promise<string> {
     const user = await this.db.query.users.findFirst({
       where: eq(schema.users.id, userId),
       columns: { id: true, email: true },
@@ -215,7 +217,7 @@ export class TokensService {
     if (!user) throw new UnauthorizedException('User not found');
     return this.jwtService.sign(
       { sub: user.id, email: user.email, type: 'mfa_challenge' } as JwtPayload,
-      { secret: config.JWT.ACCESS_SECRET, expiresIn: config.JWT.MFA_CHALLENGE_EXPIRES_IN },
+      { secret: config.JWT.ACCESS_SECRET, expiresIn, jwtid: randomUUID() },
     );
   }
 
