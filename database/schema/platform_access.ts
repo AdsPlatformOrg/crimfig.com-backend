@@ -40,7 +40,7 @@ export const platformRoleChangeRequests = pgTable(
       .defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true })
       .notNull()
-      .default(sql`now()+interval '15 minutes'`),
+      .default(sql`now()+interval '3 days'`),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
   },
 );

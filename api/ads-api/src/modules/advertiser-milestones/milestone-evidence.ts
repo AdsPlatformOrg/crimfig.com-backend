@@ -102,7 +102,8 @@ export async function readMilestoneEvidence(db: any, advertiserId: string): Prom
         AND advertiser_recognition_amount(d.raw_payload->'billedUsdCents')=i.billed_usd_cents
         AND d.raw_payload->>'evidenceId'=m.value->'clearance'->>'evidenceId'
         AND d.raw_payload->>'preparedBy'=m.value->'clearance'->>'preparedBy'
-        AND m.value->'clearance'->>'preparedBy' <> m.value->'clearance'->>'reviewedBy'
+        AND (m.value->'clearance'->>'preparedBy' <> m.value->'clearance'->>'reviewedBy'
+          OR (m.value->'clearance'->>'preparedBy'='automatic' AND m.value->'clearance'->>'reviewedBy'='automatic' AND m.value->'clearance'->>'evidenceId'='automatic-fraud-checks'))
         AND length(m.value->'clearance'->>'evidenceId')>0
         AND NOT EXISTS (SELECT 1 FROM ads_settlement_claims related
           JOIN ads_interactions prior_event ON prior_event.id=related.interaction_id

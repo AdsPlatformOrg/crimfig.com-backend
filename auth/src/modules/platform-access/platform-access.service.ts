@@ -15,6 +15,8 @@ import {
 } from "@crimfig/database/schema";
 import { FINANCIAL_SECURITY_POLICY } from "@crimfig/shared";
 import { MfaService } from "../mfa/mfa.service";
+/** 3 days. Must match the expires_at default in migration 0082. */
+const PROPOSAL_VALIDITY_MINUTES = 3 * 24 * 60;
 const rows = (r: any): any[] => r.rows ?? r;
 const uuid = (v: unknown) =>
   typeof v === "string" &&
@@ -127,7 +129,7 @@ export class PlatformAccessService {
         audit,
         roles,
         accounts,
-        proposalValidityMinutes: 15,
+        proposalValidityMinutes: PROPOSAL_VALIDITY_MINUTES,
       };
     });
   }

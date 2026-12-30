@@ -21,8 +21,7 @@ const users = [
 const internalKey = 'test-only-internal-key', jwtSecret = 'test-only-env-keys-secret', unrelated = 'test-only-unrelated-value';
 const env: Record<string, string> = {
   JWT_ACCESS_SECRET: jwtSecret, INTERNAL_ECOSYSTEM_KEY: internalKey, PAYSTACK_SECRET_KEY: unrelated,
-  BILLING_SETTLEMENT_OPERATOR_IDS: JSON.stringify([ada.toUpperCase(), ben, ada]),
-  BILLING_REFUND_OPERATOR_IDS: '[]', BILLING_REWARDS_WORKER_OPERATOR_ID: gone,
+  BILLING_REWARDS_WORKER_OPERATOR_ID: gone,
   ADS_CFIG_FINALIZER_ACTOR_ID: support, ADS_CPC_PROCESSOR_ACTOR: stranger,
 };
 
@@ -67,20 +66,17 @@ describe('Admins on env keys', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  it('Billing refuses a missing or wrong internal key and returns only its three keys', () => {
+  it('Billing refuses a missing or wrong internal key and returns only its one key', () => {
     const billing = new BillingEnvKeysController();
     for (const key of [undefined, '', 'wrong', 'x'.repeat(internalKey.length)]) expect(() => billing.read(key as any)).toThrow('Internal authorization required');
-    expect(Object.keys(billing.read(internalKey).data)).toEqual(['BILLING_SETTLEMENT_OPERATOR_IDS', 'BILLING_REFUND_OPERATOR_IDS', 'BILLING_REWARDS_WORKER_OPERATOR_ID']);
+    expect(Object.keys(billing.read(internalKey).data)).toEqual(['BILLING_REWARDS_WORKER_OPERATOR_ID']);
     delete process.env.INTERNAL_ECOSYSTEM_KEY;
     expect(() => billing.read('')).toThrow('Internal authorization required');
   });
 
-  it('shows several admins once each, an empty key, a former admin and an unknown entry', async () => {
+  it('shows a former admin, staff without the right role and an unknown entry', async () => {
     const keys = await byKey();
-    expect(Object.keys(keys)).toHaveLength(5);
-    expect(keys.BILLING_SETTLEMENT_OPERATOR_IDS).toMatchObject({ available: true, minimum: 2, unknown: 0,
-      admins: [{ email: 'ada@example.test', active: true }, { email: 'ben@example.test', active: true }] });
-    expect(keys.BILLING_REFUND_OPERATOR_IDS).toMatchObject({ available: true, minimum: 2, admins: [], unknown: 0 });
+    expect(Object.keys(keys)).toHaveLength(3);
     expect(keys.BILLING_REWARDS_WORKER_OPERATOR_ID).toMatchObject({ admins: [{ email: 'gone@example.test', active: false }] });
     // Staff, but not with a role that may finalize rewards.
     expect(keys.ADS_CFIG_FINALIZER_ACTOR_ID).toMatchObject({ admins: [{ email: 'support@example.test', active: false }] });

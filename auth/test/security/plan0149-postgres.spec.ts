@@ -253,6 +253,16 @@ run('PLAN0149 real PostgreSQL and HTTP recognition', () => {
     await service.reconcile(null, false, async () => {});
     expect((await pool.query('SELECT count(*) FROM advertiser_recognition_awards')).rows[0].count).toBe(before);
   });
+  it('counts earnings released automatically, but not two equal reviewers', async () => {
+    const release = async (cents: number, name: string, evidence: string) => {
+      const f = await campaign(cents);
+      await pool.query("UPDATE billing_transactions SET metadata=(metadata::jsonb||jsonb_build_object('clearance',(metadata::jsonb->'clearance')||jsonb_build_object('preparedBy',$2::text,'reviewedBy',$2::text,'evidenceId',$3::text)))::text WHERE id=$1", [f.receipt, name, evidence]);
+      await pool.query("UPDATE billing_provider_events SET raw_payload=raw_payload||jsonb_build_object('preparedBy',$2::text,'evidenceId',$3::text) WHERE reference='internal.ad.clearance:'||$1::text", [f.item, name, evidence]);
+      return (await service.evaluateCategoryAMilestones(f.owner)).definitions.find(rule => rule.tier === 'A1_FIRST_CAMPAIGN')?.state;
+    };
+    expect(['CLAIMABLE', 'EARNED']).toContain(await release(500, 'automatic', 'automatic-fraud-checks'));
+    expect(['CLAIMABLE', 'EARNED']).not.toContain(await release(500, randomUUID(), 'automatic-fraud-checks'));
+  });
   it('rejects mismatched source ownership, premature clearance and pending event eligibility', async () => {
     const mismatch = await campaign(500);
     await pool.query('UPDATE ads_interactions SET serve_id=$1 WHERE id=$2', [randomUUID(), mismatch.eventId]);

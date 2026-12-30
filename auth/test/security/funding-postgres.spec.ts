@@ -53,11 +53,11 @@ import { AdsAccessGuard } from '../../../api/ads-api/src/modules/security/ads-ac
 import { AdsStaffGrants } from '../../../api/ads-api/src/modules/security/ads-staff-grants';
 import { AdRejectionService } from '../../../api/billing-api/src/modules/ecosystem/ad-rejection.service';
 import { AdClearanceService } from '../../../api/billing-api/src/modules/ecosystem/ad-clearance.service';
+import { AdClearanceWorker } from '../../../api/billing-api/src/modules/ecosystem/ad-clearance.worker';
 import { AdSettlementService } from '../../../api/billing-api/src/modules/ecosystem/ad-settlement.service';
 import { SubscriptionPaymentsService } from '../../../api/billing-api/src/modules/subscriptions/subscription-payments.service';
 import { APP_PLANS } from '../../../api/billing-api/src/modules/subscriptions/subscription-catalog';
 import { SubscriptionRenewalWorker } from '../../../api/billing-api/src/modules/subscriptions/subscription-renewal.worker';
-import { RefundReviewService } from '../../../api/billing-api/src/modules/withdrawals/refund-review.service';
 import { WebhooksService } from '../../../api/billing-api/src/modules/webhooks/webhooks.service';
 import { WithdrawalDispatchService } from '../../../api/billing-api/src/modules/withdrawals/withdrawal-dispatch.service';
 import { ExchangeRateService } from '../../../api/billing-api/src/modules/exchange-rate/exchange-rate.service';
@@ -137,10 +137,19 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await pool.query('create table program_feature_switches(key text primary key, enabled boolean not null, is_locked_off boolean not null default false)');
     await setPaidAds(true);
     // Withdrawal requests email the administrators who can approve them.
+    await pool.query('create table if not exists individual_profiles(user_id uuid,full_name text,display_name text)');
     await pool.query("create table platform_roles(key text primary key,scopes text[]);create table platform_user_role_grants(user_id uuid,role_key text,scope text,state text default 'active',valid_from timestamptz default now(),expires_at timestamptz,version integer default 1)");
     const clients = await Promise.all([pool.connect(),pool.connect(),pool.connect()]);
     try { const ids = await Promise.all(clients.map(client=>client.query('select pg_backend_pid() id'))); expect(new Set(ids.map(result=>result.rows[0].id)).size).toBe(3); } finally { clients.forEach(client=>client.release()); }
   }, 30000);
+  /** Gives exactly these accounts the Withdrawal approvals permission. */
+  async function clearanceFor(ids: string[]) {
+    await pool.query("insert into platform_roles values('super_admin','{auth,auth_finance}') on conflict do nothing"); await pool.query('delete from platform_user_role_grants');
+    for (const id of new Set(ids)) await pool.query("insert into platform_user_role_grants(user_id,role_key,scope) values($1,'super_admin','auth_finance')", [id]);
+    // From migration 0052. This database is built from the table definitions only.
+    await pool.query("create or replace function advertiser_recognition_metadata(value text) returns jsonb language plpgsql immutable as $$ begin return value::jsonb; exception when invalid_text_representation then return null; end $$");
+    return new AdClearanceService(db);
+  }
   beforeEach(async () => {
     // No plan is on sale yet, so the payment tests put the Chat plans on sale themselves.
     for (const plan of APP_PLANS.chat) plan.available = true;
@@ -2272,7 +2281,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const escrow = (await pool.query('select * from ads_campaign_escrows')).rows[0];
     const preparer = randomUUID(), reviewer = randomUUID();
     for (const actor of [preparer, reviewer]) await pool.query("insert into users(id,email,status) values($1,'operator@example.test','ACTIVE')", [actor]);
-    const authority = new AdClearanceService(db, { get: () => JSON.stringify([preparer, reviewer, owner]) } as any);
+    const authority = await clearanceFor([preparer, reviewer, owner]);
     const svc = new AdRejectionService(db, authority);
     await expect(svc.prepare(owner, escrow.id, f.promoter.id, 'report')).rejects.toThrow('beneficiaries');
     const draft = await svc.prepare(preparer, escrow.id, f.promoter.id, 'fraud-claim-chain');
@@ -2299,7 +2308,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const escrow = (await pool.query('select * from ads_campaign_escrows')).rows[0];
     const actors = [randomUUID(), randomUUID()];
     for (const actor of actors) await pool.query("insert into users(id,email,status) values($1,'operator@example.test','ACTIVE')", [actor]);
-    const svc = new AdRejectionService(db, new AdClearanceService(db, { get: () => JSON.stringify(actors) } as any));
+    const svc = new AdRejectionService(db, await clearanceFor(actors));
     const draft = await svc.prepare(actors[0], escrow.id, f.promoter.id, 'fraud-proof');
     await pool.query("create function reject_rebate() returns trigger language plpgsql as $$ begin raise exception 'injected rebate failure'; end $$");
     await pool.query('create trigger reject_rebate before insert on ads_settlement_rebates for each row execute function reject_rebate()');
@@ -2320,7 +2329,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const escrow = (await pool.query('select * from ads_campaign_escrows')).rows[0];
     const actors = [randomUUID(), randomUUID()];
     for (const actor of actors) await pool.query("insert into users(id,email,status) values($1,'operator@example.test','ACTIVE')", [actor]);
-    const authority = new AdClearanceService(db, { get: () => JSON.stringify(actors) } as any);
+    const authority = await clearanceFor(actors);
     async function clear(itemId: string) {
       await pool.query("update ads_promoter_settlement_items set hold_expires_at=now()-interval '1 second' where id=$1", [itemId]);
       const draft = await authority.prepare(actors[0], itemId, 'independent-clearance');
@@ -2368,7 +2377,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const escrow = (await pool.query('select * from ads_campaign_escrows')).rows[0];
     const actors = [randomUUID(), randomUUID()];
     for (const actor of actors) await pool.query("insert into users(id,email,status) values($1,'operator@example.test','ACTIVE')", [actor]);
-    const svc = new AdRejectionService(db, new AdClearanceService(db, { get: () => JSON.stringify(actors) } as any));
+    const svc = new AdRejectionService(db, await clearanceFor(actors));
     const draft = await svc.prepare(actors[0], escrow.id, f.promoter.id, 'suspected-fraud');
     await expect(svc.dismiss(actors[0], escrow.id, f.promoter.id, draft.draftId, 'self')).rejects.toThrow('Independent');
     await svc.dismiss(actors[1], escrow.id, f.promoter.id, draft.draftId, 'false-positive-investigation');
@@ -2494,17 +2503,17 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const item=(await pool.query('select * from ads_promoter_settlement_items')).rows[0];
     const preparer=randomUUID(),reviewer=randomUUID();
     for(const actor of [preparer,reviewer])await pool.query("insert into users(id,email,status) values($1,'operator@example.test','ACTIVE')",[actor]);
-    const svc=new AdClearanceService(db,{get:()=>JSON.stringify([preparer,reviewer,owner,f.publisher])} as any);
+    const svc=await clearanceFor([preparer,reviewer,owner,f.publisher]);
     await expect(svc.prepare(preparer,item.id,'audit-evidence')).rejects.toThrow('72-hour');
     await pool.query("update ads_promoter_settlement_items set hold_expires_at=now()-interval '1 second' where id=$1",[item.id]);
     await expect(svc.prepare(owner,item.id,'audit-evidence')).rejects.toThrow('beneficiaries');
     const draft=await svc.prepare(preparer,item.id,'audit-evidence');
-    await expect(svc.read(randomUUID(),item.id)).rejects.toThrow('operator access');
+    await expect(svc.read(randomUUID(),item.id)).rejects.toThrow('permission');
     expect((await svc.read(reviewer,item.id.toUpperCase())).review?.draftId).toBe(draft.draftId);
     await expect(svc.prepare(reviewer,item.id,'replacement')).rejects.toThrow('immutable');
     await expect(svc.approve(preparer.toUpperCase(),item.id,draft.draftId)).rejects.toThrow('Independent');
     await pool.query("update users set status='SUSPENDED' where id=$1",[preparer]);
-    await expect(svc.approve(reviewer,item.id,draft.draftId)).rejects.toThrow('Active settlement');
+    await expect(svc.approve(reviewer,item.id,draft.draftId)).rejects.toThrow('permission');
     await pool.query("update users set status='ACTIVE' where id=$1",[preparer]);
     const approvals = await Promise.allSettled(Array.from({length:4},()=>svc.approve(reviewer,item.id,draft.draftId)));
     expect(approvals.map(result => result.status)).toEqual(Array(4).fill('fulfilled'));
@@ -2512,11 +2521,40 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect((await pool.query('select clearance_status from ads_promoter_settlement_items')).rows[0].clearance_status).toBe('cleared');
     expect((await pool.query('select total_credited_usd_cents from ads_settlement_batches where id=$1',[item.batch_id])).rows[0].total_credited_usd_cents).toBe('5');
   });
+  test('clean earnings are released once after 72 hours; suspended, held or invalid ones wait for people with a reason',async()=>{
+    const f=await settlementFixture();const {event}=await f.add();await f.svc.settle(f.campaign.id,randomUUID(),new Date());
+    const item=(await pool.query('select * from ads_promoter_settlement_items')).rows[0],reviewer=randomUUID(),stranger=randomUUID();
+    for(const actor of [reviewer,stranger])await pool.query("insert into users(id,email,status) values($1,'reviewer@example.test','ACTIVE')",[actor]);
+    const svc=await clearanceFor([reviewer]),worker=new AdClearanceWorker(svc),again=()=>pool.query("update billing_provider_events set raw_payload=raw_payload||'{\"checkedAt\":\"2020-01-01T00:00:00Z\"}' where event_type='internal.ad.auto_check'");
+    const paid=async()=>(await pool.query('select balance_usd_cents from billing_wallets where user_id=$1',[f.publisher])).rows[0]?.balance_usd_cents??0;
+    await worker.tick();expect(await svc.dueForRelease()).toEqual([]);expect(await paid()).toBe(0);
+    await pool.query("update ads_promoter_settlement_items set hold_expires_at=now()-interval '1 second'");
+    await pool.query('update ads_promoters set is_suspended=true');await worker.tick();expect(await paid()).toBe(0);
+    expect((await svc.needsReview(reviewer)).items).toMatchObject([{itemId:item.id,reason:'promoter_suspended',earnedUsdCents:5,yours:false,rejection:null}]);
+    await expect(svc.needsReview(stranger)).rejects.toThrow('permission');
+    expect(await svc.dueForRelease()).toEqual([]);await again();expect(await svc.dueForRelease()).toEqual([item.id]);
+    await pool.query('update ads_promoters set is_suspended=false');await pool.query('update ads_interactions set is_valid=false where id=$1',[event.id]);
+    await worker.tick();expect(await paid()).toBe(0);expect((await svc.needsReview(reviewer)).items[0].reason).toBe('invalid_clicks');
+    await pool.query('update ads_interactions set is_valid=true where id=$1',[event.id]);await again();
+    const [site]=await db.insert(schema.adsPromoterWebsites).values({promoterId:f.promoter.id,url:'https://held.example.test',domain:'held.example.test',verificationToken:randomUUID(),verificationMethod:'dns_txt',verificationStatus:'verified',isSuspended:true}).returning();
+    await pool.query('update ads_placements set website_id=$1 where id=$2',[site.id,f.placement.id]);await worker.tick();expect(await paid()).toBe(0);expect((await svc.needsReview(reviewer)).items[0].reason).toBe('website_suspended');
+    await pool.query('update ads_promoter_websites set is_suspended=false');await again();
+    const results=await Promise.all(Array.from({length:4},()=>svc.releaseAutomatically(item.id)));expect(results.filter(r=>r==='cleared')).toHaveLength(1);await worker.tick();
+    expect(await paid()).toBe(5);expect((await svc.needsReview(reviewer)).items).toEqual([]);
+    expect(JSON.parse((await pool.query('select metadata from billing_transactions where id=$1',[item.billing_transaction_id])).rows[0].metadata).clearance).toMatchObject({preparedBy:'automatic',reviewedBy:'automatic',evidenceId:'automatic-fraud-checks'});
+  });
+  test('an earning people already started to review is left to them',async()=>{
+    const f=await settlementFixture();await f.add();await f.svc.settle(f.campaign.id,randomUUID(),new Date());
+    const item=(await pool.query('select * from ads_promoter_settlement_items')).rows[0],reviewer=randomUUID();await pool.query("insert into users(id,email,status) values($1,'r@example.test','ACTIVE')",[reviewer]);
+    await pool.query("update ads_promoter_settlement_items set hold_expires_at=now()-interval '1 second'");const svc=await clearanceFor([reviewer]);await svc.prepare(reviewer,item.id,'looking at it');
+    expect(await svc.dueForRelease()).toEqual([]);expect(await svc.releaseAutomatically(item.id)).toBe('skipped');expect((await pool.query('select count(*)::int n from billing_wallets where user_id=$1',[f.publisher])).rows[0].n).toBe(0);
+    await pool.query("update platform_user_role_grants set state='revoked'");await expect(svc.read(reviewer,item.id)).rejects.toThrow('permission');
+  });
   test('clearance receipt failure rolls publisher credit back and invalidated claims prevent release',async()=>{
     const f=await settlementFixture();const {event}=await f.add();await f.svc.settle(f.campaign.id,randomUUID(),new Date());
     const item=(await pool.query('select * from ads_promoter_settlement_items')).rows[0];
     const preparer=randomUUID(),reviewer=randomUUID();for(const actor of [preparer,reviewer])await pool.query("insert into users(id,email,status) values($1,'reviewer@example.test','ACTIVE')",[actor]);
-    const svc=new AdClearanceService(db,{get:()=>JSON.stringify([preparer,reviewer])} as any);
+    const svc=await clearanceFor([preparer,reviewer]);
     await pool.query("update ads_promoter_settlement_items set hold_expires_at=now()-interval '1 second' where id=$1",[item.id]);
     const draft=await svc.prepare(preparer,item.id,'verified-report');
     await pool.query('update ads_interactions set is_valid=false where id=$1',[event.id]);
@@ -2743,7 +2781,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect(rows).toHaveLength(1); expect(rows[0].amount_ngn_kobo).toBe(49000);
     expect(JSON.parse(rows[0].metadata).payoutQuote.quoteId).toBe(q.quoteId);
   });
-  test.each(['failed','reversed'])('quoted %s refund deducts only reviewed retained charges exactly once', async outcome => {
+  test.each(['failed','reversed','rejected','blocked','abandoned'])('a transfer Paystack confirms as %s returns the full amount exactly once', async outcome => {
     const bank = await reservableWithdrawal(), request = randomUUID(), ledger = withdrawalLedger();
     const q = await ledger.quote(owner, request, bank, 500);
     const reserved = await ledger.reserve(owner, request, bank, 500, q.quoteId);
@@ -2751,49 +2789,12 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await ledger.dispatchIntent(owner,reserved.reference,true);
     if (outcome === 'reversed') await ledger.complete(reserved.reference,{...proof,status:'success'});
     const before = await withdrawalWallet();
-    await expect(ledger.complete(reserved.reference,proof)).rejects.toThrow();
+    for (const wrong of [{amount:q.netKobo+1},{domain:'live'},{reference:'wd_'+'0'.repeat(40)},{recipient:{recipient_code:'RCP_other'}}]) await expect(ledger.complete(reserved.reference,{...proof,...wrong})).rejects.toThrow();
     expect(await withdrawalWallet()).toEqual(before);
-    await db.insert(schema.billingProviderEvents).values({provider:'paystack',reference:`internal.withdrawal.refund:${reserved.reference}`,eventType:'internal.withdrawal.refund',processed:true,
-      rawPayload:{version:2,reviewKind:'independent-authenticated-operators',reference:reserved.reference,domain:'test',currency:'NGN',transferCode:'TRF_quoted',outcome,quoteId:q.quoteId,providerEvidenceId:'synthetic-ledger-evidence',preparedBy:'reviewer-one',reviewedBy:'reviewer-two',retainedFeeKobo:1000,retainedStampDutyKobo:0}});
     await Promise.all(Array.from({length:4},()=>ledger.complete(reserved.reference,proof)));
-    expect(await withdrawalWallet()).toEqual({available:1490,locked:0});
+    expect(await withdrawalWallet()).toEqual({available:1500,locked:0});
     const receipt=(await pool.query('select metadata from billing_transactions')).rows[0];
-    expect(JSON.parse(receipt.metadata).refundReconciliation).toMatchObject({retainedKobo:1000,retainedUsdCents:10,refundUsdCents:490});
-  });
-
-  test('refund review requires two active granted identities and immutable provider-bound draft', async () => {
-    const bank=await reservableWithdrawal(), ledger=withdrawalLedger(), request=randomUUID();
-    const q=await ledger.quote(owner,request,bank,500);
-    const reserved=await ledger.reserve(owner,request,bank,500,q.quoteId);
-    await ledger.dispatchIntent(owner,reserved.reference,true);
-    const one=randomUUID(),two=randomUUID();
-    await pool.query("insert into users(id,email,status) values($1,'one@fixture.invalid','ACTIVE'),($2,'two@fixture.invalid','ACTIVE')",[one,two]);
-    const proof={reference:reserved.reference,amount:q.netKobo,currency:'NGN',domain:'test',recipient:{recipient_code:'RCP_fixture'},transfer_code:'TRF_review',status:'failed'};
-    const provider:any={paymentDomain:()=> 'test',verifyTransfer:jest.fn(async()=>proof)};
-    const service=new RefundReviewService(db,provider,{get:()=>JSON.stringify([one,two])} as any);
-    const input={providerEvidenceId:'synthetic-provider-balance-record',retainedFeeKobo:1000,retainedStampDutyKobo:0};
-    await expect(service.prepare(owner,reserved.reference,input)).rejects.toThrow('Finance operator');
-    expect(provider.verifyTransfer).not.toHaveBeenCalled();
-    await expect(service.prepare(one,reserved.reference,{...input,retainedFeeKobo:1001})).rejects.toThrow('Charges exceed');
-    const selfService=new RefundReviewService(db,provider,{get:()=>JSON.stringify([owner,one,two])} as any);
-    await expect(selfService.prepare(owner,reserved.reference,input)).rejects.toThrow('own withdrawals');
-    const draft=await service.prepare(one,reserved.reference,input);
-    await expect(service.prepare(one,reserved.reference,input)).rejects.toThrow('already prepared');
-    proof.status='success';
-    await expect(service.approve(two,reserved.reference,draft.draftId)).rejects.toThrow('failed or reversed');
-    proof.status='failed';
-    await expect(service.approve(one,reserved.reference,draft.draftId)).rejects.toThrow('Independent reviewer');
-    await expect(service.approve(two,reserved.reference,randomUUID())).rejects.toThrow('exact current');
-    await expect(ledger.complete(reserved.reference,proof)).rejects.toThrow();
-    await pool.query("update users set status='SUSPENDED' where id=$1",[one]);
-    await expect(service.approve(two,reserved.reference,draft.draftId)).rejects.toThrow('Active finance');
-    await pool.query("update users set status='ACTIVE' where id=$1",[one]);
-    await Promise.all(Array.from({length:3},()=>service.approve(two,reserved.reference,draft.draftId)));
-    await ledger.complete(reserved.reference,proof);
-    expect(await withdrawalWallet()).toEqual({available:1490,locked:0});
-    expect((await service.read(two,reserved.reference)).evidence).toMatchObject({preparedBy:one,reviewedBy:two});
-    const recovery=await new WithdrawalDispatchService(ledger,provider).recover(owner,reserved.reference);
-    expect(recovery).toMatchObject({status:'failed',refund:{grossUsdCents:500,refundUsdCents:490,retainedUsdCents:10,retainedKobo:1000}});
+    expect(JSON.parse(receipt.metadata).refundReconciliation).toMatchObject({retainedKobo:0,retainedUsdCents:0,refundUsdCents:500});
   });
 
   test('wrong quote confirmation and changed details cannot reserve funds', async () => {
@@ -3518,7 +3519,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
         "insert into users(id,email,status) values ($1,'prep104@example.test','ACTIVE'),($2,'rev104@example.test','ACTIVE')",
         [preparer, reviewer],
       );
-      const clearance = new AdClearanceService(db, { get: () => JSON.stringify([preparer, reviewer]) } as any);
+      const clearance = await clearanceFor([preparer, reviewer]);
 
       const click1 = await f.add(2);
       const click2 = await f.add(2);

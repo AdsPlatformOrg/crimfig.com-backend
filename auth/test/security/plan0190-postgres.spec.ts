@@ -261,7 +261,8 @@ run('PLAN-0190 click protection on PostgreSQL', () => {
     expect(await billed(s)).toBe(10);
     await cycle(c);
     const operators = [await user(), await user()];
-    const clearance = new AdClearanceService(db, { get: () => JSON.stringify(operators) } as any);
+    for (const id of operators) await pool.query("insert into platform_user_role_grants(user_id,role_key,scope,state,source) values($1,'super_admin','auth_finance','active','fixture')", [id]);
+    const clearance = new AdClearanceService(db);
     await pool.query("update ads_promoter_settlement_items set hold_expires_at=now()-interval '1 minute' where promoter_id=$1", [s.promoter.id]);
     const item = await one('select id from ads_promoter_settlement_items where promoter_id=$1 order by created_at limit 1', [s.promoter.id]);
     const draft = await clearance.prepare(operators[0], item.id, 'fixture');

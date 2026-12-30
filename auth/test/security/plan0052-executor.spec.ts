@@ -8,6 +8,8 @@ import { FINANCIAL_SECURITY_POLICY as policy } from '../../../shared/src/financi
 import { FinancialProof, proofMessage, WithdrawalBinding, withdrawalDigest } from '../../../shared/src/financial-security/authorization';
 import { IndependentWithdrawalExecutor } from '../../../shared/src/financial-security/executor';
 
+import { ProviderRefusedError } from '../../../shared/src/financial-security/paystack-adapter';
+
 describe('PLAN-0052 executor side-effect boundaries (test-only release policy)', () => {
   const now = 1_800_000_000_000;
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
@@ -27,8 +29,8 @@ describe('PLAN-0052 executor side-effect boundaries (test-only release policy)',
       lastAccountRecoveryAt: null, ownerDayUsdCents: 0, destinationDayUsdCents: 0, platformHourUsdCents: 0, platformDayUsdCents: 0, outstandingUsdCents: 0, hotFloatUsdCents: 50_000 }),
       reviewKeys: jest.fn().mockResolvedValue(keys), platformAdmins: jest.fn().mockResolvedValue(new Map([['reviewer', 'reviewer-person']])), consumedNonces: jest.fn().mockResolvedValue(new Set()),
       claim: jest.fn().mockResolvedValue(undefined), closeAttempt: jest.fn().mockResolvedValue(undefined), audit: jest.fn().mockResolvedValue(undefined) };
-    const store = { transaction: jest.fn(async work => work(tx)), recordSubmission: jest.fn().mockResolvedValue(undefined), recordUnknown: jest.fn().mockResolvedValue(undefined) };
-    const adapter = { submit: jest.fn().mockResolvedValue({ reference: binding.reference, digest: withdrawalDigest(binding), receipt: 'provider-receipt' }) };
+    const store = { transaction: jest.fn(async work => work(tx)), recordSubmission: jest.fn().mockResolvedValue(undefined), recordUnknown: jest.fn().mockResolvedValue(undefined), recordRefused: jest.fn().mockResolvedValue(undefined), recordLowBalance: jest.fn().mockResolvedValue(undefined) };
+    const adapter = { balanceKobo: jest.fn().mockResolvedValue(505_000), submit: jest.fn().mockResolvedValue({ reference: binding.reference, digest: withdrawalDigest(binding), receipt: 'provider-receipt' }) };
     const readiness = { independentlyVerified: jest.fn().mockResolvedValue(true) };
     return { tx, store, adapter, readiness, record, executor: new IndependentWithdrawalExecutor(store, adapter, readiness, keys, () => now) };
   }
@@ -84,6 +86,17 @@ describe('PLAN-0052 executor side-effect boundaries (test-only release policy)',
     const s = setup(); s.adapter.submit.mockRejectedValue(new Error('timeout'));
     expect(await s.executor.execute(binding.reference, payout, 1)).toMatchObject({ state: 'unknown' });
     expect(s.adapter.submit).toHaveBeenCalledTimes(1); expect(s.store.recordSubmission).not.toHaveBeenCalled(); expect(s.store.recordUnknown).toHaveBeenCalledTimes(1);
+  });
+  test('a balance that cannot cover the payout and its fee, or cannot be read, starts nothing', async () => {
+    const s = setup(); s.adapter.balanceKobo.mockResolvedValue(504_999);
+    expect(await s.executor.execute(binding.reference, payout, 1)).toMatchObject({ state: 'held', reason: 'low_balance' }); expect(s.store.recordLowBalance).toHaveBeenCalledTimes(1);
+    s.adapter.balanceKobo.mockRejectedValue(new Error('down')); expect(await s.executor.execute(binding.reference, payout, 1)).toMatchObject({ state: 'held', reason: 'provider_unavailable' });
+    expect(s.tx.claim).not.toHaveBeenCalled(); expect(s.adapter.submit).not.toHaveBeenCalled();
+  });
+  test('a clear refusal is recorded as refused, never as sent', async () => {
+    const s = setup(); s.adapter.submit.mockRejectedValue(new ProviderRefusedError('no'));
+    expect(await s.executor.execute(binding.reference, payout, 1)).toMatchObject({ state: 'unknown', reason: 'provider_refused' });
+    expect(s.store.recordRefused).toHaveBeenCalledTimes(1); expect(s.store.recordUnknown).not.toHaveBeenCalled(); expect(s.adapter.submit).toHaveBeenCalledTimes(1);
   });
   test('unbound receipt cannot become submitted', async () => {
     const s = setup(); s.adapter.submit.mockResolvedValue({ reference: 'other', digest: withdrawalDigest(binding), receipt: 'receipt' });
