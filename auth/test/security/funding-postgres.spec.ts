@@ -570,7 +570,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       await f.addDeal(direct.id);
       const ad = await f.visit(direct);
       expect(ad.impToken).toMatch(/^direct_/);
-      await f.delivery.logInteraction({ impToken: ad.impToken, type: 'impression', clientIp: '203.0.113.9' } as any);
+      await f.delivery.logInteraction({ impToken: ad.impToken, type: 'impression', clientIp: '203.0.113.9', userAgent: browser } as any);
       expect(await f.service.checkSlotInstallation(f.promoter.id, direct.id)).toMatchObject({ isInstalled: true, installationStatus: 'verified', lifecycleStatus: 'active' });
       expect((await pool.query('select count(*)::int n from ads_serves')).rows[0].n).toBe(0);
     } finally { process.env = prior; }
@@ -602,7 +602,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
 
       const sponsor = await f.visit(slot);
       expect(sponsor).toMatchObject({ isHouseAd: false, imageUrl: 'https://cdn.example.test/sponsor.webp' });
-      await f.delivery.logInteraction({ impToken: sponsor.impToken, type: 'impression', clientIp: '203.0.113.9' } as any);
+      await f.delivery.logInteraction({ impToken: sponsor.impToken, type: 'impression', clientIp: '203.0.113.9', userAgent: browser } as any);
       expect((await f.service.getDirectCampaigns(f.promoter.id, f.website.id))[0]).toMatchObject({ deliveredImpressions: 1 });
       await f.service.updateSlot(f.promoter.id, slot.id, { slotDeliveryPreference: 'full' });
       expect(await f.visit(slot)).toMatchObject({ isHouseAd: true });
@@ -792,7 +792,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
 
       // Views count in a chosen slot and are refused for one that was not chosen, even with a valid signature.
       const event = (slotId: string) => ({ impToken: new ImpressionTokenService().generateDirectToken({ servedId: randomUUID(), placementId: slotId,
-        campaignId: deal.id, creativeId: mediaAssetId!, promoterId: f.promoter.id, ipHash: new ImpressionTokenService().hashIp('203.0.113.9') }), type: 'impression', clientIp: '203.0.113.9' }) as any;
+        campaignId: deal.id, creativeId: mediaAssetId!, promoterId: f.promoter.id, ipHash: new ImpressionTokenService().hashIp('203.0.113.9') }), type: 'impression', clientIp: '203.0.113.9', userAgent: browser }) as any;
       await f.delivery.logInteraction(event(b.id));
       await f.delivery.logInteraction(event(c.id)).catch(() => undefined);
       expect((await pool.query('select slot_id from adstation_ad_events where direct_campaign_id=$1', [deal.id])).rows).toEqual([{ slot_id: b.id }]);
@@ -847,6 +847,134 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       expect(await f.views(5)).toEqual({ Fits: 5 });
     } finally { process.env = prior; }
   }, 60000);
+
+  const browser = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36';
+  const settle = () => new Promise(done => setTimeout(done, 350)); // Clicks under 300 ms are not counted.
+
+  test('PLAN0218 one sponsor deal from start to end moves no money', async () => {
+    const prior = { ...process.env }; Object.assign(process.env, plan0182Env);
+    try {
+      const f = await plan0182Site();
+      const slot = await f.addSlot('walk', { slotType: 'network' });
+      const [asset] = await db.insert(schema.adsMediaAssets).values({ ownerId: owner, storageKey: 'plan0218-' + randomUUID(),
+        cdnUrl: 'https://cdn.example.test/bakery.webp', mimeType: 'image/webp', width: 300, height: 250, bytes: 2000,
+        sha256: 'b'.repeat(64), status: 'ready' }).returning();
+      const dto: any = { websiteId: f.website.id, slotIds: [slot.id], clientName: 'Bakery', campaignTitle: 'Bread',
+        destinationUrl: 'https://bakery.example.test/', mediaAssetId: asset.id };
+      await f.service.acceptDirectTerms(f.promoter.id, '1.0.0');
+      await expect(f.service.createDirectCampaign(f.promoter.id, dto)).rejects.toThrow('Turn on AdStation');
+      await f.service.updateSlot(f.promoter.id, slot.id, { adstationEnabled: true });
+      expect(await f.visit(slot)).toMatchObject({ isHouseAd: true });
+      const deal = await f.service.createDirectCampaign(f.promoter.id, dto);
+      const ad = await f.visit(slot);
+      const event = (type: string, extra = {}) => f.delivery.logInteraction({ impToken: ad.impToken, type, clientIp: '203.0.113.9', userAgent: browser, ...extra } as any);
+      await event('impression'); await event('impression');
+      await event('viewable_impression', { visibleRatio: 0.2, durationSeconds: 1 });
+      await event('viewable_impression', { visibleRatio: 0.8, durationSeconds: 1.2 });
+      await settle();
+      for (let i = 0; i < 2; i++) expect(await f.delivery.handleClick(ad.impToken, '203.0.113.9', browser)).toBe('https://bakery.example.test/');
+      expect((await f.service.websiteAnalytics(f.promoter.id, f.website.id, new Date(Date.now() - 60000), new Date(Date.now() + 60000))).rows)
+        .toMatchObject([{ source: 'direct', dealId: deal.id, views: 1, clicks: 1 }]);
+      await f.service.updateDirectCampaign(f.promoter.id, deal.id, { ...dto, status: 'paused', mediaAssetId: undefined });
+      expect(await f.visit(slot)).toMatchObject({ isHouseAd: true });
+      await f.service.updateDirectCampaign(f.promoter.id, deal.id, { ...dto, status: 'active' });
+      expect((await f.visit(slot)).impToken).toMatch(/^direct_/);
+      await f.service.updateDirectCampaign(f.promoter.id, deal.id, { ...dto, status: 'archived' });
+      expect(await f.visit(slot)).toMatchObject({ isHouseAd: true });
+      for (const table of ['billing_transactions', 'ads_promoter_settlement_items', 'ads_settlement_claims'])
+        expect((await pool.query('select count(*)::int n from ' + table)).rows[0].n).toBe(0);
+    } finally { process.env = prior; }
+  }, 60000);
+
+  test('PLAN0218 robot, too-fast and repeated sponsor clicks open the link but are not counted', async () => {
+    const prior = { ...process.env }; Object.assign(process.env, plan0182Env);
+    try {
+      const f = await plan0182Site();
+      const slot = await f.addSlot('shared', { slotType: 'hybrid' });
+      const deal = await f.addDeal(slot.id);
+      const counted = async () => (await pool.query('select delivered_impressions::int views, delivered_clicks::int clicks from adstation_direct_campaigns where id=$1', [deal.id])).rows[0];
+      const click = async (ip: string, agent: string | undefined, wait = true) => {
+        const ad = await f.visit(slot);
+        if (wait) await settle();
+        expect(await f.delivery.handleClick(ad.impToken, ip, agent)).toBe('https://sponsor.example.test/');
+      };
+      const robotAd = await f.visit(slot);
+      await f.delivery.logInteraction({ impToken: robotAd.impToken, type: 'impression', clientIp: '203.0.113.9', userAgent: 'Googlebot/2.1' } as any);
+      await click('203.0.113.9', 'Googlebot/2.1');
+      await click('203.0.113.9', undefined);
+      await click('203.0.113.9', browser, false);
+      expect(await counted()).toEqual({ views: 0, clicks: 0 });
+      const ads = [await f.visit(slot), await f.visit(slot), await f.visit(slot)];
+      await settle();
+      await Promise.all(ads.map(ad => f.delivery.handleClick(ad.impToken, '203.0.113.9', browser)));
+      expect(await counted()).toEqual({ views: 0, clicks: 1 });
+      await click('198.51.100.7', browser);
+      expect(await counted()).toEqual({ views: 0, clicks: 2 });
+      for (const expected of [3, 4, 4]) { // The first visitor reaches three an hour, then stops counting.
+        await pool.query("update adstation_ad_events set created_at=created_at - interval '1 minute'");
+        await click('203.0.113.9', browser);
+        expect((await counted()).clicks).toBe(expected);
+      }
+      for (let view = 0; view < 27; view++) { // Views stop counting at 25 an hour.
+        const ad = await f.visit(slot);
+        await f.delivery.logInteraction({ impToken: ad.impToken, type: 'impression', clientIp: '203.0.113.9', userAgent: browser } as any);
+      }
+      expect((await counted()).views).toBe(25);
+    } finally { process.env = prior; }
+  }, 60000);
+
+  test('PLAN0218 an ad that just stopped still opens uncounted, unless staff removed or blocked it', async () => {
+    const prior = { ...process.env }; Object.assign(process.env, plan0182Env);
+    try {
+      const f = await plan0182Site();
+      const slot = await f.addSlot('shared', { slotType: 'hybrid' });
+      const deal = await f.addDeal(slot.id);
+      const ad = await f.visit(slot);
+      await settle();
+      const go = () => f.delivery.handleClick(ad.impToken, '203.0.113.9', browser);
+      for (const change of ["status='paused'", "status='active', starts_at=now()-interval '2 days', ends_at=now()-interval '1 minute'"]) {
+        await pool.query('update adstation_direct_campaigns set ' + change + ' where id=$1', [deal.id]);
+        expect(await go()).toBe('https://sponsor.example.test/');
+      }
+      expect((await pool.query('select count(*)::int n from adstation_ad_events')).rows[0].n).toBe(0);
+      await pool.query('update adstation_direct_campaigns set ends_at=null where id=$1', [deal.id]);
+      for (const [table, column, blocked, open] of [['adstation_slots', 'manual_review_status', "'rejected'", "'not_submitted'"],
+        ['adstation_slots', 'lifecycle_status', "'suspended'", "'active'"], ['ads_promoter_websites', 'is_suspended', 'true', 'false']]) {
+        await pool.query(`update ${table} set ${column}=${blocked}`);
+        await expect(go()).rejects.toThrow('unavailable');
+        await pool.query(`update ${table} set ${column}=${open}`);
+      }
+      await expect(f.service.removeDirectCampaign(deal.id, randomUUID(), ' ')).rejects.toThrow('reason');
+      expect(await f.service.removeDirectCampaign(deal.id, owner, 'Misleading link')).toMatchObject({ status: 'archived' });
+      expect((await pool.query("select reason from ads_supply_state_history where entity_id=$1", [deal.id])).rows).toEqual([{ reason: 'Misleading link' }]);
+      await expect(go()).rejects.toThrow('unavailable');
+      expect(await f.visit(slot)).toMatchObject({ isHouseAd: true });
+    } finally { process.env = prior; }
+  }, 60000);
+
+  test('PLAN0218 finished deals do not stop AdStation being turned off, but running and scheduled ones do', async () => {
+    const f = await plan0182Site();
+    const slot = await f.addSlot('shared', { slotType: 'hybrid' });
+    const deal = await f.addDeal(slot.id);
+    const set = (change: string) => pool.query('update adstation_direct_campaigns set ' + change + ' where id=$1', [deal.id]);
+    const off = () => f.service.updateSlot(f.promoter.id, slot.id, { adstationEnabled: false });
+    await expect(off()).rejects.toThrow('Pause or move');
+    await set("starts_at=now()+interval '1 day', ends_at=now()+interval '2 days'");
+    await expect(off()).rejects.toThrow('Pause or move');
+    await set("starts_at=now()-interval '2 days', ends_at=now()-interval '1 minute'");
+    expect(await off()).toMatchObject({ slotType: 'network' });
+    await f.service.updateSlot(f.promoter.id, slot.id, { adstationEnabled: true });
+    await set('ends_at=null, target_impressions=5, delivered_impressions=5');
+    expect(await off()).toMatchObject({ slotType: 'network' });
+  });
+
+  test('PLAN0218 reading website health changes nothing', async () => {
+    const f = await plan0182Site({ createdAt: new Date(Date.now() - 72 * 3600000) });
+    const read = async () => (await pool.query('select * from ads_promoter_websites where id=$1', [f.website.id])).rows[0];
+    const before = await read();
+    expect(await f.service.checkConsiderationSlotHealth(f.website.id, f.promoter.id)).toEqual({ status: 'healthy' });
+    expect(await read()).toEqual(before);
+  });
 
   test('PLAN0182 migration keeps existing hybrid slots on Network ads until the owner opts in', async () => {
     const f = await plan0182Site();

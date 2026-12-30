@@ -1,5 +1,6 @@
 import { createHmac } from 'crypto';
 import { ImpressionTokenService } from '../../../api/ads-api/src/modules/delivery/impression-token.service';
+import { FraudRulesService } from '../../../api/ads-api/src/modules/verification/fraud-rules.service';
 import { DeliveryService } from '../../../api/ads-api/src/modules/delivery/delivery.service';
 
 const key = 'test-only-impression-key-32-characters-minimum';
@@ -52,20 +53,24 @@ test('Direct impressions and redirect clicks use separate stable keys and bypass
   const service = new ImpressionTokenService();
   const token = service.generateDirectToken(payload);
   const recordDirectEvent = jest.fn().mockResolvedValue({ status: 'recorded' });
-  const deal = { id, websiteId: id, destinationUrl: 'https://sponsor.example.test/landing?source=ad' };
+  const deal = { id, websiteId: id, mediaAssetId: id, status: 'active', endsAt: null, destinationUrl: 'https://sponsor.example.test/landing?source=ad' };
+  const slot = { id, slotType: 'hybrid', isActive: true, lifecycleStatus: 'active', retiredAt: null, manualReviewStatus: 'not_submitted' };
+  const website = { isActive: true, isSuspended: false, verificationStatus: 'verified', policyStatus: 'approved', verificationExpiresAt: new Date(Date.now() + 86400000) };
+  const userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36';
   const query: any = {
     from: () => query, innerJoin: () => query, where: () => query,
-    limit: async () => [{ adstation_direct_campaigns: deal }],
+    limit: async () => [{ deal, slot, website, runsHere: true }],
   };
   const db = { select: jest.fn(() => query), insert: jest.fn() };
-  const delivery = new DeliveryService(db as any, service, {} as any, {} as any,
+  const delivery = new DeliveryService(db as any, service, {} as any, new FraudRulesService(),
     undefined, undefined, { recordDirectEvent } as any);
-  await delivery.logInteraction({ impToken: token, type: 'impression', eventId: id });
-  await delivery.logInteraction({ impToken: token, type: 'impression' });
-  await delivery.logInteraction({ impToken: token, type: 'click' });
-  await delivery.logInteraction({ impToken: token, type: 'viewable_impression', visibleRatio: 0.49, durationSeconds: 1 });
-  await delivery.logInteraction({ impToken: token, type: 'viewable_impression', visibleRatio: 0.5, durationSeconds: 1 });
-  await expect(delivery.handleClick(token)).resolves.toBe(deal.destinationUrl);
+  await delivery.logInteraction({ impToken: token, userAgent, type: 'impression', eventId: id });
+  await delivery.logInteraction({ impToken: token, userAgent, type: 'impression' });
+  await delivery.logInteraction({ impToken: token, userAgent, type: 'click' });
+  await delivery.logInteraction({ impToken: token, userAgent, type: 'viewable_impression', visibleRatio: 0.49, durationSeconds: 1 });
+  await delivery.logInteraction({ impToken: token, userAgent, type: 'viewable_impression', visibleRatio: 0.5, durationSeconds: 1 });
+  await new Promise(done => setTimeout(done, 350)); // Clicks under 300 ms are not counted.
+  await expect(delivery.handleClick(token, undefined, userAgent)).resolves.toBe(deal.destinationUrl);
   expect(recordDirectEvent.mock.calls.map(([event]) => event.idempotencyKey)).toEqual([
     `direct:${id}:impression`, `direct:${id}:impression`, `direct:${id}:viewable_impression`, `direct:${id}:click`,
   ]);
