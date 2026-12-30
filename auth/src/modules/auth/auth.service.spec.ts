@@ -54,7 +54,7 @@ describe('AuthService', () => {
     };
 
     mockEmailService = {
-      sendVerificationEmail: jest.fn().mockResolvedValue(undefined),
+      sendVerificationEmail: jest.fn().mockResolvedValue(true),
       sendPasswordResetEmail: jest.fn().mockResolvedValue(undefined),
     };
 

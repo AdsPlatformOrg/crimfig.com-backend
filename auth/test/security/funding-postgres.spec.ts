@@ -143,7 +143,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
   beforeEach(async () => {
     await pool.query('truncate ads_settlement_batches,billing_provider_events,billing_saved_cards,billing_transactions,billing_wallets,billing_exchange_rates,refresh_tokens,ads_campaign_escrows,ads_campaigns,users,apps cascade');
     owner=randomUUID();rateId=randomUUID();
-    await pool.query('insert into users(id,email,status) values($1,$2,$3)',[owner,'owner@example.test','ACTIVE']);
+    await pool.query('insert into users(id,email,status,is_email_verified) values($1,$2,$3,true)',[owner,'owner@example.test','ACTIVE']);
     await pool.query("insert into billing_exchange_rates(id,usd_to_ngn,source) values($1,100,'exchangerate_api')",[rateId]);
   });
   afterAll(async () => { await pool?.end(); });
@@ -1240,7 +1240,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       expect((await pool.query('select count(*)::int count from refresh_tokens')).rows[0].count).toBe(0);
       const fullCode = await replicas[0].generateAuthCode(owner, { ...request, scope: 'openid profile email' });
       const full = await replicas[1].exchangeCodeForTokens(fullCode, request.client_id, request.redirect_uri, verifier);
-      expect(await replicas[0].getUserInfo('Bearer ' + full.accessToken)).toEqual({ sub: owner, email: 'owner@example.test', email_verified: false, locale: 'en' });
+      expect(await replicas[0].getUserInfo('Bearer ' + full.accessToken)).toEqual({ sub: owner, email: 'owner@example.test', email_verified: true, locale: 'en' });
       await pool.query("update users set status='SUSPENDED' where id=$1", [owner]);
       await expect(replicas[0].getUserInfo('Bearer ' + full.accessToken)).rejects.toThrow('Account');
       await pool.query("update users set status='ACTIVE' where id=$1", [owner]);
