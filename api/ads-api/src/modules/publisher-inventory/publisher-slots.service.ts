@@ -88,7 +88,7 @@ export function buildSlotEmbed(slot: typeof adstationSlots.$inferSelect, website
   ).replace(/\/$/, '');
 
   const slotSnippet = [
-    `<!-- CrimFig Ad Slot: ${slot.name} (${slot.slotTagId}) -->`,
+    `<!-- CrimFig Ad Slot: ${slot.slotTagId} -->`,
     `<!-- If you have a visitor consent choice, supply it before loading the SDK. The default is unknown. -->`,
     `<ins class="crimfig-pub-slot"`,
     `     style="display:block;min-height:0;"`,

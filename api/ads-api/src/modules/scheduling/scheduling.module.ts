@@ -8,6 +8,7 @@ import { AdsCronSchedulerService } from './ads-cron-scheduler.service';
 import { SchedulingMonitorController } from './scheduling-monitor.controller';
 import { WithdrawalChecksSchedule } from './withdrawal-checks.schedule';
 import { ApprovalComputersSchedule } from './approval-computers.schedule';
+import { InstalledSlotsSchedule } from './installed-slots.schedule';
 import { CpcProcessingJob } from './jobs/cpc-processing.job';
 import { TrafficQualityJob } from './jobs/traffic-quality.job';
 import { RollingFraudAuditJob } from './jobs/rolling-fraud-audit.job';
@@ -32,6 +33,7 @@ import { AdvertiserMilestonesModule } from '../advertiser-milestones/advertiser-
     AdsCronSchedulerService,
     WithdrawalChecksSchedule,
     ApprovalComputersSchedule,
+    InstalledSlotsSchedule,
   ],
   exports: [
     CronJobRegistry,

@@ -2,6 +2,13 @@
 
 Prior historical entries up to 2026-11-03 are archived in `backend/SERIAL_LOGS_ARCHIVE_20261103.md`.
 
+## 2026-12-30 - PLAN-0216 Ad slots confirm themselves
+
+- Every 5 minutes, `InstalledSlotsSchedule` confirms up to 100 slots that showed an ad in the last 24 hours, so an owner no longer has to press Check installation. Confirming a slot on an approved website lets it earn from its next paid ad. Earlier views stay free.
+- Blocked, suspicious, shadow or wrong-website views do not count. Paused, suspended, stopped, declined, unverified or removed slots, websites and owners are never turned on.
+- The slot name is no longer placed in the code we give out, because `-->` in a name broke it.
+- No migration. PostgreSQL 17 tests: `node scripts/plan0190-postgres-test.cjs --plan0216` (8 of 8).
+
 ## 2026-11-25 - PLAN-0155 Live Rewards — Accounting, Delivery and Verification Gaps
 
 Implemented full `PLAN-0155` remediation under JED's `2026-11-25` approvals (single `super_admin` reserve transfers, `$cfig_conversion_reserve` inclusion, full P0+P1 scope):
