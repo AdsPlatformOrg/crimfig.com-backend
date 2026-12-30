@@ -1148,7 +1148,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect((await pool.query('select consent_given from ads_reels_consents')).rows).toEqual([{ consent_given: 1 }]);
     const profile = await service.getOrCreatePromoter(owner);
     expect(profile.id).toBe(results[0].id);
-    expect(profile.displayName).toBe('CrimFig Promoter');
+    expect(profile.displayName).toBe('CrimFig Publisher');
   });
   test('PLAN0150 Direct event claims and counters roll back together and concurrent replays count once', async () => {
     const promoter = await new PromotersService(db).getOrCreatePromoter(owner, 'WEBSITE');

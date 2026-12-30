@@ -1,9 +1,11 @@
 import { MutationDto } from '../campaigns/campaigns.controller';
-import { IsUUID } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsUUID, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
 import { AdsRoles } from '../security/ads-staff-grants';
 import { Controller, Get, Post, Body, Param, Req, UseGuards, ParseUUIDPipe, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { ModerationService } from './moderation.service';
+import { SubmissionReviewService } from './submission-review.service';
 import { IsIn, IsOptional, IsString, IsBoolean, MaxLength } from 'class-validator';
 import { documentAdsController } from '../../contracts/ads-contract';
 
@@ -27,6 +29,22 @@ export class ReviewDecisionDto extends MutationDto {
   @IsOptional()
   @IsString()
   internalNote?: string;
+}
+
+export class ReviewReasonDto {
+  @IsOptional() @IsString() @MaxLength(50) reasonCode?: string;
+  @IsOptional() @IsString() @MaxLength(2000) advertiserNote?: string;
+}
+
+export class RejectedAdDto extends ReviewReasonDto {
+  @IsUUID() id: string;
+}
+
+export class SubmissionReviewDto extends MutationDto {
+  @IsUUID() submissionId: string;
+  @IsArray() @ArrayMaxSize(1000) @IsUUID(undefined, { each: true }) approvedAdIds: string[];
+  @IsArray() @ArrayMaxSize(1000) @ValidateNested({ each: true }) @Type(() => RejectedAdDto) rejectedAds: RejectedAdDto[];
+  @IsOptional() @ValidateNested() @Type(() => ReviewReasonDto) rejectCampaign?: ReviewReasonDto;
 }
 
 export class StopAdDto extends MutationDto {
@@ -63,7 +81,7 @@ export class SuspendPromoterDto {
 @AdsRoles('ads_admin', 'ads_reviewer', 'ads_manager', 'ads_support', 'super_admin')
 @Controller('admin/ads/moderation')
 export class ModerationController {
-  constructor(private readonly moderationService: ModerationService) {}
+  constructor(private readonly moderationService: ModerationService, private readonly submissionReviews: SubmissionReviewService) {}
 
   @Get('items/:targetType/:id/claim')
   async getClaim(@Param('targetType') type:string,@Param('id',new ParseUUIDPipe()) id:string,@Query('stage') stage?:string){return {status:'success',data:await this.moderationService.getClaim(type,id,stage)};}
@@ -93,6 +111,25 @@ export class ModerationController {
     const stage = req.query?.stage as 'reviewer' | 'manager' | undefined;
     const queue = await this.moderationService.getQueue(stage, req.query?.page === undefined ? 1 : Number(req.query.page));
     return { status: 'success', data: queue };
+  }
+
+  @Get('submissions')
+  @ApiOperation({ summary: 'Submissions waiting for review, oldest first' })
+  async listSubmissions(@Req() req: any, @Query('page') page?: string) {
+    return { status: 'success', data: await this.submissionReviews.list(req.user.sub, page === undefined ? 1 : Number(page)) };
+  }
+
+  @Get('submissions/:submissionId')
+  @ApiOperation({ summary: 'One submission with every ad that is waiting' })
+  async submissionReview(@Param('submissionId', new ParseUUIDPipe()) submissionId: string, @Req() req: any) {
+    return { status: 'success', data: await this.submissionReviews.detail(submissionId, req.user.sub) };
+  }
+
+  @AdsRoles('ads_reviewer', 'ads_manager', 'ads_admin', 'super_admin')
+  @Post('campaigns/:id/review')
+  @ApiOperation({ summary: 'Decide every waiting item of one submission at once. Saves everything or nothing' })
+  async reviewSubmission(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: SubmissionReviewDto, @Req() req: any) {
+    return { status: 'success', data: await this.submissionReviews.review(id, req.user.sub, dto) };
   }
 
   @Get('items/:targetType/:id')

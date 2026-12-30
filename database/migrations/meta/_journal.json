@@ -498,6 +498,20 @@
       "when": 1798560000000,
       "tag": "0076_paid_ads_switch",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1798570800000,
+      "tag": "0079_campaign_category_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1798574400000,
+      "tag": "0080_sign_in_email_codes",
+      "breakpoints": true
     }
   ]
 }
