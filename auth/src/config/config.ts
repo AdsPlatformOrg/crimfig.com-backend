@@ -46,7 +46,6 @@ export const config = {
   },
 
   SECURITY: {
-    EMAIL_VERIFICATION_EXPIRES_IN: process.env.EMAIL_VERIFICATION_EXPIRES_IN ?? '5m',
     PASSWORD_RESET_EXPIRES_IN: process.env.PASSWORD_RESET_EXPIRES_IN ?? '15m',
     ORG_INVITE_EXPIRES_IN: process.env.ORG_INVITE_EXPIRES_IN ?? '7d',
     COOKIE_DOMAIN: process.env.COOKIE_DOMAIN || undefined,
