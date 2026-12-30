@@ -201,6 +201,7 @@ try {
     ...(process.argv.includes('--website-policy') ? ['--testNamePattern','PLAN0079 owner-scoped|PLAN0080 website policy','--json','--outputFile=../docs/reviews/plan-0080/backend-integration-results.json'] : []),
     ...(process.argv.includes('--provider-only') ? ['--testNamePattern', 'real Paystack TEST'] : []),
     ...(process.argv.includes('--transfer-only') ? ['--testNamePattern', 'real Paystack TEST transfer'] : []),
+    ...(process.argv.includes('--subscriptions') ? ['--testNamePattern', 'subscription|recurring charge|renewal|not for sale'] : []),
     ...(process.argv.includes('--oauth') ? ['--testNamePattern', 'real Redis OAuth'] : [])], {
     cwd: root, windowsHide: true, stdio: 'inherit',
     env: { ...process.env, PLAN0009_PG_URL: `postgresql://plan0009test:${password}@127.0.0.1:${postgresPort}/plan0009_test`,

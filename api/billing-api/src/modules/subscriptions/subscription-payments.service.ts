@@ -8,7 +8,7 @@ import { billingSubscriptions as subscriptions, billingTransactions as transacti
 import { DATABASE_TOKEN } from '../database/database.module';
 import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
 import { PaystackService } from '../providers/paystack.service';
-import { matchesSubscriptionPayment, subscriptionEntitled, subscriptionPeriodEnd, subscriptionPrice } from './subscription-contract';
+import { matchesSubscriptionPayment, subscriptionEntitled, subscriptionForSale, subscriptionPeriodEnd, subscriptionPrice } from './subscription-contract';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 @Injectable()
@@ -59,6 +59,8 @@ export class SubscriptionPaymentsService {
       return this.view(row);
     };
     if (prior) return sameRequest(prior);
+    // Payments already started stay recoverable above. Nothing new is recorded or sent to the provider.
+    if (!subscriptionForSale(price.appSlug, price.planId)) throw new ConflictException('This plan is not for sale yet. You have not been charged.');
     const quote = await this.fx.getUsdToNgnRate();
     const conversion = await this.fx.convertUsdCentsToNgn(price.cents, quote);
     if (!quote.rateId || !Number.isSafeInteger(conversion.ngnKobo) || conversion.ngnKobo <= 0 || conversion.ngnKobo > 2147483647) {
