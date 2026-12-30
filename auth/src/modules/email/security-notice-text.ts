@@ -1,12 +1,15 @@
 import type { SecurityEmailKind } from '@crimfig/database/schema';
 
+/** The confirmation email has its own layout and link, so it is not a notice. */
+export type NoticeKind = Exclude<SecurityEmailKind, 'confirm_email'>;
+
 const NOT_YOU = 'If this was not you, change your password and contact support right away.';
 const usd = (cents: unknown) => `$${(Number(cents) / 100).toFixed(2)}`;
 const CHECK_ADMINS = 'If you did not expect this, check the administrator list right away.';
 const areas: Record<string, string> = { ads: 'Ads', auth: 'Accounts', billing: 'Billing', auth_finance: 'Withdrawal approvals' };
 const wait = 'Withdrawals wait 48 hours after this change.';
 /** Account owners never see why staff made a decision. Admin emails never name the account owner. */
-export function securityNoticeText(kind: SecurityEmailKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string; link?: { label: string; path: string } } {
+export function securityNoticeText(kind: NoticeKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string; link?: { label: string; path: string } } {
   const amount = usd(detail.amountUsdCents), bank = `${detail.bankName}, account ending ${detail.bankEnding}`;
   const reason = detail.reason ? ` Reason: ${String(detail.reason).replace(/[.\s]*$/, '')}.` : '';
   const campaign = `/campaigns/${detail.campaignId}`, website = `/publisher/websites/${detail.websiteId}`;

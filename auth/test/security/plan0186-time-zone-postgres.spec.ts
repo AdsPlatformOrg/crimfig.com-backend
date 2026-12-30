@@ -51,7 +51,7 @@ run('PLAN-0186 account time zone on real PostgreSQL', () => {
     db = drizzle(pool, { schema });
     await pool.query(`create schema ${space}`);
     const literal = (value: any) => typeof value === 'string' ? `'${value}'` : String(value);
-    for (const table of [schema.users, schema.individualProfiles] as any[]) {
+    for (const table of [schema.users, schema.individualProfiles, schema.securityEmails] as any[]) {
       const { name, columns } = getTableConfig(table);
       for (const column of columns as any[]) if (column.enum) {
         await pool.query(`create type "${column.enum.enumName}" as enum (${column.enum.enumValues.map(literal).join(',')})`);

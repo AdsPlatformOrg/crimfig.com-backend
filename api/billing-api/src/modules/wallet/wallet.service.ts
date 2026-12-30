@@ -1,4 +1,4 @@
-import { Injectable, Inject, NotFoundException, BadRequestException, UnauthorizedException, Logger, ConflictException, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException, BadRequestException, UnauthorizedException, ForbiddenException, Logger, ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
@@ -111,6 +111,9 @@ export class WalletService {
     const binding = { amountUsdCents: usdCents, saveCard: params.saveCard === true, callbackUrl: callback.href, expectedEmail, domain: this.paystackService.paymentDomain() };
     const existing = await this.readFundingRequest(params.userId, params.requestId);
     if (existing) return this.fundingRequestView(existing, binding);
+    // Only new deposits need a confirmed email. Payments already started can still be found and finished.
+    const [account] = await this.db.select({ confirmed: schema.users.isEmailVerified }).from(schema.users).where(eq(schema.users.id, params.userId)).limit(1);
+    if (account?.confirmed !== true) throw new ForbiddenException({ statusCode: 403, code: 'EMAIL_NOT_CONFIRMED', message: 'Confirm your email before you add money.', fundingOutcome: 'not_started' });
     try{this.paystackService.assertFundingConfiguration();}catch(error){
       const data=error instanceof ServiceUnavailableException?error.getResponse():null;
       const code=data&&typeof data==='object'&&'code' in data?String(data.code):'FUNDING_GATEWAY_NOT_READY';
