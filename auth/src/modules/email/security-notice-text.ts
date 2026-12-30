@@ -41,6 +41,17 @@ export function securityNoticeText(kind: SecurityEmailKind, detail: Record<strin
     case 'approval_needed': return { subject: 'A withdrawal needs your approval', body: `A request to withdraw ${amount} is waiting. Open Withdrawals in the Billing administration console.` };
     case 'approval_reminder': return { subject: 'Withdrawals are still waiting', body: `${detail.count} withdrawal request${detail.count === 1 ? ' has' : 's have'} waited more than 24 hours. Open Withdrawals in the Billing administration console.` };
     case 'withdrawal_checks_stopped': return { subject: 'Withdrawal safety checks have stopped', body: 'The withdrawal safety checks have not reported for over 10 minutes. No withdrawal is sent until they work again. Check the financial worker service.' };
+    case 'review_requested': {
+      const ads = Number(detail.newAds) || 0, link = { label: 'Open the review', path: `/admin/moderation?submission=${detail.submissionId}` };
+      return ads ? { subject: ads === 1 ? 'A new ad is waiting for review' : 'New ads are waiting for review', body: `${ads} new ${ads === 1 ? 'ad' : 'ads'} in the running campaign "${detail.title}" ${ads === 1 ? 'is' : 'are'} waiting for review.`, link }
+        : { subject: 'A campaign is waiting for review', body: `The campaign "${detail.title}" was submitted and is waiting for review.`, link };
+    }
+    case 'new_ads_reviewed': {
+      const approved = Number(detail.approvedAds) || 0, refused = Number(detail.rejectedAds) || 0, count = (n: number) => `${n} new ${n === 1 ? 'ad was' : 'ads were'}`;
+      return { subject: approved ? (refused ? 'We reviewed your new ads' : approved === 1 ? 'Your new ad was approved' : 'Your new ads were approved') : refused === 1 ? 'Your new ad was not approved' : 'Your new ads were not approved',
+        body: [`Campaign: "${detail.title}".`, approved && `${count(approved)} approved and can show while the campaign is on.`, refused && `${count(refused)} not approved. Open the campaign to see why.`].filter(Boolean).join(' '),
+        link: { label: 'Open your campaign', path: campaign } };
+    }
     case 'campaign_approved': {
       const refused = Number(detail.rejectedAds) || 0;
       return { subject: 'Your campaign was approved', body: `Your campaign "${detail.title}" was approved. Its approved ads can show from its start date.${

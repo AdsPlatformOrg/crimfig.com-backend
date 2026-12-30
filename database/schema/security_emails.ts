@@ -18,10 +18,17 @@ export type SecurityEmailKind = 'password_changed' | 'admin_password_changed' | 
   | 'bank_added' | 'bank_removed' | 'withdrawal_received' | 'withdrawal_sent' | 'withdrawal_paid' | 'withdrawal_refused' | 'withdrawal_returned' | 'withdrawal_confirm_again'
   | 'computer_waiting' | 'computer_refused' | 'computer_expired' | 'computer_failed'
   | 'approval_needed' | 'approval_reminder' | 'withdrawal_checks_stopped'
-  | 'campaign_approved' | 'campaign_rejected' | 'website_approved' | 'website_rejected' | 'website_proof_lost';
+  | 'review_requested' | 'campaign_approved' | 'campaign_rejected' | 'new_ads_reviewed' | 'website_approved' | 'website_rejected' | 'website_proof_lost';
 /** Call inside the transaction that makes the change. The same event key is only ever sent once. */
 export async function queueSecurityEmail(tx: { insert: (table: any) => any }, email: { key: string; kind: SecurityEmailKind; userId: string | null; detail?: Record<string, string | number> }) {
   await tx.insert(securityEmails).values({ eventKey: email.key, kind: email.kind, userId: email.userId, detail: email.detail ?? {} }).onConflictDoNothing();
+}
+/** Tells everyone who can review ads that a submission is waiting. Each person gets one email for each submission. */
+export async function queueReviewRequest(tx: { insert: (table: any) => any; execute: (query: any) => Promise<any> }, submission: { id: string; campaignId: string; title: string; newAds?: number }) {
+  const people = new Set<string>();
+  for (const role of ['super_admin', 'ads_admin', 'ads_manager', 'ads_reviewer']) for (const id of await readPlatformAccounts(tx, role, 'ads')) people.add(id);
+  for (const userId of people) await queueSecurityEmail(tx, { key: `review-requested:${submission.id}:${userId}`, kind: 'review_requested', userId,
+    detail: { submissionId: submission.id, campaignId: submission.campaignId, title: submission.title, newAds: submission.newAds ?? 0 } });
 }
 /** Admins who may approve withdrawals, apart from the given account. */
 export async function withdrawalApproverIds(tx: { execute: (query: any) => Promise<any> }, exceptUserId: string | null): Promise<string[]> {

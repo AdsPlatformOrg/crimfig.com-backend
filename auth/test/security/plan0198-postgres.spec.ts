@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from '@crimfig/database/schema';
 import { CampaignsService } from '../../../api/ads-api/src/modules/campaigns/campaigns.service';
+import { securityNoticeText } from '../../src/modules/email/security-notice-text';
 import { ModerationService } from '../../../api/ads-api/src/modules/moderation/moderation.service';
 import { CategoryChangesService } from '../../../api/ads-api/src/modules/moderation/category-changes.service';
 import { AdSettlementService } from '../../../api/billing-api/src/modules/ecosystem/ad-settlement.service';
@@ -108,6 +109,32 @@ run('PLAN-0198 live ad replacements on PostgreSQL', () => {
     await f.setStatus(next.id, 'archived');
     expect((await f.get(next.id)).status).toBe('archived');
     expect(await f.running()).toEqual([f.old.id, f.other.id].sort());
+  });
+
+  test('a new ad on a running campaign emails everyone who can review once, then the advertiser once', async () => {
+    const [admin, chief, support, left, ended] = [await user(), await user(), await user(), await user(), await user()];
+    const grant = (id: string, role: string, scope = 'ads') => pool.query("insert into platform_user_role_grants(user_id,role_key,scope,state,source) values($1,$2,$3,'active','fixture')", [id, role, scope]);
+    // One person with two roles still gets one email.
+    for (const [id, role] of [[admin, 'ads_admin'], [admin, 'ads_reviewer'], [chief, 'super_admin'], [reviewer, 'ads_reviewer'], [manager, 'ads_manager'], [support, 'ads_support'], [left, 'ads_admin'], [ended, 'ads_admin']]) await grant(id, role);
+    await pool.query("update users set status='SUSPENDED' where id=$1", [left]);
+    await pool.query("update platform_user_role_grants set expires_at=now()-interval '1 minute', valid_from=now()-interval '1 day' where user_id=$1", [ended]);
+    const f = await fixture(), next = await f.replace();
+    const emails = async () => (await pool.query("select kind,user_id,detail from security_email_outbox where detail->>'campaignId'=$1 order by created_at", [f.campaign.id])).rows;
+    const asked = await emails();
+    expect(asked.map(row => row.user_id).sort()).toEqual([admin, chief, reviewer, manager].sort());
+    expect(asked.every(row => row.kind === 'review_requested' && row.detail.newAds === 1 && row.detail.title === 'Fixture')).toBe(true);
+    expect(securityNoticeText('review_requested', asked[0].detail)).toMatchObject({ subject: 'A new ad is waiting for review', link: { path: `/admin/moderation?submission=${asked[0].detail.submissionId}` } });
+    await f.decide(next.id, 'primary', 'approved');
+    expect(await emails()).toHaveLength(4);
+    await f.decide(next.id, 'manager', 'approved');
+    const result = (await emails()).filter(row => row.user_id === f.owner);
+    expect(result).toEqual([{ kind: 'new_ads_reviewed', user_id: f.owner, detail: { campaignId: f.campaign.id, title: 'Fixture', approvedAds: 1, rejectedAds: 0 } }]);
+    expect(securityNoticeText('new_ads_reviewed', result[0].detail).subject).toBe('Your new ad was approved');
+    const refused = await f.replace(f.other.id);
+    await f.decide(refused.id, 'primary', 'rejected');
+    const last = (await emails()).filter(row => row.user_id === f.owner).pop()!;
+    expect(last.detail).toMatchObject({ approvedAds: 0, rejectedAds: 1 });
+    expect(securityNoticeText('new_ads_reviewed', last.detail)).toMatchObject({ subject: 'Your new ad was not approved', body: expect.stringContaining('Open the campaign to see why.') });
   });
 
   test('a newer replacement takes the place of the waiting one, and a repeated request changes nothing', async () => {

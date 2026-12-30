@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { and, eq, asc, sql } from 'drizzle-orm';
-import { adsCampaigns, adsCreatives, adsCreativeStacks, adsCampaignChanges, adsCampaignMutations, adsCampaignSubmissions, crimfigGeoTargets } from '@crimfig/database/schema';
+import { adsCampaigns, adsCreatives, adsCreativeStacks, adsCampaignChanges, adsCampaignMutations, adsCampaignSubmissions, crimfigGeoTargets, queueReviewRequest } from '@crimfig/database/schema';
 
 export interface MutationControl { expectedRevision: number; requestId: string; expectedUpdatedAt?: string }
 export interface ReviewControl extends MutationControl { submissionId: string }
@@ -92,10 +92,11 @@ export class CampaignWorkflow {
           // A new stack needs no review of its own. Only its ads are reviewed.
           if (creativeIds.length) {
             const snapshot = { ...after, scope: { creativeIds, stackIds: [] } };
-            await tx.insert(adsCampaignSubmissions).values({
+            const [submission] = await tx.insert(adsCampaignSubmissions).values({
               campaignId:id,actorId:owner,requestId:control.requestId,contentRevision:revision,
               fingerprint:hash,snapshot,snapshotHash:fingerprint(snapshot),state:'submitted',submittedAt:new Date(),
-            });
+            }).returning({ id: adsCampaignSubmissions.id });
+            await queueReviewRequest(tx, { id: submission.id, campaignId: id, title: latest.title, newAds: creativeIds.length });
           }
           after.campaign.updatedAt = updatedAt;
         } else {
