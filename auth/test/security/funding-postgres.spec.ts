@@ -2181,6 +2181,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const f = await settlementFixture(undefined, undefined, false);
     await pool.query("update ads_campaigns set status='active' where id=$1", [f.campaign.id]);
     const staff = randomUUID();
+    await pool.query('update users set is_email_verified=false where id=$1', [owner]);
     await pool.query("insert into users(id,email,status) values($1,'readiness-staff@example.test','ACTIVE')", [staff]);
     const { serve, event } = await f.add();
     await pool.query("update ads_serves set inventory_class='house' where id=$1", [serve.id]);
