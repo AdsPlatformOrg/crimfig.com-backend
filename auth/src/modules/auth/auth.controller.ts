@@ -7,7 +7,7 @@ import { IsOptional, IsString, MaxLength, IsIn, Validate, ValidateIf, ValidatorC
 import { SUPPORTED_LOCALES } from '../../../../shared/src/config/supported-locales';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
-import { AuthService, ForgotPasswordDto, ResetPasswordDto } from './auth.service';
+import { AuthService, ForgotPasswordDto, ResendConfirmationDto, ResetPasswordDto } from './auth.service';
 import { SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
@@ -218,7 +218,14 @@ export class AuthController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Resend email verification link' })
   resendVerification(@CurrentUser() user: JwtPayload) {
-    return this.authService.resendVerification(user.sub, user.email);
+    return this.authService.resendVerification(user.sub);
+  }
+
+  @Post('resend-verification-link')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send a new confirmation link from an expired one, without signing in' })
+  resendFromLink(@Body() dto: ResendConfirmationDto) {
+    return this.authService.resendFromLink(dto.token);
   }
 
   // ── Password Reset ───────────────────────────────────────────────────────
