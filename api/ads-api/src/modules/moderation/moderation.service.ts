@@ -18,7 +18,7 @@ import {
   adsPlacements,
   queueSecurityEmail,
 } from '@crimfig/database/schema';
-import { eq, desc, and, ne, sql } from 'drizzle-orm';
+import { eq, desc, and, inArray, ne, sql } from 'drizzle-orm';
 import { CampaignWorkflow, controlRequired, fingerprint, uuidPattern, type ReviewControl } from '../campaigns/campaign-workflow';
 import { pendingModerationWork, queueMembership, queueClock, queueSubmission, matchesReviewSubmission, elapsedSeconds } from './moderation-reporting';
 import { reviewOptions, knownReviewReason, advertiserReason } from './review-policy';
@@ -767,6 +767,7 @@ export class ModerationService {
       if (targetType === 'campaign' && (params.decision === 'rejected' || stage !== 'primary')) {
         await this.emailResult(tx, updatedCampaign, params, stage === 'override');
       }
+      if (targetType === 'creative' && params.submissionId !== c.currentSubmissionId) await this.emailNewAds(tx, updatedCampaign, params.submissionId);
       return output;
     };
     return shared ? work(shared.tx) : this.db.transaction(work);
@@ -782,6 +783,17 @@ export class ModerationService {
       key: `campaign-result:${params.submissionId}:${params.decision}`, kind: rejected ? 'campaign_rejected' : 'campaign_approved', userId: campaign.advertiserId,
       detail: { campaignId: campaign.id, title: campaign.title, ...(reason ? { reason } : {}), rejectedAds: ads.filter(ad => ad.state === 'rejected').length },
     });
+  }
+
+  /** New ads on a running campaign have no campaign decision, so their one email is saved when the last of them is decided. */
+  private async emailNewAds(tx: ReviewTransaction, campaign: typeof adsCampaigns.$inferSelect, submissionId: string) {
+    const [submission] = await tx.select({ snapshot: adsCampaignSubmissions.snapshot }).from(adsCampaignSubmissions).where(eq(adsCampaignSubmissions.id, submissionId)).limit(1);
+    const ids = (submission?.snapshot as { scope?: { creativeIds?: string[] } } | undefined)?.scope?.creativeIds ?? [];
+    if (!ids.length) return;
+    const ads = await tx.select({ state: adsCreatives.reviewStatus }).from(adsCreatives).where(and(inArray(adsCreatives.id, ids), ne(adsCreatives.status, 'archived')));
+    const approvedAds = ads.filter(ad => ad.state === 'approved').length, rejectedAds = ads.filter(ad => ad.state === 'rejected').length;
+    if (!ads.length || approvedAds + rejectedAds < ads.length) return;
+    await queueSecurityEmail(tx, { key: `new-ads-result:${submissionId}`, kind: 'new_ads_reviewed', userId: campaign.advertiserId, detail: { campaignId: campaign.id, title: campaign.title, approvedAds, rejectedAds } });
   }
 
   /** The approved replacement takes over in the decision's transaction. The campaign lock already orders it against pauses. */

@@ -40,6 +40,7 @@ import {
   crimfigGeoTargets,
   adsInteractions,
   adsPlacements,
+  queueReviewRequest,
 } from "@crimfig/database/schema";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql, or } from "drizzle-orm";
 import { DATABASE_TOKEN } from "../database/database.module";
@@ -1330,6 +1331,7 @@ export class CampaignsService {
         await tx.update(adsCreativeStacks).set({reviewStatus:'pending',rejectionReason:null,primaryReviewerId:null,managerReviewerId:null,primaryReviewedAt:null,managerReviewedAt:null,updatedAt:new Date()}).where(eq(adsCreativeStacks.campaignId,campaignId));
         await tx.update(adsCampaignSubmissions).set({state:'submitted',submittedAt:now,updatedAt:now,fundingReference:{kind:'bonus_credit',amountCents:snapshot.campaign.budgetUsdCents}}).where(eq(adsCampaignSubmissions.id,intent.id));
         await this.workflow.audit(tx,before,await this.workflow.snapshot(tx,updated),advertiserId,'submit_review',control.requestId,['currentSubmissionId','moderationStatus','bonusReservedCents']);
+        await queueReviewRequest(tx,{id:intent.id,campaignId,title:updated.title});
         return updated;
       }); } catch(error) {
         await this.recordFundingFailure(campaignId,advertiserId,intent.id,error);
@@ -1357,6 +1359,7 @@ export class CampaignsService {
       await tx.update(adsCreativeStacks).set({reviewStatus:'pending',rejectionReason:null,primaryReviewerId:null,managerReviewerId:null,primaryReviewedAt:null,managerReviewedAt:null,updatedAt:new Date()}).where(eq(adsCreativeStacks.campaignId,campaignId));
       await tx.update(adsCampaignSubmissions).set({state:'submitted',submittedAt:now,updatedAt:now,fundingReference:{transactionId:receipt.transactionId,operationId:receipt.operationId,escrowId:receipt.escrow.id}}).where(eq(adsCampaignSubmissions.id,intent.id));
       await this.workflow.audit(tx,before,await this.workflow.snapshot(tx,updated),advertiserId,'submit_review',control.requestId,['currentSubmissionId','moderationStatus']);
+      await queueReviewRequest(tx,{id:intent.id,campaignId,title:updated.title});
       return updated;
     });
   }

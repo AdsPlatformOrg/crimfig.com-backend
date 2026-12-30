@@ -345,6 +345,7 @@ export class EmailService {
       { id: 'withdrawal-code', name: 'Withdrawal code', ...this.buildWithdrawalCode({ code: '000000', amountUsdCents: 2500, bankName: 'Example Bank', accountEnding: '0000' }) },
       { id: 'sign-in-code', name: 'Staff sign-in code', ...this.buildSignInCode({ code: '000000', minutes: 10 }) },
       { id: 'security-notice', name: 'Security notice', ...this.buildSecurityNotice('password_changed', {}, new Date('2026-01-01T10:00:00Z')) },
+      { id: 'review-request', name: 'Review request', ...this.buildSecurityNotice('review_requested', { submissionId: '00000000-0000-4000-8000-000000000000', title: 'Example campaign', newAds: 0 }, new Date('2026-01-01T10:00:00Z')) },
       { id: 'review-result', name: 'Review result', ...this.buildSecurityNotice('campaign_rejected', { campaignId: '00000000-0000-4000-8000-000000000000', title: 'Example campaign', reason: 'There is a problem with the link people open.' }, new Date('2026-01-01T10:00:00Z')) },
       { id: 'support-ack', name: 'Support request received', ...this.buildSupportEmailContent('ack', ticket) },
       { id: 'support-reply', name: 'Support reply', ...this.buildSupportEmailContent('reply', ticket) },
