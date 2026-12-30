@@ -6,7 +6,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import * as argon2 from 'argon2';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
-import { isAdministratorAnywhere } from '../mfa/mfa.policy';
+import { isAdministratorAnywhere, isStaff, STAFF_CHALLENGE_EXPIRES_IN } from '../mfa/mfa.policy';
 import { DATABASE_TOKEN } from '../database/database.module';
 import { TokensService, type RotationTiming } from '../tokens/tokens.service';
 import { EmailService } from '../email/email.service';
@@ -116,10 +116,13 @@ export class AuthService {
       .set({ lastLoginAt: new Date(), lastActivityAt: new Date() })
       .where(eq(schema.users.id, user.id));
 
-    if (user.mfaEnabled) {
-      const mfaChallengeToken = await this.tokensService.issueMfaChallengeToken(user.id);
+    // Staff always need a second step: their authenticator, or a code by email (PLAN-0208).
+    const staff = await isStaff(this.db, user.id);
+    if (user.mfaEnabled || staff) {
+      const mfaChallengeToken = await this.tokensService.issueMfaChallengeToken(user.id, staff ? STAFF_CHALLENGE_EXPIRES_IN : undefined);
+      const signInMethods = [...(user.mfaEnabled ? ['app'] : []), ...(staff ? ['email'] : [])];
       this.logger.audit('AUTH_LOGIN_MFA_REQUIRED', { userId: user.id });
-      return { requiresMfa: true, mfaChallengeToken };
+      return { requiresMfa: true, mfaChallengeToken, signInMethods };
     }
 
     const tokens = await this.tokensService.issueTokenPair(

@@ -29,7 +29,7 @@ const tableNames: Record<ReleaseService, string[]> = {
   ],
   auth: [
     'users', 'platform_roles', 'platform_user_role_grants', 'platform_role_change_requests', 'platform_role_audit', 'individual_profiles', 'organizations', 'organization_members',
-    'apps', 'user_app_consents', 'mfa_devices', 'oauth_clients', 'refresh_tokens',
+    'apps', 'user_app_consents', 'mfa_devices', 'oauth_clients', 'refresh_tokens', 'auth_sign_in_email_codes',
     'admin_action_confirmations', 'approval_computer_requests', 'approval_computer_job',
   ],
 };
