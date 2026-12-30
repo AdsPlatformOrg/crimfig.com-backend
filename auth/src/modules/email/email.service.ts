@@ -1,8 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { BrevoClient } from '@getbrevo/brevo';
 import { config } from '../../config/config';
-import type { SecurityEmailKind } from '@crimfig/database/schema';
-import { securityNoticeText } from './security-notice-text';
+import { type NoticeKind, securityNoticeText } from './security-notice-text';
 import { CrimfigLogger, escapeHtml, sanitizeMonitorString } from '@crimfig/shared';
 
 export interface WithdrawalCodeEmail { code: string; amountUsdCents: number; bankName: string; accountEnding: string }
@@ -98,25 +97,26 @@ export class EmailService {
 
   /**
    * Send email address verification link.
-   * The token is a short-lived signed JWT (5-minute expiry).
+   * The token is a signed JWT that lasts 24 hours. True means the email provider accepted the email.
    */
-  async sendVerificationEmail(to: { email: string; name?: string }, token: string): Promise<void> {
-    await this.send({ to, ...this.buildVerificationEmail(to.name, token) });
+  async sendVerificationEmail(to: { email: string; name?: string }, token: string): Promise<boolean> {
+    return this.send({ to, ...this.buildVerificationEmail(to.name, token) });
   }
 
   private buildVerificationEmail(name: string | undefined, token: string) {
     const verifyUrl = `${config.APP.AUTH_WEB_URL}/verify-email?token=${encodeURIComponent(token)}`;
     return {
-      subject: 'Verify your CrimFig email address',
+      subject: 'Confirm your CrimFig email address',
+      textContent: `Confirm your email\n\nOpen this link to confirm your email address. You need to do this before you can add money or show ads. The link works for 24 hours.\n\n${verifyUrl}\n\nIf you did not create a CrimFig account, you can safely ignore this email.`,
       htmlContent: `
         <div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
-          <h2 style="color:#171B2A;font-weight:700;">Verify your email</h2>
+          <h2 style="color:#171B2A;font-weight:700;">Confirm your email</h2>
           <p>Hi${name ? ` ${escapeHtml(name)}` : ''},</p>
-          <p>Click the button below to verify your email address. This link expires in <strong>5 minutes</strong>.</p>
+          <p>Press the button below to confirm your email address. You need to do this before you can add money or show ads. This link works for <strong>24 hours</strong>.</p>
           <p style="margin:32px 0;">
             <a href="${verifyUrl}"
                style="background:#D4143A;color:#ffffff;padding:14px 28px;border-radius:8px;text-decoration:none;font-weight:600;display:inline-block;">
-              Verify Email
+              Confirm email
             </a>
           </p>
           <p style="color:#6B7280;font-size:13px;">Or copy this URL: <code>${verifyUrl}</code></p>
@@ -231,7 +231,7 @@ export class EmailService {
   }
 
   /** Same content for every address. Returns false when it should be tried again. */
-  async sendSecurityNotice(recipients: readonly string[], kind: SecurityEmailKind, detail: Record<string, unknown>, at: Date): Promise<boolean> {
+  async sendSecurityNotice(recipients: readonly string[], kind: NoticeKind, detail: Record<string, unknown>, at: Date): Promise<boolean> {
     if (!recipients.length || !this.client) return false;
     const message = this.buildSecurityNotice(kind, detail, at);
     try {
@@ -240,7 +240,7 @@ export class EmailService {
       return true;
     } catch { this.logger.warn('Security email was not accepted; it will be tried again', { kind }); return false; }
   }
-  private buildSecurityNotice(kind: SecurityEmailKind, detail: Record<string, unknown>, at: Date) {
+  private buildSecurityNotice(kind: NoticeKind, detail: Record<string, unknown>, at: Date) {
     const { subject, body, ignore, link } = securityNoticeText(kind, detail);
     const url = link && new URL(link.path, config.APP.ADS_WEB_URL).href;
     const when = `Time: ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
