@@ -1,11 +1,13 @@
 import { randomUUID } from 'crypto';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { and, eq, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
 import { FINANCIAL_SECURITY_POLICY } from '@crimfig/shared';
 import { config } from '../../config/config';
 import { DATABASE_TOKEN } from '../database/database.module';
+import { CONFIRM_EMAIL_LIFETIME } from './confirm-email';
 import { EmailService } from './email.service';
 
 const MAX_ATTEMPTS = 10;
@@ -15,6 +17,7 @@ export class SecurityEmailWorker implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SecurityEmailWorker.name);
   private timer?: ReturnType<typeof setInterval>;
   private busy = false;
+  private readonly jwt = new JwtService({});
   constructor(@Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>, private readonly email: EmailService) {}
   onModuleInit() {
     if (config.NODE_ENV === 'test') return;
@@ -35,12 +38,23 @@ export class SecurityEmailWorker implements OnModuleInit, OnModuleDestroy {
     for (const row of rows as any[]) {
       let accepted = false;
       try {
-        const recipients = row.user_id === null ? FINANCIAL_SECURITY_POLICY.recipients
-          : (await this.db.select({ email: users.email }).from(users).where(eq(users.id, row.user_id))).map(user => user.email);
-        accepted = await this.email.sendSecurityNotice(recipients, row.kind, row.detail, new Date(row.created_at));
+        if (row.kind === 'confirm_email') accepted = await this.sendConfirmEmail(row.user_id);
+        else {
+          const recipients = row.user_id === null ? FINANCIAL_SECURITY_POLICY.recipients
+            : (await this.db.select({ email: users.email }).from(users).where(eq(users.id, row.user_id))).map(user => user.email);
+          accepted = await this.email.sendSecurityNotice(recipients, row.kind, row.detail, new Date(row.created_at));
+        }
       } catch { /* Tried again below. */ }
       await this.db.update(securityEmails).set({ state: accepted ? 'sent' : row.attempts >= MAX_ATTEMPTS ? 'failed' : 'queued', leaseToken: null, ...(accepted ? { sentAt: new Date() } : {}) })
         .where(and(eq(securityEmails.id, row.id), eq(securityEmails.leaseToken, token)));
     }
+  }
+  /** The link is made as the email is sent, so it is never saved and its 24 hours start then. */
+  private async sendConfirmEmail(userId: string): Promise<boolean> {
+    const { users } = schema;
+    const [user] = await this.db.select({ email: users.email, status: users.status, confirmed: users.isEmailVerified }).from(users).where(eq(users.id, userId));
+    if (!user || user.confirmed || user.status === 'DELETED') return true; // Nothing left to send.
+    const token = this.jwt.sign({ sub: userId, email: user.email, purpose: 'email_verify' }, { secret: config.JWT.ACCESS_SECRET, expiresIn: CONFIRM_EMAIL_LIFETIME });
+    return this.email.sendVerificationEmail({ email: user.email }, token);
   }
 }

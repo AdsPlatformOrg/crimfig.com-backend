@@ -1,13 +1,18 @@
 import type { SecurityEmailKind } from '@crimfig/database/schema';
 
+/** The confirmation email has its own layout and link, so it is not a notice. */
+export type NoticeKind = Exclude<SecurityEmailKind, 'confirm_email'>;
+
 const NOT_YOU = 'If this was not you, change your password and contact support right away.';
 const usd = (cents: unknown) => `$${(Number(cents) / 100).toFixed(2)}`;
 const CHECK_ADMINS = 'If you did not expect this, check the administrator list right away.';
 const areas: Record<string, string> = { ads: 'Ads', auth: 'Accounts', billing: 'Billing', auth_finance: 'Withdrawal approvals' };
 const wait = 'Withdrawals wait 48 hours after this change.';
 /** Account owners never see why staff made a decision. Admin emails never name the account owner. */
-export function securityNoticeText(kind: SecurityEmailKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string } {
+export function securityNoticeText(kind: NoticeKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string; link?: { label: string; path: string } } {
   const amount = usd(detail.amountUsdCents), bank = `${detail.bankName}, account ending ${detail.bankEnding}`;
+  const reason = detail.reason ? ` Reason: ${String(detail.reason).replace(/[.\s]*$/, '')}.` : '';
+  const campaign = `/campaigns/${detail.campaignId}`, website = `/publisher/websites/${detail.websiteId}`;
   switch (kind) {
     case 'password_changed': return { subject: 'Your password was changed', body: `The password for your CrimFig account was changed and you were signed out everywhere. ${wait}`, ignore: NOT_YOU };
     case 'admin_password_changed': return { subject: "An administrator's password was changed", body: `The password for an administrator account was changed and it was signed out everywhere. ${wait}`, ignore: CHECK_ADMINS };
@@ -30,10 +35,36 @@ export function securityNoticeText(kind: SecurityEmailKind, detail: Record<strin
     case 'withdrawal_sent': return { subject: 'Your withdrawal is on its way', body: `Your withdrawal of ${amount} was approved and sent to your bank.` };
     case 'withdrawal_paid': return { subject: 'Your withdrawal was paid', body: `Your withdrawal of ${amount} was paid to your bank account.` };
     case 'withdrawal_refused': return { subject: 'Your withdrawal was not approved', body: `Your withdrawal of ${amount} was not approved. The money is back in your CrimFig wallet. Contact support if you have questions.` };
-    case 'withdrawal_returned': return { subject: 'Your withdrawal was returned', body: `Your bank did not accept the withdrawal, so ${amount} is back in your CrimFig wallet. Check your bank account details before you try again.` };
+    case 'withdrawal_returned': return { subject: 'Your withdrawal was returned', body: `The withdrawal could not be completed, so ${amount} is back in your CrimFig wallet. Check your bank account details before you try again.` };
     case 'withdrawal_confirm_again': return { subject: 'Confirm your withdrawal again', body: `The exchange rate changed since you asked to withdraw ${amount}. Open Billing to confirm the new amount or cancel the request.` };
+    case 'computer_waiting': return { subject: 'An approval computer is waiting for you', body: `${detail.requester} asked to register a computer that can approve withdrawals. Ask them for the last 8 characters of its key ID, by call or in a chat you trust. Then open Withdrawals in the Billing administration console.`, ignore: 'If they did not ask for this, refuse it and check the administrator list right away.' };
+    case 'computer_refused': return { subject: 'Your approval computer was not approved', body: 'Your request to register a computer was refused. You can ask again in the Billing administration console.', ignore: 'If you did not ask for this, change your password and tell the other administrators right away.' };
+    case 'computer_expired': return { subject: 'Your approval computer request ended', body: 'No administrator decided within 3 days. You can ask again in the Billing administration console.' };
+    case 'computer_failed': return { subject: 'Your approval computer could not be registered', body: 'The request was approved, but the computer could not be registered. Ask again in the Billing administration console.' };
     case 'approval_needed': return { subject: 'A withdrawal needs your approval', body: `A request to withdraw ${amount} is waiting. Open Withdrawals in the Billing administration console.` };
     case 'approval_reminder': return { subject: 'Withdrawals are still waiting', body: `${detail.count} withdrawal request${detail.count === 1 ? ' has' : 's have'} waited more than 24 hours. Open Withdrawals in the Billing administration console.` };
     case 'withdrawal_checks_stopped': return { subject: 'Withdrawal safety checks have stopped', body: 'The withdrawal safety checks have not reported for over 10 minutes. No withdrawal is sent until they work again. Check the financial worker service.' };
+    case 'review_requested': {
+      const ads = Number(detail.newAds) || 0, link = { label: 'Open the review', path: `/admin/moderation?submission=${detail.submissionId}` };
+      return ads ? { subject: ads === 1 ? 'A new ad is waiting for review' : 'New ads are waiting for review', body: `${ads} new ${ads === 1 ? 'ad' : 'ads'} in the running campaign "${detail.title}" ${ads === 1 ? 'is' : 'are'} waiting for review.`, link }
+        : { subject: 'A campaign is waiting for review', body: `The campaign "${detail.title}" was submitted and is waiting for review.`, link };
+    }
+    case 'new_ads_reviewed': {
+      const approved = Number(detail.approvedAds) || 0, refused = Number(detail.rejectedAds) || 0, count = (n: number) => `${n} new ${n === 1 ? 'ad was' : 'ads were'}`;
+      return { subject: approved ? (refused ? 'We reviewed your new ads' : approved === 1 ? 'Your new ad was approved' : 'Your new ads were approved') : refused === 1 ? 'Your new ad was not approved' : 'Your new ads were not approved',
+        body: [`Campaign: "${detail.title}".`, approved && `${count(approved)} approved and can show while the campaign is on.`, refused && `${count(refused)} not approved. Open the campaign to see why.`].filter(Boolean).join(' '),
+        link: { label: 'Open your campaign', path: campaign } };
+    }
+    case 'campaign_approved': {
+      const refused = Number(detail.rejectedAds) || 0;
+      return { subject: 'Your campaign was approved', body: `Your campaign "${detail.title}" was approved. Its approved ads can show from its start date.${
+        refused ? ` ${refused} ${refused === 1 ? 'ad was' : 'ads were'} not approved. Open the campaign to see why.` : ''}`, link: { label: 'Open your campaign', path: campaign } };
+    }
+    case 'campaign_rejected': return { subject: 'Your campaign was not approved', body: `Your campaign "${detail.title}" was not approved, so it is not running.${reason} Open it to see what to fix, then submit it again.`,
+      link: { label: 'Fix your campaign', path: campaign } };
+    case 'website_approved': return { subject: 'Your website was approved', body: `${detail.domain} was approved for paid ads. Paid ads can show in every active ad slot that has your ad code.`, link: { label: 'Open your website', path: website } };
+    case 'website_rejected': return { subject: 'Your website was not approved', body: `${detail.domain} was not approved for paid ads.${reason} Fix this on your website, then ask for approval again.`, link: { label: 'Open your website', path: website } };
+    case 'website_proof_lost': return { subject: 'We can no longer confirm your website', body: `We could not find the proof that you own ${detail.domain}, so paid ads have stopped there. Put the CrimFig tag or DNS record back, then check it again.`,
+      link: { label: 'Confirm your website', path: `${website}#ownership-verification` } };
   }
 }

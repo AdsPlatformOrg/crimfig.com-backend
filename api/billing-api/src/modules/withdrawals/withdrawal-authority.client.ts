@@ -1,5 +1,5 @@
 import { Injectable, ServiceUnavailableException, ForbiddenException } from '@nestjs/common';
-import { AdminActionProof, FINANCIAL_SECURITY_POLICY as policy, FinancialProof, withdrawalReleased, signPrivateRequest, readPrivateResponse } from '@crimfig/shared';
+import { SecurityEntry, SecurityHistoryInput, SecurityStatus, AdminActionProof, FINANCIAL_SECURITY_POLICY as policy, FinancialProof, withdrawalReleased, signPrivateRequest, readPrivateResponse } from '@crimfig/shared';
 
 @Injectable()
 export class WithdrawalAuthorityClient {
@@ -56,10 +56,11 @@ export class WithdrawalAuthorityClient {
     if (typeof result?.personId !== 'string' || !Array.isArray(result.items) || !Number.isSafeInteger(result.total)) throw new ServiceUnavailableException('Withdrawal requests are unavailable');
     return result;
   }
-  async computers(userId: string): Promise<{ keyIds: string[]; canReview: boolean }> {
+  async computers(userId: string): Promise<{ keyIds: string[]; waiting: { keyId: string; usableFrom: string }[]; canReview: boolean }> {
     const result = await this.call('/internal/v1/withdrawals/computers', { userId });
     if (typeof result?.canReview !== 'boolean' || !Array.isArray(result.keyIds)) throw new ServiceUnavailableException('Registered computers are unavailable');
-    return { keyIds: result.keyIds, canReview: result.canReview };
+    // An older gateway does not send the waiting list.
+    return { keyIds: result.keyIds, waiting: Array.isArray(result.waiting) ? result.waiting : [], canReview: result.canReview };
   }
   async approve(userId: string, body: { covered: string[]; stepUp: FinancialProof; items: { reference: string; proof: FinancialProof }[] }) {
     if (body.stepUp?.actorId !== userId || body.stepUp.purpose !== 'independent_review' || !body.items.every(item => item?.proof?.actorId === userId)) throw new ForbiddenException('Confirm with your authenticator app');
@@ -78,11 +79,22 @@ export class WithdrawalAuthorityClient {
     if (typeof result?.released !== 'boolean') throw new ServiceUnavailableException('Payout state is unconfirmed');
     return result;
   }
+  /** Open to every Platform Admin with Billing access. It holds no signatures, keys or bank details. */
+  async securityStatus(userId: string, since: string | null): Promise<SecurityStatus & { personId: string | null; keyIds: string[]; waiting: { keyId: string; usableFrom: string }[]; canReview: boolean }> {
+    const result = await this.call('/internal/v1/security/status', { userId, since });
+    if (!Array.isArray(result?.stops) || !Array.isArray(result.problems) || !Number.isSafeInteger(result.newCount)) throw new ServiceUnavailableException('Security status is unavailable');
+    return result;
+  }
+  async securityHistory(input: SecurityHistoryInput): Promise<{ entries: SecurityEntry[]; more: boolean }> {
+    const result = await this.call('/internal/v1/security/history', input);
+    if (!Array.isArray(result?.entries) || typeof result.more !== 'boolean') throw new ServiceUnavailableException('Security history is unavailable');
+    return result;
+  }
   async incidents(userId: string) { return this.call('/internal/v1/incidents/overview', { userId }); }
   async actOnIncident(userId: string, proof: AdminActionProof) {
     if (proof?.actorId !== userId) throw new ForbiddenException('Signed reviewer action required');
     const result = await this.call('/internal/v1/incidents/act', { userId, proof });
-    if (!['recorded', 'applied'].includes(result?.state)) throw new ServiceUnavailableException('Action could not be confirmed');
+    if (!['recorded', 'applied', 'refused'].includes(result?.state)) throw new ServiceUnavailableException('Action could not be confirmed');
     return result;
   }
   async execute(intent: { userId: string; reference: string; attempt: number; authorityDigest?: string }) {

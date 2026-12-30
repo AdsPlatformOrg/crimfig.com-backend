@@ -18,8 +18,8 @@ const fx = { getUsdToNgnRate: async () => ({ rateId: 'persisted-quote', rate: 10
 // Adapter asserts real Drizzle predicates, receipt states and rollback. It is not a PostgreSQL lock-manager test.
 function database(balance = 0) {
   const dialect = new PgDialect();
-  let state: any = { intents: [{ ...intent }], wallets: [{ id: 'wallet', userId: owner, balanceUsdCents: balance, lockedUsdCents: 0, version: 0 }], cards: [], events: [] };
-  const tables = new Map<any, string>([[schema.billingTransactions, 'intents'], [schema.billingWallets, 'wallets'], [schema.billingSavedCards, 'cards'], [schema.billingProviderEvents, 'events']]);
+  let state: any = { users: [{ id: owner, confirmed: true }], intents: [{ ...intent }], wallets: [{ id: 'wallet', userId: owner, balanceUsdCents: balance, lockedUsdCents: 0, version: 0 }], cards: [], events: [] };
+  const tables = new Map<any, string>([[schema.users, 'users'], [schema.billingTransactions, 'intents'], [schema.billingWallets, 'wallets'], [schema.billingSavedCards, 'cards'], [schema.billingProviderEvents, 'events']]);
   const locks: string[] = [], queries: any[] = [];
   let tail = Promise.resolve();
   let fail: string | undefined;
@@ -252,4 +252,18 @@ test('PLAN0076 independent new deposit does not replay an earlier uncertain requ
  await expect(service.initializeFunding(initializeInput)).rejects.toBeInstanceOf(ServiceUnavailableException);
  const next=await service.initializeFunding({...initializeInput,requestId:'12345678-1234-4234-8234-123456789098'});const previous=await service.recoverFundingRequest(owner,requestId);
  expect(next.reference).not.toBe(previous.reference);expect(paystack.initializeTransaction).toHaveBeenCalledTimes(2);expect(store.state().wallets[0].balanceUsdCents).toBe(0);
+});
+test.each([[false], [undefined]])('PLAN0210 a new deposit needs a confirmed email (%s), and nothing is saved or sent to the provider', async confirmed => {
+  const store = database(), paystack = provider(); store.state().users = confirmed === undefined ? [] : [{ id: owner, confirmed }];
+  const quote = jest.fn(), wallet = new WalletService(store.db, { ...fx, getUsdToNgnRate: quote } as any, paystack as any);
+  await expect(wallet.initializeFunding(initializeInput)).rejects.toMatchObject({ status: 403, response: { code: 'EMAIL_NOT_CONFIRMED', fundingOutcome: 'not_started' } });
+  expect(store.state().intents).toHaveLength(1); expect(quote).not.toHaveBeenCalled(); expect(paystack.initializeTransaction).not.toHaveBeenCalled();
+});
+test('PLAN0210 a payment already started can still be found and finished without a confirmed email', async () => {
+  const store = database(), paystack = provider(); paystack.initializeTransaction.mockImplementation(async (input: any) => checkoutSession(input.reference));
+  const wallet = new WalletService(store.db, fx as any, paystack as any), first = await wallet.initializeFunding(initializeInput);
+  store.state().users[0].confirmed = false;
+  expect((await wallet.initializeFunding(initializeInput)).reference).toBe(first.reference);
+  expect((await wallet.recoverFundingRequest(owner, requestId)).checkoutReady).toBe(true);
+  await wallet.completeSuccessfulFunding(intent.id, proof()); expect(store.state().wallets[0].balanceUsdCents).toBe(500);
 });

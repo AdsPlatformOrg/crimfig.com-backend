@@ -46,7 +46,7 @@ export class PlacementsService {
       .where(eq(adsPromoters.id, params.promoterId))
       .limit(1);
     if (!promoter || !promoter.isActive || promoter.isSuspended)
-      throw new NotFoundException("Active promoter not found");
+      throw new NotFoundException("Active publisher not found");
     if (params.websiteId && params.appId)
       throw new BadRequestException("Choose one website or app");
     if (params.websiteId) {

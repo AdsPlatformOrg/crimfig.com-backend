@@ -27,13 +27,14 @@ import * as schema from "@crimfig/database/schema";
 import { PlatformAccessService } from "../../src/modules/platform-access/platform-access.service";
 import { PlatformAccessController } from "../../src/modules/platform-access/platform-access.controller";
 import { ActionConfirmationService } from "../../src/modules/platform-access/action-confirmation.service";
+import { ApprovalComputersService } from "../../src/modules/platform-access/approval-computers.service";
 import { JwtStrategy } from "../../src/strategies/jwt.strategy";
 import { MfaService } from "../../src/modules/mfa/mfa.service";
 import { AdsStaffGrants } from "../../../api/ads-api/src/modules/security/ads-staff-grants";
 import { AuthStaffGrants } from "../../src/security/auth-staff-grants";
 import { BillingStaffGrants } from "../../../api/billing-api/src/modules/security/billing-staff-grants";
 const { generateSecret, generateSync } = require("otplib");
-let service: PlatformAccessService;
+let service: PlatformAccessService, computers: ApprovalComputersService;
 @Module({
   imports: [
     PassportModule.register({ defaultStrategy: "jwt" }),
@@ -48,6 +49,7 @@ let service: PlatformAccessService;
     { provide: ThrottlerGuard, useValue: { canActivate: () => true } },
     { provide: ActionConfirmationService, useValue: {} },
     { provide: PlatformAccessService, useFactory: () => service },
+    { provide: ApprovalComputersService, useFactory: () => computers },
   ],
 })
 class TestModule {}
@@ -96,7 +98,7 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
       readFileSync(
         resolve(
           __dirname,
-          "../../../database/migrations/0072_access_requests_three_days.sql",
+          "../../../database/migrations/0082_access_requests_three_days.sql",
         ),
         "utf8",
       ),
@@ -113,6 +115,7 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
     );
     const mfa = new MfaService(db, {} as any);
     service = new PlatformAccessService(db, mfa);
+    computers = new ApprovalComputersService(db, mfa);
     const testing = await Test.createTestingModule({ imports: [TestModule] })
       .overrideGuard(ThrottlerGuard)
       .useValue({ canActivate: () => true })

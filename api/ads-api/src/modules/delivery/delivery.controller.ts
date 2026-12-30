@@ -1,7 +1,9 @@
 import { Controller, Get, Post, Body, Param, Query, Req, Res, Header, HttpCode, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { DeliveryService } from './delivery.service';
+import { trustsEdgeGeography } from '../locations/geo-targeting';
 import { resolveClientIp, resolveClaimedIp } from './client-ip';
+import { hasEdgeProof } from './edge-proof';
 import { Public } from '@crimfig/shared';
 import { APPROVED_IMAGE_PRESET_IDS } from '../uploads/image-ad-presets';
 import type { Response, Request } from 'express';
@@ -25,16 +27,20 @@ function extractClientIp(req: Request): string {
 
 /**
  * Read geography only from a header explicitly configured as trusted-edge
- * output. Without TRUST_PROXY_GEO=true, geo-targeted ads fail closed.
+ * output. Without TRUST_PROXY_GEO=true and Cloudflare's secret header, or when
+ * Cloudflare does not know the country (XX, or T1 for Tor), geo-targeted ads
+ * fail closed. Region and city need an explicit header name: Cloudflare may
+ * pass on a visitor's own copy of those.
  */
 function trustedClientGeo(req: Request): { country?: string; region?: string; city?: string } | undefined {
-  if ((process.env.TRUST_PROXY_GEO || 'false').toLowerCase() !== 'true') return undefined;
+  if (!trustsEdgeGeography() || !hasEdgeProof(req)) return undefined;
   const header = (value: string | undefined) => (value && value !== 'unknown' ? value : undefined);
   const countryHeader = (process.env.TRUSTED_GEO_COUNTRY_HEADER || 'cf-ipcountry').toLowerCase();
-  const regionHeader = (process.env.TRUSTED_GEO_REGION_HEADER || 'cf-region-code').toLowerCase();
+  const regionHeader = (process.env.TRUSTED_GEO_REGION_HEADER || '').toLowerCase();
   const cityHeader = (process.env.TRUSTED_GEO_CITY_HEADER || '').toLowerCase();
-  const country = header(req.headers[countryHeader] as string | undefined)?.toUpperCase();
-  const region = header(req.headers[regionHeader] as string | undefined)?.toUpperCase();
+  const countryCode = header(req.headers[countryHeader] as string | undefined)?.toUpperCase();
+  const country = countryCode && /^[A-Z]{2}$/.test(countryCode) && countryCode !== 'XX' ? countryCode : undefined;
+  const region = regionHeader ? header(req.headers[regionHeader] as string | undefined)?.toUpperCase() : undefined;
   const city = cityHeader ? header(req.headers[cityHeader] as string | undefined) : undefined;
   if (!country && !region && !city) return undefined;
   return { country, region, city };

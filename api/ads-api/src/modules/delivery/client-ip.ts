@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { hasEdgeProof } from './edge-proof';
 
 /**
  * PLAN-0066 F1: client IP resolution with an explicit trust boundary.
@@ -6,7 +7,7 @@ import { isIP } from 'node:net';
  * Forwarding headers are client-controllable unless a trusted proxy overwrote
  * them, so:
  *  - `cf-connecting-ip` is honoured only when TRUST_CF_CONNECTING_IP=true
- *    (origin reachable only through Cloudflare).
+ *    and the request carries Cloudflare's secret header (see edge-proof.ts).
  *  - `x-real-ip` is ignored.
  *  - `x-forwarded-for` is read from the RIGHT: the entry appended by the
  *    TRUSTED_PROXY_HOPS-th trusted proxy (default 1). Left-most entries are
@@ -31,7 +32,7 @@ export function resolveClientIp(
   req: IpRequestLike,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  if ((env.TRUST_CF_CONNECTING_IP || 'false').toLowerCase() === 'true') {
+  if ((env.TRUST_CF_CONNECTING_IP || 'false').toLowerCase() === 'true' && hasEdgeProof(req, env)) {
     const cf = first(req.headers['cf-connecting-ip']);
     if (plausibleIp(cf)) return cf;
   }

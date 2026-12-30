@@ -95,9 +95,13 @@ describe("PLAN-0035 ad stacks and geography", () => {
   afterAll(() => { if (signInSecret === undefined) delete process.env.JWT_ACCESS_SECRET; else process.env.JWT_ACCESS_SECRET = signInSecret; });
   beforeEach(() => {
     process.env.GEO_TARGETING_ENABLED = "true";
+    process.env.TRUST_PROXY_GEO = "true";
+    process.env.CLOUDFLARE_EDGE_SECRET = "plan0035-made-up-edge-secret-value-1";
   });
   afterEach(() => {
     delete process.env.GEO_TARGETING_ENABLED;
+    delete process.env.TRUST_PROXY_GEO;
+    delete process.env.CLOUDFLARE_EDGE_SECRET;
     delete process.env.CREATIVE_VIDEO_AUTHORING_ENABLED;
     jest.restoreAllMocks();
   });
@@ -148,6 +152,11 @@ describe("PLAN-0035 ad stacks and geography", () => {
     expect(roots.map((item) => item.id)).toEqual(["continent:africa"]);
     const regions = await service.getHierarchy("continent:africa");
     expect(regions.map((item) => item.id)).toEqual(["region:western-africa"]);
+  });
+
+  it("lists every country by name without a location provider", async () => {
+    const countries = await locationsService().getCountries();
+    expect(countries.map((item) => item.id)).toEqual(["country:GH", "country:NG"]);
   });
 
   it("advertises only image authoring even when the legacy video flag is set", () => {

@@ -7,6 +7,16 @@ import { PostgresQuoteSource } from './financial-security/quote-source';
 import { FinancialIncidentOperations, PaystackProviderBroker } from '@crimfig/shared';
 
 function required(name: string): string { const value = process.env[name]; if (!value) throw new Error(`Missing ${name}`); return value; }
+/** Without this column no computer can be read, so nobody could approve or freeze. The version already running stays in place. */
+export async function requireComputerWait(pool: Pick<Pool, 'query'>) {
+  const { rows } = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_schema='financial_authority' AND table_name='admin_devices' AND column_name='usable_from'");
+  if (!rows.length) throw new Error('Run scripts/approval-computers-setup.cjs for this environment before releasing the gateway');
+}
+/** PLAN-0196: without this a transfer Paystack refuses could never be returned. */
+export async function requireSafeSending(pool: Pick<Pool, 'query'>) {
+  const { rows } = await pool.query("SELECT has_column_privilege('financial_authority.intents',attname,'UPDATE') AS ok FROM pg_attribute WHERE attrelid='financial_authority.intents'::regclass AND attname='refused_at' AND NOT attisdropped");
+  if (rows[0]?.ok !== true) throw new Error('Run scripts/approval-computers-setup.cjs for this environment before releasing the gateway');
+}
 export async function startFinancialAuthority() {
   const authorityUrl = new URL(required('FINANCIAL_AUTHORITY_DATABASE_URL'));
   const sourceUrl = new URL(required('FINANCIAL_READ_MODEL_DATABASE_URL'));
@@ -27,6 +37,8 @@ export async function startFinancialAuthority() {
       has_table_privilege(current_user,'financial_authority.admin_devices','INSERT,UPDATE,DELETE,TRUNCATE') OR
       has_table_privilege(current_user,'financial_authority.platform_admins','INSERT,UPDATE,DELETE,TRUNCATE') AS can_rewrite_evidence`);
     if (!independent.rows[0] || Object.values(independent.rows[0]).some(Boolean)) throw new Error('Independent evidence permissions are required');
+    await requireComputerWait(authorityPool);
+    await requireSafeSending(authorityPool);
     const store = new PostgresFinancialAuthority(authorityPool);
     const authKeys = JSON.parse(required('FINANCIAL_AUTH_PUBLIC_KEYS'));
     const workloads = JSON.parse(required('FINANCIAL_WORKLOAD_PUBLIC_KEYS'));
@@ -39,7 +51,7 @@ export async function startFinancialAuthority() {
     if (!['test','live'].includes(environment)) throw new Error('Invalid provider environment');
     const secret = process.env.FINANCIAL_PAYSTACK_SECRET_KEY;
     const adapter = secret ? new IsolatedPaystackAdapter(secret, environment as 'test'|'live')
-      : { submit: async () => { throw new Error('Isolated provider credentials unavailable'); } };
+      : { balanceKobo: async () => { throw new Error('Isolated provider credentials unavailable'); }, submit: async () => { throw new Error('Isolated provider credentials unavailable'); } };
     const executor = new IndependentWithdrawalExecutor(store, adapter, {
       independentlyVerified: async () => {
         const { rows } = await authorityPool.query(`SELECT ready FROM financial_authority.runtime_readiness

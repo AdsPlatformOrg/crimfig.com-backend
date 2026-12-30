@@ -98,7 +98,7 @@ export class TrafficQualityController {
     const read = async (query: any) => rowsOf(await this.db.execute(query));
     const [account] = await read(sql`SELECT p.id, p.display_name, u.email, p.trust_score, p.is_suspended, p.suspension_reason, p.created_at
       FROM ads_promoters p JOIN users u ON u.id = p.user_id WHERE p.id = ${promoterId}::uuid`);
-    if (!account) throw new NotFoundException('Promoter not found');
+    if (!account) throw new NotFoundException('Publisher not found');
     const [websites, clicks, reasons, cohorts, scoreHistory, assessments] = await Promise.all([
       read(sql`SELECT id, domain, trust_score, policy_status FROM ads_promoter_websites WHERE promoter_id = ${promoterId}::uuid ORDER BY domain`),
       read(sql`SELECT count(*)::int AS total, (count(*) FILTER (WHERE is_valid))::int AS accepted, (count(*) FILTER (WHERE NOT is_valid))::int AS rejected

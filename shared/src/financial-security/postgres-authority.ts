@@ -9,13 +9,14 @@ export interface AuthorityConnection {
   query(text: string, values?: unknown[]): Promise<{ rows: any[]; rowCount: number | null }>;
   release(): void;
 }
-export type AuthorityNotice = 'payouts_approved' | 'withdrawals_frozen' | 'withdrawals_unfrozen' | 'device_registered' | 'device_revoked';
+export type AuthorityNotice = 'payouts_approved' | 'withdrawals_frozen' | 'withdrawals_unfrozen' | 'device_registered' | 'device_revoked'
+  | 'withdrawals_resumed' | 'withdrawals_lift_requested' | 'paystack_balance_low' | 'payout_unconfirmed';
 /** Extra writes the gateway needs while it records an approval. The executor never uses them. */
 export interface GatewayTransaction extends AuthorityTransaction {
   waiting(references: string[], reviewedOnly: boolean): Promise<string[]>;
   devicePublicKey(keyId: string, actorId: string, personId: string): Promise<string | null>;
-  /** Registered computers of one account that are still active. */
-  deviceKeyIds(actorId: string): Promise<string[]>;
+  /** Registered computers of one account. Each has a wait before it can approve. */
+  computers(actorId: string): Promise<{ keyIds: string[]; waiting: { keyId: string; usableFrom: string }[] }>;
   consumeStepUp(nonce: string): Promise<void>;
   /** When the evidence checks last completed. */
   checksSeenAt(): Promise<string | null>;
@@ -23,10 +24,11 @@ export interface GatewayTransaction extends AuthorityTransaction {
   notice(kind: AuthorityNotice, actorId: string, detail: object): Promise<void>;
 }
 export interface AuthorityPool { connect(): Promise<AuthorityConnection> }
+const SECURITY_ONLY: AuthorityNotice[] = ['withdrawals_frozen', 'withdrawals_unfrozen', 'withdrawals_resumed', 'paystack_balance_low', 'payout_unconfirmed'];
 /** One notice for the person who acted and one for the security addresses, saved with the change itself. */
 export async function queueNotice(db: Pick<AuthorityConnection, 'query'>, kind: AuthorityNotice, actorId: string, detail: object): Promise<void> {
-  for (const audience of kind.startsWith('withdrawals_') ? ['security'] : ['actor', 'security'])
-    await db.query('INSERT INTO financial_authority.notices(id,kind,audience,actor_id,detail) VALUES($1,$2,$3,$4,$5)', [randomUUID(), kind, audience, actorId, JSON.stringify(detail)]);
+  for (const audience of SECURITY_ONLY.includes(kind) ? ['security'] : ['actor', 'security'])
+    await db.query('INSERT INTO financial_authority.notices(id,kind,audience,actor_id,detail,created_at) VALUES($1,$2,$3,$4,$5,now())', [randomUUID(), kind, audience, actorId, JSON.stringify(detail)]);
 }
 export class PostgresFinancialAuthority implements ExecutionAuthorityStore, PriorityAlertStore {
   /** Evidence tables are SELECT-only for this role, so they cannot be row-locked. Evidence and hold writers
@@ -77,11 +79,12 @@ export class PostgresFinancialAuthority implements ExecutionAuthorityStore, Prio
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended('financial-authority-global-allocation',0))");
       const tx: GatewayTransaction = {
         load: async reference => {
-          const { rows } = await db.query('SELECT * FROM financial_authority.intents WHERE reference=$1 FOR UPDATE', [reference]);
+          const { rows } = await db.query(`SELECT i.*,(SELECT outcome FROM financial_authority.allocations a WHERE a.reference=i.reference) AS outcome
+            FROM financial_authority.intents i WHERE i.reference=$1 FOR UPDATE OF i`, [reference]);
           const row = rows[0]; if (!row) return null;
           if (withdrawalDigest(row.binding) !== row.digest) throw new Error('Intent evidence mismatch');
           return { binding: row.binding, owner: row.confirmed_at ? row.owner_proof : null, reviews: row.reviews, state: row.state,
-            payout: row.payout, closedAttempt: row.closed_attempt } as ExecutionRecord;
+            payout: row.payout, outcome: row.outcome, closedAttempt: row.closed_attempt } as ExecutionRecord;
         },
         assess: async binding => {
           const { rows } = await db.query('SELECT assessment FROM financial_authority.assessments WHERE digest=$1', [withdrawalDigest(binding)]);
@@ -102,7 +105,7 @@ export class PostgresFinancialAuthority implements ExecutionAuthorityStore, Prio
             platformHourUsdCents: Number(t.platform_hour), platformDayUsdCents: Number(t.platform_day), outstandingUsdCents: Number(t.outstanding) };
         },
         platformAdmins: async () => new Map((await db.query('SELECT actor_id,person_id FROM financial_authority.platform_admins WHERE active=true AND observed_at <= clock_timestamp() AND valid_until > clock_timestamp()')).rows.map(r => [r.actor_id, r.person_id])),
-        reviewKeys: async () => Object.fromEntries((await db.query('SELECT key_id,public_key FROM financial_authority.admin_devices WHERE active=true')).rows.map(r=>[r.key_id,r.public_key])),
+        reviewKeys: async () => Object.fromEntries((await db.query('SELECT key_id,public_key FROM financial_authority.admin_devices WHERE active=true AND usable_from<=clock_timestamp()')).rows.map(r=>[r.key_id,r.public_key])),
         consumedNonces: async nonces => new Set((await db.query('SELECT nonce FROM financial_authority.used_nonces WHERE nonce=ANY($1::text[])', [nonces])).rows.map(r => r.nonce)),
         claim: async (binding, payout: PayoutTerms, nonces) => {
           const result = await db.query("UPDATE financial_authority.intents SET state='started',payout=$3 WHERE reference=$1 AND digest=$2 AND state='pending' RETURNING reference", [binding.reference, withdrawalDigest(binding), JSON.stringify(payout)]);
@@ -114,8 +117,11 @@ export class PostgresFinancialAuthority implements ExecutionAuthorityStore, Prio
         closeAttempt: async (reference, attempt) => { await db.query("UPDATE financial_authority.intents SET closed_attempt=$2 WHERE reference=$1 AND state='pending' AND closed_attempt<$2", [reference, attempt]); },
         waiting: async (references, reviewedOnly) => (await db.query(`SELECT reference FROM financial_authority.intents WHERE reference=ANY($1::text[]) AND state='pending'
           AND confirmed_at IS NOT NULL AND (NOT $2::boolean OR jsonb_array_length(reviews)>0) ORDER BY confirmed_at`, [references, reviewedOnly])).rows.map(r => r.reference),
-        devicePublicKey: async (keyId, actorId, personId) => (await db.query('SELECT public_key FROM financial_authority.admin_devices WHERE key_id=$1 AND actor_id=$2 AND person_id=$3 AND active=true', [keyId, actorId, personId])).rows[0]?.public_key ?? null,
-        deviceKeyIds: async actorId => (await db.query('SELECT key_id FROM financial_authority.admin_devices WHERE actor_id=$1 AND active=true ORDER BY key_id', [actorId])).rows.map(r => r.key_id),
+        devicePublicKey: async (keyId, actorId, personId) => (await db.query('SELECT public_key FROM financial_authority.admin_devices WHERE key_id=$1 AND actor_id=$2 AND person_id=$3 AND active=true AND usable_from<=clock_timestamp()', [keyId, actorId, personId])).rows[0]?.public_key ?? null,
+        computers: async actorId => {
+          const { rows } = await db.query('SELECT key_id,usable_from,usable_from<=clock_timestamp() AS usable FROM financial_authority.admin_devices WHERE actor_id=$1 AND active=true ORDER BY key_id', [actorId]);
+          return { keyIds: rows.filter(r => r.usable).map(r => r.key_id), waiting: rows.filter(r => !r.usable).map(r => ({ keyId: r.key_id, usableFrom: new Date(r.usable_from).toISOString() })) };
+        },
         consumeStepUp: async nonce => { await db.query("INSERT INTO financial_authority.workload_nonces(key_id,nonce) VALUES('reviewer-code',$1)", [nonce]); },
         checksSeenAt: async () => { const at = (await db.query("SELECT observed_at FROM financial_authority.service_heartbeats WHERE service='evidence'")).rows[0]?.observed_at; return at ? new Date(at).toISOString() : null; },
         attachReview: async (reference, review) => {
@@ -144,6 +150,21 @@ export class PostgresFinancialAuthority implements ExecutionAuthorityStore, Prio
       await db.query('INSERT INTO financial_authority.audit(reference,event) VALUES($1,$2)', [reference, 'provider_outcome_unknown']);
     });
   }
+  async recordRefused(reference: string, digest: string): Promise<void> {
+    await this.atomic(async db => {
+      const result = await db.query("UPDATE financial_authority.intents SET state='unknown',refused_at=clock_timestamp() WHERE reference=$1 AND digest=$2 AND state='started' RETURNING reference", [reference, digest]);
+      if (result.rowCount !== 1) throw new Error('Submission state conflict');
+      await db.query('INSERT INTO financial_authority.audit(reference,event) VALUES($1,$2)', [reference, 'provider_refused']);
+    });
+  }
+  async recordLowBalance(reference: string): Promise<void> {
+    await this.atomic(async db => {
+      await db.query("SELECT pg_advisory_xact_lock(hashtextextended('financial-authority-global-allocation',0))");
+      await db.query('INSERT INTO financial_authority.audit(reference,event) VALUES($1,$2)', [reference, 'paystack_balance_low']);
+      const today = await db.query("SELECT 1 FROM financial_authority.notices WHERE kind='paystack_balance_low' AND created_at>clock_timestamp()-interval '24 hours' LIMIT 1");
+      if (!today.rows.length) await queueNotice(db, 'paystack_balance_low', 'system', {});
+    });
+  }
   async ingestTrustedEvent(event: TrustedSecurityEvent, now: number): Promise<void> {
     const intents = financialAlertIntents(event, now);
     const id = `${event.environment}:${event.source}:${event.id}`;
@@ -159,9 +180,16 @@ export class PostgresFinancialAuthority implements ExecutionAuthorityStore, Prio
         (id,incident_id,recipient,environment,severity,submission_due_at,acknowledgement_due_at) VALUES($1,$2,$3,$4,$5,$6,$7)`,
         [intent.id, id, intent.recipient, event.environment, intent.severity, new Date(intent.submissionDueAt), new Date(intent.acknowledgementDueAt)]);
       // Source validation occurs before this method. Public requests cannot choose a containment scope.
-      await db.query('INSERT INTO financial_authority.holds(scope,reason) VALUES($1,$2) ON CONFLICT(scope) DO UPDATE SET active=true,reason=EXCLUDED.reason', [`environment:${event.environment}`, id]);
+      // An outage never replaces the reason of a stop that needs two people, because an outage stop ends by itself.
+      await db.query(`INSERT INTO financial_authority.holds AS h(scope,reason) VALUES($1,$2) ON CONFLICT(scope) DO UPDATE SET active=true,
+        reason=CASE WHEN h.active AND $3::boolean THEN h.reason ELSE EXCLUDED.reason END,
+        created_at=CASE WHEN h.active THEN h.created_at ELSE clock_timestamp() END`, [`environment:${event.environment}`, id, event.kind === 'protection_outage']);
       await db.query('INSERT INTO financial_authority.audit(reference,event) VALUES($1,$2)', [id, 'security_incident_contained']);
     });
+  }
+  /** Ends outage stops once the checks have been healthy for 5 minutes. The database decides; see close_recovered_outages. */
+  async closeRecoveredOutages(environment: 'test' | 'live'): Promise<void> {
+    await this.atomic(db => db.query('SELECT financial_authority.close_recovered_outages($1)', [environment]));
   }
   async lease(limit: number, now: number): Promise<AlertLease[]> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20 || !Number.isSafeInteger(now)) throw new Error('Invalid lease request');

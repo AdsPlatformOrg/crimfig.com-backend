@@ -42,8 +42,7 @@ run('PLAN-0190 click protection on PostgreSQL', () => {
     if (url.hostname !== '127.0.0.1' || url.port !== '25453' || url.pathname !== '/plan0009_test' || url.username !== 'plan0009test') throw Error('Refusing non-disposable database');
     Object.assign(process.env, {
       ADS_IMPRESSION_SIGNING_KEY: 'plan0190-local-impression-signing-key', ADS_EVIDENCE_HASH_SECRET: 'plan0190-local-evidence-secret-32-bytes',
-      ADS_PAID_SERVING_ENABLED: 'true', ADS_PAID_RELEASE_ENABLED: 'true', ADS_CPC_PROCESSOR_START: new Date(Date.now() - 3600_000).toISOString(),
-      ADS_AUCTION_POLICY_APPROVAL: JSON.stringify({ version: 'plan0190', approvedBy: 'JED', approvedAt: '2026-11-03T00:00:00Z', pricing: 'second_price', bidderGrouping: 'advertiser', floors: 'bid_and_clearing', fractionalClosure: 'write_off_subcent', pctrBasisPoints: 150, eventWindowMs: 900000, ingestionToleranceMs: 60000 }),
+      ADS_CPC_PROCESSOR_START: new Date(Date.now() - 3600_000).toISOString(),
     });
     for (const key of ['ADS_TRAFFIC_ASSESSMENT_POLICY_VERSION', 'ADS_CPC_PROCESSOR_ACTOR', 'ADS_IN_PROCESS_CRON_ENABLED', 'ADS_TRAFFIC_QUALITY_CRON_ENABLED', 'ADS_CRON_TRAFFIC_QUALITY_ENABLED']) delete process.env[key];
     pool = new Pool({ connectionString: url.href, max: 12 });
@@ -91,8 +90,8 @@ run('PLAN-0190 click protection on PostgreSQL', () => {
   async function show(s: Site, c: Campaign, ip: string) {
     const opportunityId = randomUUID(), clearingPriceMicros = reservePriceMicrosForModel('cpc'), priceNanos = eventPriceNanos('cpc', clearingPriceMicros).toString();
     const held = await billing.reserve({ serveBefore: new Date(Date.now() + 9000).toISOString(), opportunityId, campaignId: c.id, creativeId: c.creative.id, submissionId: c.submissionId, contentRevision: 1,
-      promoterId: s.promoter.id, websiteId: s.website.id, slotId: s.slot.id, policyVersion: 'plan0190', priceNanos, clearingPriceMicros, visitorKey: randomUUID().replace(/-/g, '').repeat(2), ipHash: tokens().hashIp(ip),
-      decision: { requestId: opportunityId, winnerCampaignId: c.id, winnerCreativeId: c.creative.id, clearingPriceMicros, billingPriceNanos: priceNanos, policyVersion: 'plan0190', bidderGroupingMode: 'advertiser', tieSeed: 'fixture', candidateCount: 1, eligibleGroupCount: 1, evaluatedCandidates: [], excludedCandidates: [] } } as any) as any;
+      promoterId: s.promoter.id, websiteId: s.website.id, slotId: s.slot.id, policyVersion: 'auction-v1', priceNanos, clearingPriceMicros, visitorKey: randomUUID().replace(/-/g, '').repeat(2), ipHash: tokens().hashIp(ip),
+      decision: { requestId: opportunityId, winnerCampaignId: c.id, winnerCreativeId: c.creative.id, clearingPriceMicros, billingPriceNanos: priceNanos, policyVersion: 'auction-v1', bidderGroupingMode: 'advertiser', tieSeed: 'fixture', candidateCount: 1, eligibleGroupCount: 1, evaluatedCandidates: [], excludedCandidates: [] } } as any) as any;
     const issued = await billing.issue(held.reservationId, held.bindingFingerprint) as any;
     const token = tokens().generateToken({ servedId: issued.serveId, placementId: '00000000-0000-4000-8000-00000000cf03', campaignId: c.id, creativeId: c.creative.id, promoterId: s.promoter.id, ipHash: tokens().hashIp(ip) });
     return { token, ip, serveId: issued.serveId as string, reservationId: held.reservationId as string };
@@ -120,6 +119,26 @@ run('PLAN-0190 click protection on PostgreSQL', () => {
     await requireServiceSchema(db, 'ads');
     await requireServiceSchema(db, 'billing');
   });
+
+  test('PLAN0205 the switch starts on; turning it off stops new paid ads but still charges for ads already shown', async () => {
+    expect(await one("select enabled, is_locked_off from program_feature_switches where key='paid_ads'")).toEqual({ enabled: true, is_locked_off: false });
+    const s = await site(), c = await campaign();
+    const shown = await show(s, c, '203.0.113.77');
+    const issue = billing.issue.bind(billing);
+    const turn = (enabled: boolean) => pool.query("update program_feature_switches set enabled=$1 where key='paid_ads'", [enabled]);
+    try {
+      // Switched off between the reservation and the issue: Billing checks again and issues nothing.
+      jest.spyOn(billing, 'issue').mockImplementationOnce(async (id, fingerprint) => { await turn(false); return issue(id, fingerprint); });
+      await expect(show(s, c, '203.0.113.78')).rejects.toMatchObject({ response: { code: 'PAID_ADS_OFF' } });
+      await expect(show(s, c, '203.0.113.79')).rejects.toMatchObject({ response: { code: 'PAID_ADS_OFF' } });
+      expect((await one('select count(*)::int n from ads_serves where website_id=$1', [s.website.id])).n).toBe(1);
+      await wait(350);
+      await click(shown);
+      await cycle(c);
+      expect(await billed(s)).toBe(1);
+    } finally { await turn(true); }
+    await expect(show(s, c, '203.0.113.80')).resolves.toMatchObject({ serveId: expect.any(String) });
+  }, 30000);
 
   test('5 devices on one router: only 1 is paid, even at the same moment on different servers', async () => {
     const s = await site(), c = await campaign();
@@ -242,7 +261,8 @@ run('PLAN-0190 click protection on PostgreSQL', () => {
     expect(await billed(s)).toBe(10);
     await cycle(c);
     const operators = [await user(), await user()];
-    const clearance = new AdClearanceService(db, { get: () => JSON.stringify(operators) } as any);
+    for (const id of operators) await pool.query("insert into platform_user_role_grants(user_id,role_key,scope,state,source) values($1,'super_admin','auth_finance','active','fixture')", [id]);
+    const clearance = new AdClearanceService(db);
     await pool.query("update ads_promoter_settlement_items set hold_expires_at=now()-interval '1 minute' where promoter_id=$1", [s.promoter.id]);
     const item = await one('select id from ads_promoter_settlement_items where promoter_id=$1 order by created_at limit 1', [s.promoter.id]);
     const draft = await clearance.prepare(operators[0], item.id, 'fixture');

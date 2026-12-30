@@ -2,7 +2,7 @@ import {BadRequestException,ConflictException,Inject,Injectable,NotFoundExceptio
 import {and,desc,eq,sql} from 'drizzle-orm';
 import {randomUUID} from 'crypto';
 import * as s from '@crimfig/database/schema';
-import {adEventJournalMatches,appendAdEvidence,adDigest,evidenceSignature,stableAdValue,validEvidenceSignature} from '@crimfig/shared';
+import {adEventJournalMatches,appendAdEvidence,adDigest,evidenceSignature,stableAdValue,validEvidenceSignature,paidAdsSwitchedOn} from '@crimfig/shared';
 import {paidDeliveryReadiness} from './paid-delivery-policy';
 import {OpportunityClient} from '../billing/opportunity-client';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -47,7 +47,7 @@ export class EvidenceService {
     const result=await this.db.execute(sql`SELECT (SELECT count(*)::int FROM ads_opportunity_reservations WHERE NOT is_simulated AND state='CLAIMED' AND settled_at IS NULL) AS retained_claims,
       (SELECT count(*)::int FROM ads_interactions e JOIN ads_serves v ON v.id=e.serve_id WHERE v.inventory_class='paid' AND NOT EXISTS(SELECT 1 FROM ads_event_assessments a WHERE a.event_id=e.id)) AS unassessed_events,
       (SELECT max(created_at) FROM ads_evidence_records) AS latest_evidence_at,
-      (SELECT count(*)::int FROM ads_traffic_controls WHERE is_active AND expires_at>now()) AS active_controls`);return {...(result.rows??result)[0],paidDelivery:paidDeliveryReadiness()};
+      (SELECT count(*)::int FROM ads_traffic_controls WHERE is_active AND expires_at>now()) AS active_controls`);return {...(result.rows??result)[0],paidDelivery:paidDeliveryReadiness(await paidAdsSwitchedOn(this.db))};
   }
   /** Pull-based export for an independently operated append-only archiver. No independent storage is implied by returning this envelope. */
   async checkpoint(partition:string){

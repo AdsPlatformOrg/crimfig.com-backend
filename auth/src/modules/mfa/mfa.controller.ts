@@ -4,8 +4,9 @@ import {
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { IsString, MinLength, MaxLength, Length, IsOptional } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ThrottlerGuard } from '@nestjs/throttler';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
+import { EmailCodeService } from './email-code.service';
 import { MfaService } from './mfa.service';
 import { JwtAuthGuard } from '../../guards/jwt-auth.guard';
 import { MfaChallengeGuard } from '../../guards/mfa-challenge.guard';
@@ -46,13 +47,20 @@ class VerifyMfaDto {
   clientId?: string;
 }
 
+class VerifyEmailCodeDto {
+  @ApiProperty({ description: '6-digit code sent to the account email address' })
+  @IsString()
+  @Length(6, 6)
+  code!: string;
+}
+
 // ── Controller ────────────────────────────────────────────────────────────────
 
 @ApiTags('MFA')
 @UseGuards(ThrottlerGuard)
 @Controller({ path: 'mfa', version: '1' })
 export class MfaController {
-  constructor(private readonly mfaService: MfaService) {}
+  constructor(private readonly mfaService: MfaService, private readonly emailCodes: EmailCodeService) {}
 
   @Get('status')
   @UseGuards(JwtAuthGuard)
@@ -99,7 +107,36 @@ export class MfaController {
       fingerprint,
     );
 
-    res.cookie('crimfig_rt', tokens.refreshToken, {
+    this.startSession(res, tokens.refreshToken);
+    return tokens;
+  }
+
+  @Post('email-code')
+  @UseGuards(MfaChallengeGuard)
+  @Throttle({ short: { limit: 2, ttl: 1_000 }, medium: { limit: 10, ttl: 60_000 } })
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Email a sign-in code to a staff member, after the password was accepted' })
+  sendEmailCode(@CurrentUser() user: JwtPayload) {
+    return this.emailCodes.send(user);
+  }
+
+  @Post('email-code/verify')
+  @UseGuards(MfaChallengeGuard)
+  @Throttle({ short: { limit: 3, ttl: 1_000 }, medium: { limit: 20, ttl: 60_000 } })
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Finish a staff sign-in with the emailed code and issue a token pair' })
+  async verifyEmailCode(@CurrentUser() user: JwtPayload, @Body() dto: VerifyEmailCodeDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const tokens = await this.emailCodes.verify(user, dto.code, 'crimfig_auth', req.headers['x-device-fingerprint'] as string | undefined);
+    this.startSession(res, tokens.refreshToken);
+    return tokens;
+  }
+
+  private startSession(res: Response, refreshToken: string) {
+    res.cookie('crimfig_rt', refreshToken, {
       httpOnly: true,
       secure: config.IS_PRODUCTION,
       sameSite: 'strict',
@@ -107,8 +144,6 @@ export class MfaController {
       domain: config.SECURITY.COOKIE_DOMAIN,
       path: '/api/v1/auth',
     });
-
-    return tokens;
   }
 
   @Post('totp/disable')

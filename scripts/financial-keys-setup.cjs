@@ -38,6 +38,8 @@ function plan(current, gatewayName) {
   if (JSON.stringify(people) !== JSON.stringify(before)) add('gateway', 'FINANCIAL_AUTH_PUBLIC_KEYS', JSON.stringify(people), 'Auth added');
   const services = list(gateway.FINANCIAL_WORKLOAD_PUBLIC_KEYS), id = keyId(checksKey);
   if (!services[id]) add('gateway', 'FINANCIAL_WORKLOAD_PUBLIC_KEYS', JSON.stringify({ ...services, [id]: { publicKey: publicPem(checksKey), role: 'evidence' } }), 'withdrawal checks added');
+  // PLAN-0194: the job that registers computers checks Auth's signature itself.
+  link('ads', 'FINANCIAL_AUTH_PUBLIC_KEYS', gatewayName);
   const missing = ['FINANCIAL_AUTHORITY_DATABASE_URL', 'FINANCIAL_READ_MODEL_DATABASE_URL'].filter(name => !ads[name]);
   return { changes, missing };
 }

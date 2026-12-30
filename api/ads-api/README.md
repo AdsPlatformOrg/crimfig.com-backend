@@ -33,7 +33,7 @@ Platform Admin and staff assignments are authoritative database rows in platform
 
 The Platform access page at /admin/access uses Auth's /api/v1/auth/platform-access endpoints. Creating or reviewing a change requires fresh eligible TOTP under the existing MFA recovery policy. A different active Platform Admin approves the unchanged proposal within 3 days. The last eligible administrator per scope is protected. Normal profile/signup APIs cannot assign roles. Tokens, request data and organization ownership never confer staff membership.
 
-ADS_STAFF_ROLE_GRANTS, AUTH_STAFF_ROLE_GRANTS and BILLING_STAFF_ROLE_GRANTS are legacy import sources only, unused by the upgraded runtime. Remove them from their former services only after all services have completed PLAN-0156 cutover and membership has been verified. Keep BILLING_SETTLEMENT_OPERATOR_IDS, BILLING_REFUND_OPERATOR_IDS, worker identities and financial/MFA signing configuration: these remain separate authorities.
+ADS_STAFF_ROLE_GRANTS, AUTH_STAFF_ROLE_GRANTS and BILLING_STAFF_ROLE_GRANTS are legacy import sources only, unused by the upgraded runtime. Remove them from their former services only after all services have completed PLAN-0156 cutover and membership has been verified. Keep worker identities and financial/MFA signing configuration: these remain separate authorities.
 
 | Action | Explicit grant required |
 | --- | --- |

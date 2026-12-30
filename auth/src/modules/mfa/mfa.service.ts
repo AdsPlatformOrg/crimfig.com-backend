@@ -87,7 +87,7 @@ export class MfaService {
    * Runs one attempt at a time per account. Work returns a failure instead of throwing, so the failed attempt is
    * saved with the transaction and still counts towards the limit.
    */
-  private async attempt<T extends object>(userId: string, work: (tx: any, now: number) => Promise<T | Failure>): Promise<T> {
+  async attempt<T extends object>(userId: string, work: (tx: any, now: number) => Promise<T | Failure>): Promise<T> {
     const result = await this.db.transaction(async tx => {
       await tx.execute(sql`set local lock_timeout = '3s'`);
       await tx.execute(sql`set local statement_timeout = '8s'`);
@@ -111,7 +111,7 @@ export class MfaService {
     throw new ForbiddenException({ statusCode: 403, code: result.failure === 'password' ? 'PASSWORD_REJECTED' : 'CODE_REJECTED',
       message: result.failure === 'password' ? 'Password was not accepted' : 'That code was not accepted' });
   }
-  private async activeUser(tx: any, userId: string) {
+  async activeUser(tx: any, userId: string) {
     const [user] = await tx.select().from(schema.users).where(eq(schema.users.id, userId)).for('update');
     return user && user.status !== 'SUSPENDED' && user.status !== 'DELETED' ? user : null;
   }
@@ -233,7 +233,11 @@ export class MfaService {
    * PLAN-0191. Checks a fresh authenticator code for one money action and saves the result in the same transaction.
    * Wrong codes count towards the shared limit. Backup codes are never accepted.
    */
-  async confirmMoneyAction<T extends object>(userId: string, code: string, save: (tx: any) => Promise<T>): Promise<T> {
+  confirmMoneyAction<T extends object>(userId: string, code: string, save: (tx: any) => Promise<T>): Promise<T> {
+    return this.confirmAdminAction(userId, code, FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs, save);
+  }
+  /** The same check with the wait the action needs. Anything that decides who can approve withdrawals uses recoveryCooldownMs. */
+  async confirmAdminAction<T extends object>(userId: string, code: string, waitMs: number, save: (tx: any) => Promise<T>): Promise<T> {
     const result = await this.attempt<{ saved: T } | { blocked: 'missing' | 'waiting' | 'role' }>(userId, async (tx, now) => {
       const user = await this.activeUser(tx, userId);
       if (user?.status !== 'ACTIVE') return { failure: 'account' };
@@ -242,15 +246,15 @@ export class MfaService {
       const devices = await this.devices(tx, userId, 'TOTP');
       if (!devices.length) return { blocked: 'missing' };
       if (!devices.some((device: any) => device.confirmedAt
-        && now - new Date(device.confirmedAt).getTime() >= FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs)) return { blocked: 'waiting' };
-      if (!await this.consumeFinancialTotp(tx, userId, code, now, FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs)) return { failure: 'code' };
+        && now - new Date(device.confirmedAt).getTime() >= waitMs)) return { blocked: 'waiting' };
+      if (!await this.consumeFinancialTotp(tx, userId, code, now, waitMs)) return { failure: 'code' };
       return { saved: await save(tx) };
     });
     if ('saved' in result) return result.saved;
     if (result.blocked === 'role') throw new ForbiddenException('Only a Platform Admin can confirm this action.');
     throw new ForbiddenException(result.blocked === 'missing'
       ? { statusCode: 403, code: 'AUTHENTICATOR_REQUIRED', message: 'Set up an authenticator app before you use this action.' }
-      : { statusCode: 403, code: 'AUTHENTICATOR_WAITING', message: `A new authenticator app can confirm money actions ${FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs / 60_000} minutes after setup.` });
+      : { statusCode: 403, code: 'AUTHENTICATOR_WAITING', message: `A new authenticator app can confirm this ${waitMs < 3_600_000 ? `${waitMs / 60_000} minutes` : `${waitMs / 3_600_000} hours`} after setup.` });
   }
 
   // ── Turning off and resetting ─────────────────────────────────────────────

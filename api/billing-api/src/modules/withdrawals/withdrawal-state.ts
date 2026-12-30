@@ -51,13 +51,15 @@ export function verifiedTransferOutcome(expected: ReservedTransfer, data: unknow
     throw new Error('Invalid reserved transfer binding');
   }
   const recipient = value?.recipient as Record<string, unknown> | null;
+  // Paystack never pays a rejected, blocked or abandoned transfer.
+  const outcome = ['rejected', 'blocked', 'abandoned'].includes(value?.status as string) ? 'failed' : value?.status as string;
   if (!value || value.reference !== expected.reference || value.amount !== expected.amountKobo ||
       value.currency !== 'NGN' || value.domain !== expected.domain ||
       recipient?.recipient_code !== expected.recipientCode ||
       typeof value.transfer_code !== 'string' || !/^TRF_[A-Za-z0-9]+$/.test(value.transfer_code) ||
       (expected.transferCode != null && value.transfer_code !== expected.transferCode) ||
-      !['success', 'failed', 'reversed'].includes(value.status as string)) {
+      !['success', 'failed', 'reversed'].includes(outcome)) {
     throw new Error('Provider transfer does not match reserved withdrawal');
   }
-  return value.status as TransferOutcome;
+  return outcome as TransferOutcome;
 }

@@ -1,8 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { BrevoClient } from '@getbrevo/brevo';
 import { config } from '../../config/config';
-import type { SecurityEmailKind } from '@crimfig/database/schema';
-import { securityNoticeText } from './security-notice-text';
+import { type NoticeKind, securityNoticeText } from './security-notice-text';
 import { CrimfigLogger, escapeHtml, sanitizeMonitorString } from '@crimfig/shared';
 
 export interface WithdrawalCodeEmail { code: string; amountUsdCents: number; bankName: string; accountEnding: string }
@@ -98,25 +97,26 @@ export class EmailService {
 
   /**
    * Send email address verification link.
-   * The token is a short-lived signed JWT (5-minute expiry).
+   * The token is a signed JWT that lasts 24 hours. True means the email provider accepted the email.
    */
-  async sendVerificationEmail(to: { email: string; name?: string }, token: string): Promise<void> {
-    await this.send({ to, ...this.buildVerificationEmail(to.name, token) });
+  async sendVerificationEmail(to: { email: string; name?: string }, token: string): Promise<boolean> {
+    return this.send({ to, ...this.buildVerificationEmail(to.name, token) });
   }
 
   private buildVerificationEmail(name: string | undefined, token: string) {
     const verifyUrl = `${config.APP.AUTH_WEB_URL}/verify-email?token=${encodeURIComponent(token)}`;
     return {
-      subject: 'Verify your CrimFig email address',
+      subject: 'Confirm your CrimFig email address',
+      textContent: `Confirm your email\n\nOpen this link to confirm your email address. You need to do this before you can add money or show ads. The link works for 24 hours.\n\n${verifyUrl}\n\nIf you did not create a CrimFig account, you can safely ignore this email.`,
       htmlContent: `
         <div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
-          <h2 style="color:#171B2A;font-weight:700;">Verify your email</h2>
+          <h2 style="color:#171B2A;font-weight:700;">Confirm your email</h2>
           <p>Hi${name ? ` ${escapeHtml(name)}` : ''},</p>
-          <p>Click the button below to verify your email address. This link expires in <strong>5 minutes</strong>.</p>
+          <p>Press the button below to confirm your email address. You need to do this before you can add money or show ads. This link works for <strong>24 hours</strong>.</p>
           <p style="margin:32px 0;">
             <a href="${verifyUrl}"
                style="background:#D4143A;color:#ffffff;padding:14px 28px;border-radius:8px;text-decoration:none;font-weight:600;display:inline-block;">
-              Verify Email
+              Confirm email
             </a>
           </p>
           <p style="color:#6B7280;font-size:13px;">Or copy this URL: <code>${verifyUrl}</code></p>
@@ -215,8 +215,23 @@ export class EmailService {
         <p>This code works once and expires in 10 minutes.</p><p>${warning}</p></div>` };
   }
 
+  /** For staff sign-in only. The code is only in the body, never in the subject or a log. */
+  async sendSignInCode(to: { email: string }, details: { code: string; minutes: number }): Promise<boolean> {
+    return this.send({ to, ...this.buildSignInCode(details) });
+  }
+  private buildSignInCode({ code, minutes }: { code: string; minutes: number }) {
+    const use = `It works once and expires in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`;
+    const warning = 'Never share this code. CrimFig staff will never ask for it. If you are not signing in, someone knows your password: change it right away.';
+    return { subject: 'Your CrimFig sign-in code',
+      textContent: `Your code is ${code}\n\nUse it to finish signing in to CrimFig. ${use}\n\n${warning}`,
+      htmlContent: `<div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
+        <h2 style="font-weight:700;">Finish signing in</h2>
+        <p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:24px 0;">${code}</p>
+        <p>${use}</p><p>${warning}</p></div>` };
+  }
+
   /** Same content for every address. Returns false when it should be tried again. */
-  async sendSecurityNotice(recipients: readonly string[], kind: SecurityEmailKind, detail: Record<string, unknown>, at: Date): Promise<boolean> {
+  async sendSecurityNotice(recipients: readonly string[], kind: NoticeKind, detail: Record<string, unknown>, at: Date): Promise<boolean> {
     if (!recipients.length || !this.client) return false;
     const message = this.buildSecurityNotice(kind, detail, at);
     try {
@@ -225,13 +240,15 @@ export class EmailService {
       return true;
     } catch { this.logger.warn('Security email was not accepted; it will be tried again', { kind }); return false; }
   }
-  private buildSecurityNotice(kind: SecurityEmailKind, detail: Record<string, unknown>, at: Date) {
-    const { subject, body, ignore } = securityNoticeText(kind, detail);
+  private buildSecurityNotice(kind: NoticeKind, detail: Record<string, unknown>, at: Date) {
+    const { subject, body, ignore, link } = securityNoticeText(kind, detail);
+    const url = link && new URL(link.path, config.APP.ADS_WEB_URL).href;
     const when = `Time: ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
     const lines = [body, when, ...(ignore ? [ignore] : [])];
-    return { subject: `${config.NODE_ENV === 'production' ? '' : '[Test] '}${subject}`, textContent: lines.join('\n\n'),
+    return { subject: `${config.NODE_ENV === 'production' ? '' : '[Test] '}${subject}`, textContent: [...lines, ...(link ? [`${link.label}: ${url}`] : [])].join('\n\n'),
       htmlContent: `<div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
-        <h2 style="font-weight:700;">${escapeHtml(subject)}</h2>${lines.map(line => `<p>${escapeHtml(line)}</p>`).join('')}</div>` };
+        <h2 style="font-weight:700;">${escapeHtml(subject)}</h2>${lines.map(line => `<p>${escapeHtml(line)}</p>`).join('')}${
+        link ? `<p><a style="color:#A80F32;font-weight:600;" href="${escapeHtml(url!)}">${escapeHtml(link.label)}</a></p>` : ''}</div>` };
   }
 
   async sendWelcomeEmail(to: { email: string }): Promise<void> {
@@ -240,7 +257,7 @@ export class EmailService {
 
   private buildWelcomeEmail() {
     const campaignsUrl = new URL('/campaigns', config.APP.ADS_WEB_URL).href;
-    const promoterUrl = new URL('/promoter', config.APP.ADS_WEB_URL).href;
+    const promoterUrl = new URL('/publisher', config.APP.ADS_WEB_URL).href;
     const supportUrl = new URL('/support', config.APP.AUTH_WEB_URL).href;
     const intro = 'Your email is verified and you’re ready to get started. We’re glad you’re here!';
     const sections = [
@@ -251,9 +268,9 @@ export class EmailService {
         url: campaignsUrl,
       },
       {
-        title: 'Promoters',
+        title: 'Publishers',
         description: 'Add your website, set up ad slots, and earn from eligible ad activity.',
-        link: 'Open Promoter Hub',
+        link: 'Open Publisher Hub',
         url: promoterUrl,
       },
       {
@@ -326,7 +343,10 @@ export class EmailService {
         })
       },
       { id: 'withdrawal-code', name: 'Withdrawal code', ...this.buildWithdrawalCode({ code: '000000', amountUsdCents: 2500, bankName: 'Example Bank', accountEnding: '0000' }) },
+      { id: 'sign-in-code', name: 'Staff sign-in code', ...this.buildSignInCode({ code: '000000', minutes: 10 }) },
       { id: 'security-notice', name: 'Security notice', ...this.buildSecurityNotice('password_changed', {}, new Date('2026-01-01T10:00:00Z')) },
+      { id: 'review-request', name: 'Review request', ...this.buildSecurityNotice('review_requested', { submissionId: '00000000-0000-4000-8000-000000000000', title: 'Example campaign', newAds: 0 }, new Date('2026-01-01T10:00:00Z')) },
+      { id: 'review-result', name: 'Review result', ...this.buildSecurityNotice('campaign_rejected', { campaignId: '00000000-0000-4000-8000-000000000000', title: 'Example campaign', reason: 'There is a problem with the link people open.' }, new Date('2026-01-01T10:00:00Z')) },
       { id: 'support-ack', name: 'Support request received', ...this.buildSupportEmailContent('ack', ticket) },
       { id: 'support-reply', name: 'Support reply', ...this.buildSupportEmailContent('reply', ticket) },
       { id: 'support-staff', name: 'Staff support notification', ...this.buildSupportEmailContent('staff', ticket) },

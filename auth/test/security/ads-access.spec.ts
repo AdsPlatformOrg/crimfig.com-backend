@@ -16,6 +16,7 @@ import { AdsAccessGuard } from '../../../api/ads-api/src/modules/security/ads-ac
 import { AdsStaffGrants } from '../../../api/ads-api/src/modules/security/ads-staff-grants';
 import { adsCorsOptions } from '../../../api/ads-api/src/modules/security/ads-cors';
 import { ModerationController } from '../../../api/ads-api/src/modules/moderation/moderation.controller';
+import { SubmissionReviewService } from '../../../api/ads-api/src/modules/moderation/submission-review.service';
 import { ModerationService } from '../../../api/ads-api/src/modules/moderation/moderation.service';
 import { AdsBillingController } from '../../../api/ads-api/src/modules/billing/ads-billing.controller';
 import { AdsEscrowService } from '../../../api/ads-api/src/modules/billing/ads-escrow.service';
@@ -36,7 +37,7 @@ const escrow = { getBillingOverview: jest.fn(async (userId: string) => ({ userId
 const settlement = { getHistoricalBatches: jest.fn(async () => []), processPendingSettlement: jest.fn(), settleFundedCampaign: jest.fn(async () => ({ status: 'completed' })) };
 const conversions = { getPixelScript: jest.fn(() => '// pixel'), ingestConversion: jest.fn(), getConversions: jest.fn(async () => []) };
 const uploads = { getMediaStream: jest.fn(async () => ({ stream: Readable.from('preview'), contentType: 'image/png', contentLength: 7 })) };
-const adstation = { updateWebsiteAdstationStatus: jest.fn(async () => ({ status: 'suspended' })), checkConsiderationSlotHealth: jest.fn(async () => ({ status: 'healthy' })), recordDirectEvent: jest.fn(async () => ({ status: 'recorded' })) };
+const adstation = { updateWebsiteAdstationStatus: jest.fn(async () => ({ status: 'suspended' })), checkConsiderationSlotHealth: jest.fn(async () => ({ status: 'healthy' })), recordDirectEvent: jest.fn(async () => ({ status: 'recorded' })), adminGetSlotEmbed: jest.fn(async () => ({ htmlSnippet: '<ins>' })) };
 const promoters = { getOrCreatePromoter: jest.fn(async (userId: string) => ({ id: `promoter-${userId}` })) };
 const verification = { retestWebsite: jest.fn(async () => ({ isVerified: true, status: 'verified', errorMessage: null, website: { verificationToken: 'internal' } })) };
 let status = 'ACTIVE';
@@ -69,7 +70,7 @@ describe('Ads production guards and controllers over HTTP', () => {
           { provide: DATABASE_TOKEN, useValue: database },
           { provide: ConfigService, useValue: { get: () => undefined } }, AdsStaffGrants,
           { provide: APP_GUARD, useClass: AdsAccessGuard },
-          { provide: ModerationService, useValue: moderation }, { provide: AdsEscrowService, useValue: escrow },
+          { provide: ModerationService, useValue: moderation }, { provide: SubmissionReviewService, useValue: {} }, { provide: AdsEscrowService, useValue: escrow },
           { provide: AdsSettlementService, useValue: settlement }, { provide: DeferredAuditService, useValue: {} },
           { provide: ConversionsService, useValue: conversions },
           { provide: UploadsService, useValue: uploads },
@@ -114,6 +115,26 @@ describe('Ads production guards and controllers over HTTP', () => {
     expect(response.status).toBe(201);
     expect(verification.retestWebsite).toHaveBeenCalledWith(id, 'html_meta', id);
     expect(await response.json()).toEqual({ status: 'success', data: { isVerified: true, status: 'verified', errorMessage: null } });
+  });
+
+  it('PLAN0207 only ads and platform admins can read the ad code of any slot', async () => {
+    const read = (slot = id, init: RequestInit = { headers: headers() }) => fetch(`${base}/api/v1/admin/ads/slots/${slot}/embed`, init);
+    const grant = jest.spyOn(grants, 'rolesFor');
+    expect((await read(id, {})).status).toBe(401);
+    for (const roles of [[], ['ads_support'], ['ads_reviewer'], ['ads_finance'], ['ads_manager']] as any[]) {
+      grant.mockResolvedValue(roles);
+      expect((await read()).status).toBe(403);
+    }
+    grant.mockResolvedValue(['ads_admin']);
+    expect((await read('not-an-id')).status).toBe(400);
+    expect(adstation.adminGetSlotEmbed).not.toHaveBeenCalled();
+    for (const role of ['ads_admin', 'super_admin'] as any[]) {
+      grant.mockResolvedValue([role]);
+      const response = await read();
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ status: 'success', data: { htmlSnippet: '<ins>' } });
+    }
+    expect(adstation.adminGetSlotEmbed).toHaveBeenCalledWith(id);
   });
 
   it('only configured finance staff can dispatch a funded settlement', async () => {

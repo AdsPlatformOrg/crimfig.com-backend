@@ -26,9 +26,10 @@ describe('PLAN-0052 isolated runtime composition (no listener or database starte
     delete process.env.FINANCIAL_PAYSTACK_SECRET_KEY; jest.clearAllMocks();
   });
   afterEach(() => { for (const n of names) if (prior[n] === undefined) delete process.env[n]; else process.env[n] = prior[n]; });
-  function pools(sourceWrite = false, superuser = false, evidenceWrite = false) {
+  function pools(sourceWrite = false, superuser = false, evidenceWrite = false, computerWait = true, safeSending = true) {
     const authority = { query: jest.fn().mockResolvedValueOnce({ rows: [{ rolsuper: superuser, rolcreaterole: false, rolcreatedb: false, rolbypassrls: false }] })
-      .mockResolvedValueOnce({ rows: [{ owns_schema: false, owns_tables: false, can_rewrite_evidence: evidenceWrite }] }), end: jest.fn().mockResolvedValue(undefined) };
+      .mockResolvedValueOnce({ rows: [{ owns_schema: false, owns_tables: false, can_rewrite_evidence: evidenceWrite }] })
+      .mockResolvedValueOnce({ rows: computerWait ? [{}] : [] }).mockResolvedValueOnce({ rows: safeSending ? [{ ok: true }] : [] }), end: jest.fn().mockResolvedValue(undefined) };
     const source = { query: jest.fn().mockResolvedValue({ rows: [{ can_write: sourceWrite }] }), end: jest.fn().mockResolvedValue(undefined) };
     (Pool as unknown as jest.Mock).mockImplementationOnce(() => authority).mockImplementationOnce(() => source);
     return { authority, source };
@@ -41,6 +42,10 @@ describe('PLAN-0052 isolated runtime composition (no listener or database starte
     const s = pools(kind === 'source-write', kind === 'superuser', kind === 'evidence-write');
     await expect(startFinancialAuthority()).rejects.toThrow(); expect(createServer).not.toHaveBeenCalled();
     expect(s.authority.end).toHaveBeenCalledTimes(1); expect(s.source.end).toHaveBeenCalledTimes(1);
+  });
+  test.each([['computer wait', false, true], ['safe sending', true, false]])('a gateway newer than its database (%s) does not start', async (_change, computerWait, safeSending) => {
+    const s = pools(false, false, false, computerWait as boolean, safeSending as boolean);
+    await expect(startFinancialAuthority()).rejects.toThrow('approval-computers-setup'); expect(createServer).not.toHaveBeenCalled(); expect(s.authority.end).toHaveBeenCalledTimes(1);
   });
   test('separate restricted pools compose the dormant runtime without any provider call', async () => {
     pools(); const server = await startFinancialAuthority(); expect(server.listen).toHaveBeenCalled();

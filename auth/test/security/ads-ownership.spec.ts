@@ -24,7 +24,7 @@ function database(rows: any[][]) {
       };
       return chain;
     }),
-    insert: jest.fn(() => ({ values: jest.fn((value: any) => ({ returning: async () => [{ id: 'record', ...value }] })) })),
+    insert: jest.fn(() => ({ values: jest.fn((value: any) => ({ returning: async () => [{ id: 'record', ...value }], onConflictDoNothing: async () => undefined })) })),
     update: jest.fn(),
     execute:jest.fn(async()=>({rows:[]})),
   };

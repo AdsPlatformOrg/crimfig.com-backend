@@ -3,7 +3,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '@crimfig/shared';
 import { timingSafeEqual } from 'crypto';
 
-/** Tells the Ads API which account IDs this service is running with. Only these three keys, never other settings. */
+/** Tells the Ads API which account IDs this service is running with. Only this key, never other settings. */
 @ApiTags('Internal Ecosystem')
 @Public()
 @Controller('ecosystem/admin-env-keys')
@@ -21,9 +21,6 @@ export class AdminEnvKeysController {
     return {
       status: 'success',
       data: {
-        // Both lists are checked when the service starts, so they always parse here.
-        BILLING_SETTLEMENT_OPERATOR_IDS: JSON.parse(process.env.BILLING_SETTLEMENT_OPERATOR_IDS || '[]'),
-        BILLING_REFUND_OPERATOR_IDS: JSON.parse(process.env.BILLING_REFUND_OPERATOR_IDS || '[]'),
         BILLING_REWARDS_WORKER_OPERATOR_ID: worker ? [worker] : [],
       },
     };

@@ -54,7 +54,7 @@ describe('AuthService', () => {
     };
 
     mockEmailService = {
-      sendVerificationEmail: jest.fn().mockResolvedValue(undefined),
+      sendVerificationEmail: jest.fn().mockResolvedValue(true),
       sendPasswordResetEmail: jest.fn().mockResolvedValue(undefined),
     };
 
@@ -115,7 +115,20 @@ describe('AuthService', () => {
       expect(result).toEqual({
         requiresMfa: true,
         mfaChallengeToken: 'mfa_challenge_123',
+        signInMethods: ['app'],
       });
+      expect(mockTokensService.issueTokenPair).not.toHaveBeenCalled();
+    });
+
+    it.each([[false, ['email']], [true, ['app', 'email']]])('never signs staff in with the password alone (authenticator: %s)', async (mfaEnabled, signInMethods) => {
+      const id = '11111111-1111-4111-8111-111111111111';
+      mockDb.query.users.findFirst.mockResolvedValue({ id, email: 'staff@crimfig.com', passwordHash: '$argon2id$mockedhash', status: 'ACTIVE', mfaEnabled });
+      mockDb.execute = jest.fn().mockResolvedValue({ rows: [{ role_key: 'support_agent' }] });
+      (argon2.verify as jest.Mock).mockResolvedValue(true);
+
+      await expect(service.login({ email: 'staff@crimfig.com', password: 'ValidPassword123!' })).resolves.toEqual({
+        requiresMfa: true, mfaChallengeToken: 'mfa_challenge_123', signInMethods });
+      expect(mockTokensService.issueMfaChallengeToken).toHaveBeenCalledWith(id, '15m');
       expect(mockTokensService.issueTokenPair).not.toHaveBeenCalled();
     });
 

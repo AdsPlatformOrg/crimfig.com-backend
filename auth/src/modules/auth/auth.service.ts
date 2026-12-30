@@ -1,18 +1,21 @@
 import {
-  Injectable, ConflictException, UnauthorizedException, BadRequestException, Inject,
+  Injectable, ConflictException, UnauthorizedException, BadRequestException, HttpException, Inject,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { and, eq, sql } from 'drizzle-orm';
 import * as argon2 from 'argon2';
+import { randomUUID } from 'crypto';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
-import { isAdministratorAnywhere } from '../mfa/mfa.policy';
+import { isAdministratorAnywhere, isStaff, STAFF_CHALLENGE_EXPIRES_IN } from '../mfa/mfa.policy';
 import { DATABASE_TOKEN } from '../database/database.module';
 import { TokensService, type RotationTiming } from '../tokens/tokens.service';
 import { EmailService } from '../email/email.service';
+import { CONFIRM_EMAIL_HOURLY_LIMIT } from '../email/confirm-email';
 import { config } from '../../config/config';
 import { SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
+import { IsNewPassword } from './dto/new-password.decorator';
 import { CrimfigLogger } from '@crimfig/shared';
 import { IsString, IsNotEmpty } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
@@ -31,13 +34,19 @@ export class ForgotPasswordDto {
   email!: string;
 }
 
+export class ResendConfirmationDto {
+  @ApiProperty({ description: 'The confirmation token from the emailed link. It may have expired.' })
+  @IsString() @IsNotEmpty()
+  token!: string;
+}
+
 export class ResetPasswordDto {
   @ApiProperty({ description: 'Reset token received via email' })
   @IsString() @IsNotEmpty()
   token!: string;
 
   @ApiProperty({ example: 'NewSecurePassword123!' })
-  @IsString() @IsNotEmpty()
+  @IsNewPassword()
   newPassword!: string;
 }
 
@@ -80,14 +89,8 @@ export class AuthService {
       country: config.DEFAULTS.COUNTRY,
     });
 
-    // Send email verification (fire-and-forget — errors are logged internally)
-    const verificationToken = this.issueEmailToken(
-      user.id,
-      user.email,
-      'email_verify',
-      config.SECURITY.EMAIL_VERIFICATION_EXPIRES_IN,
-    );
-    await this.emailService.sendVerificationEmail({ email: user.email }, verificationToken);
+    // Saved, then sent by the email worker, which tries again if the email provider is down.
+    await this.queueConfirmEmail(this.db, user.id);
 
     this.logger.audit('AUTH_SIGNUP', { userId: user.id });
     return { message: 'Account created. Please check your email to verify your account.', userId: user.id };
@@ -115,10 +118,13 @@ export class AuthService {
       .set({ lastLoginAt: new Date(), lastActivityAt: new Date() })
       .where(eq(schema.users.id, user.id));
 
-    if (user.mfaEnabled) {
-      const mfaChallengeToken = await this.tokensService.issueMfaChallengeToken(user.id);
+    // Staff always need a second step: their authenticator, or a code by email (PLAN-0208).
+    const staff = await isStaff(this.db, user.id);
+    if (user.mfaEnabled || staff) {
+      const mfaChallengeToken = await this.tokensService.issueMfaChallengeToken(user.id, staff ? STAFF_CHALLENGE_EXPIRES_IN : undefined);
+      const signInMethods = [...(user.mfaEnabled ? ['app'] : []), ...(staff ? ['email'] : [])];
       this.logger.audit('AUTH_LOGIN_MFA_REQUIRED', { userId: user.id });
-      return { requiresMfa: true, mfaChallengeToken };
+      return { requiresMfa: true, mfaChallengeToken, signInMethods };
     }
 
     const tokens = await this.tokensService.issueTokenPair(
@@ -156,37 +162,56 @@ export class AuthService {
     const user = await this.db.query.users.findFirst({
       where: eq(schema.users.id, payload.sub),
     });
-    if (!user) throw new BadRequestException('Invalid token');
+    if (!user || user.status === 'DELETED' || user.email !== payload.email) throw new BadRequestException('Invalid token');
     if (user.isEmailVerified) return { message: 'Email already verified' };
 
     const [verified] = await this.db
       .update(schema.users)
-      .set({ isEmailVerified: true, status: 'ACTIVE' })
+      // Confirming an address never lifts a suspension.
+      .set({ isEmailVerified: true, status: sql`case when ${schema.users.status} = 'PENDING_VERIFICATION' then 'ACTIVE'::user_status else ${schema.users.status} end` })
       .where(and(eq(schema.users.id, user.id), eq(schema.users.isEmailVerified, false)))
-      .returning({ email: schema.users.email });
+      .returning({ email: schema.users.email, status: schema.users.status });
 
     if (!verified) return { message: 'Email already verified' };
 
     this.logger.audit('AUTH_EMAIL_VERIFIED', { userId: user.id });
-    await this.emailService.sendWelcomeEmail({ email: verified.email });
-    return { message: 'Email verified successfully. Your account is now active.' };
+    if (verified.status === 'ACTIVE') await this.emailService.sendWelcomeEmail({ email: verified.email });
+    return { message: 'Email verified successfully.' };
   }
 
-  async resendVerification(userId: string, email: string) {
-    const user = await this.db.query.users.findFirst({
-      where: eq(schema.users.id, userId),
+  /** Sends a new link to the account's own address, at most once a minute and five times an hour. */
+  async resendVerification(userId: string) {
+    const outcome = await this.db.transaction(async tx => {
+      const [user] = await tx.select({ status: schema.users.status, confirmed: schema.users.isEmailVerified })
+        .from(schema.users).where(eq(schema.users.id, userId)).for('update');
+      if (!user || user.status === 'DELETED') return 'missing' as const;
+      if (user.confirmed) return 'confirmed' as const;
+      const emails = schema.securityEmails;
+      const [recent] = await tx.select({
+        lastMinute: sql<number>`count(*) filter (where ${emails.createdAt} > now() - interval '1 minute')::int`,
+        lastHour: sql<number>`count(*)::int`,
+      }).from(emails).where(and(eq(emails.userId, userId), eq(emails.kind, 'confirm_email'), sql`${emails.createdAt} > now() - interval '1 hour'`));
+      if (recent.lastMinute > 0) return 'wait' as const;
+      if (recent.lastHour >= CONFIRM_EMAIL_HOURLY_LIMIT) return 'limit' as const;
+      await this.queueConfirmEmail(tx, userId);
+      return 'queued' as const;
     });
-    if (!user) throw new BadRequestException('User not found');
-    if (user.isEmailVerified) throw new BadRequestException('Email is already verified');
+    if (outcome === 'missing') throw new BadRequestException('User not found');
+    if (outcome === 'confirmed') throw new BadRequestException({ statusCode: 400, code: 'EMAIL_ALREADY_CONFIRMED', message: 'Your email is already confirmed.' });
+    if (outcome === 'wait') throw new HttpException({ statusCode: 429, code: 'CONFIRM_EMAIL_WAIT', message: 'We just sent a link. Wait a minute before asking for another.' }, 429);
+    if (outcome === 'limit') throw new HttpException({ statusCode: 429, code: 'CONFIRM_EMAIL_LIMIT', message: 'You asked for too many links. Wait an hour, then try again.' }, 429);
+    this.logger.audit('AUTH_CONFIRM_EMAIL_REQUESTED', { userId });
+    return { message: 'A new confirmation link is on its way.' };
+  }
 
-    const token = this.issueEmailToken(
-      userId,
-      email,
-      'email_verify',
-      config.SECURITY.EMAIL_VERIFICATION_EXPIRES_IN,
-    );
-    await this.emailService.sendVerificationEmail({ email }, token);
-    return { message: 'Verification email resent' };
+  /** An expired link can still ask for a new one. Only our signed link works here, and only its own address gets the email. */
+  async resendFromLink(token: string) {
+    const payload = this.verifyEmailToken(token, 'email_verify', true);
+    return this.resendVerification(payload.sub);
+  }
+
+  private queueConfirmEmail(tx: { insert: (table: any) => any }, userId: string) {
+    return schema.queueSecurityEmail(tx, { key: `confirm-email:${randomUUID()}`, kind: 'confirm_email', userId });
   }
 
   // ── Password Reset ────────────────────────────────────────────────────────
@@ -247,6 +272,7 @@ export class AuthService {
         avatarPresetId: schema.users.avatarPresetId,
         avatarVersion: schema.users.avatarVersion,
         timeZone: schema.individualProfiles.timezone,
+        emailVerified: schema.users.isEmailVerified,
       })
       .from(schema.users)
       .leftJoin(schema.individualProfiles, eq(schema.individualProfiles.userId, schema.users.id))
@@ -259,6 +285,7 @@ export class AuthService {
     return {
       userId: user.id,
       email: user.email,
+      emailVerified: user.emailVerified,
       preferredLocale: user.preferredLocale,
       timeZone: user.timeZone ?? null,
       avatar: {
@@ -311,7 +338,7 @@ export class AuthService {
   private issueEmailToken(
     userId: string,
     email: string,
-    purpose: 'email_verify' | 'password_reset',
+    purpose: 'password_reset',
     expiresIn: string,
   ): string {
     return this.jwtService.sign(
@@ -320,11 +347,11 @@ export class AuthService {
     );
   }
 
-  private verifyEmailToken(token: string, expectedPurpose: string): { sub: string; email: string } {
+  private verifyEmailToken(token: string, expectedPurpose: string, ignoreExpiration = false): { sub: string; email: string } {
     try {
       const payload = this.jwtService.verify<{ sub: string; email: string; purpose: string }>(
         token,
-        { secret: config.JWT.ACCESS_SECRET },
+        { secret: config.JWT.ACCESS_SECRET, ignoreExpiration },
       );
       if (payload.purpose !== expectedPurpose) throw new Error('Wrong token purpose');
       return payload;

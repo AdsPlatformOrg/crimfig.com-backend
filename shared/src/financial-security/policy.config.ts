@@ -14,6 +14,8 @@ export const FINANCIAL_SECURITY_POLICY = Object.freeze({
   outstandingUsdCents: 100_000,
   hotFloatUsdCents: 300_000,
   secondReviewerAboveUsdCents: 10_000,
+  /** In the first week after an account or bank change, one admin can approve up to this much per person a day. Above it, two. */
+  recentChangeSingleReviewerDayUsdCents: 2_500,
   destinationCooldownMs: 24 * 60 * 60 * 1000,
   recoveryCooldownMs: 48 * 60 * 60 * 1000,
   /** TEMPORARY for JED's tests, 2026-12-29. Put back to 48 hours. Admin access changes and money actions only; withdrawals keep recoveryCooldownMs. */
