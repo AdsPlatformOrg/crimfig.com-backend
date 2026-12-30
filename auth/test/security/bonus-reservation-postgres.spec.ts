@@ -48,6 +48,7 @@ run('bonus credit is held once per campaign across reviews', () => {
       schema.billingProviderEvents, schema.adsAuctionDecisions, schema.adsClicks, schema.adsSettlementClaims, schema.adsSettlementBatches,
       schema.adsPromoterSettlementItems, schema.adsSettlementRebates, schema.adsOpportunityReservations,
       schema.advertiserAchievements, schema.advertiserPromoBudget, schema.rewardsFund, schema.rewardsFundLedger, schema.rewardsFundSettings,
+      schema.platformRoles, schema.platformUserRoleGrants, schema.securityEmails, schema.adsCampaignCategoryChanges,
     ];
     const enums = new Set<string>();
     for (const table of tables) {
@@ -192,6 +193,18 @@ run('bonus credit is held once per campaign across reviews', () => {
     const again = await control(c);
     await Promise.all([1, 2, 3].map(() => campaigns.submitForReview(c.id, c.owner, again)));
     expect(await money(c)).toEqual({ available: 1000, held: 500, spent: 0, campaignHeld: 500, campaignShows: 500 });
+  });
+
+  it('emails each reviewer once for each submission, even when it is sent again', async () => {
+    const c = await setup(500, [1500]);
+    await pool.query("INSERT INTO platform_roles(key,label,scopes) VALUES('ads_admin','Ads Administrator',ARRAY['ads']) ON CONFLICT DO NOTHING");
+    await pool.query("INSERT INTO platform_user_role_grants(id,user_id,role_key,scope,state,source) VALUES(gen_random_uuid(),$1,'ads_admin','ads','active','fixture')", [c.reviewer]);
+    const emails = async () => (await pool.query("SELECT kind,detail FROM security_email_outbox WHERE user_id=$1 ORDER BY created_at", [c.reviewer])).rows;
+    const same = await control(c);
+    await Promise.all([1, 2, 3].map(() => campaigns.submitForReview(c.id, c.owner, same)));
+    expect(await emails()).toEqual([{ kind: 'review_requested', detail: { submissionId: (await read(c)).currentSubmissionId, campaignId: c.id, title: 'Bonus campaign', newAds: 0 } }]);
+    await reject(c); await beginEdit(c); await submit(c);
+    expect(await emails()).toHaveLength(2);
   });
 
   it('gives all unspent credit back when a resubmitted campaign is paused', async () => {
