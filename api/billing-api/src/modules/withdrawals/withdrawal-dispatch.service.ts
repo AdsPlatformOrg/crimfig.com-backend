@@ -32,10 +32,18 @@ export class WithdrawalDispatchService {
     try { return (await this.authority!.release(reference, attempt)).released === true && await this.ledger.reopen(reference, attempt); }
     catch { return false; }
   }
+  /** The gateway says "not sent" only when Paystack refused the transfer and later confirmed that it does not exist. */
+  private async returnRefused(reference: string, attempt: number) {
+    try {
+      if ((await this.authority!.release(reference, attempt)).state !== 'not_sent') return false;
+    } catch { return false; }
+    await this.ledger.returnNotSent(reference, attempt); return true;
+  }
   /** For a payout that was started but has no result: reopen it if it never left, otherwise ask Paystack. */
   async settle(userId: string, reference: string) {
     const intent = await this.ledger.dispatchIntent(userId, reference, false);
     if (this.authority && intent.dispatchStarted && intent.attempt && await this.closeUnsent(reference, intent.attempt)) return { reference, status: 'pending', confirmation: 'held' };
+    if (intent.dispatchStarted && intent.attempt && await this.returnRefused(reference, intent.attempt)) return { reference, status: 'failed', confirmation: 'confirmed' };
     return this.recover(userId, reference);
   }
 

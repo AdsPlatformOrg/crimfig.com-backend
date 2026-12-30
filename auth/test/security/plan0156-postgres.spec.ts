@@ -94,6 +94,15 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
         "utf8",
       ),
     );
+    await pool.query(
+      readFileSync(
+        resolve(
+          __dirname,
+          "../../../database/migrations/0082_access_requests_three_days.sql",
+        ),
+        "utf8",
+      ),
+    );
     // Only the email table from the withdrawal migration is needed here.
     await pool.query(
       readFileSync(
@@ -603,6 +612,34 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
         code: code(f.reviewer),
       }),
     ).rejects.toThrow("Proposal expired");
+  });
+  it("keeps a new request open for the 3 days the overview reports", async () => {
+    const f = await fixture(),
+      p = input(f.target, f.actor);
+    await service.propose(f.actor, p);
+    const { proposalValidityMinutes } = await service.overview(f.actor);
+    expect(proposalValidityMinutes).toBe(4320);
+    expect(
+      (
+        await pool.query(
+          "SELECT extract(epoch FROM expires_at-created_at)::int/60 AS minutes FROM platform_role_change_requests WHERE id=$1",
+          [p.requestId],
+        )
+      ).rows[0].minutes,
+    ).toBe(proposalValidityMinutes);
+    // Sent two days ago: past the old 15 minutes, inside the new limit.
+    const waiting = randomUUID();
+    await pool.query(
+      "INSERT INTO platform_role_change_requests(id,target_user_id,role_key,scope,action,reason,requested_by,expected_version,created_at,expires_at) VALUES($1,$2,'ads_support','ads','grant','Two days old',$3,0,now()-interval '2 days',now()+interval '1 day')",
+      [waiting, f.target, f.actor],
+    );
+    await service.decide(f.reviewer, waiting, {
+      decision: "approve",
+      code: code(f.reviewer),
+    });
+    expect(await new AdsStaffGrants(db).rolesFor(f.target)).toEqual([
+      "ads_support",
+    ]);
   });
   it("rolls back grants and decision if audit insert fails, then retries safely", async () => {
     const f = await fixture(),

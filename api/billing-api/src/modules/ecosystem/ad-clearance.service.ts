@@ -1,29 +1,29 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { and, asc, eq, inArray, lte, ne, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from '@crimfig/database/schema';
 import { DATABASE_TOKEN } from '../database/database.module';
 
+type Transaction = Parameters<Parameters<NodePgDatabase<typeof s>['transaction']>[0]>[0];
+const REVIEW_REASONS: Record<string, string> = {
+  'Settlement generation is under rejection review': 'being_rejected',
+  'Publisher is not eligible for clearance': 'promoter_suspended',
+  'Publisher account is not active': 'account_not_active',
+  'A website these earnings came from is suspended': 'website_suspended',
+  'Some of these clicks are held for traffic review': 'clicks_held',
+  'Claimed activity requires fraud reconciliation': 'invalid_clicks',
+};
 @Injectable()
 export class AdClearanceService {
-  private readonly operators: Set<string>;
-  constructor(@Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof s>, config: ConfigService) {
-    let ids: unknown;
-    try { ids = JSON.parse(config.get<string>('BILLING_SETTLEMENT_OPERATOR_IDS') || '[]'); }
-    catch { throw new Error('BILLING_SETTLEMENT_OPERATOR_IDS must be a JSON UUID array'); }
-    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id))) throw new Error('Invalid settlement operator configuration');
-    this.operators = new Set(ids.map(id => id.toLowerCase()));
-  }
+  constructor(@Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof s>) {}
+  /** The "Withdrawal approvals" permission, read from the database every time. A removed permission stops at once. */
   async authorize(actor: string, tx: any) {
-    if (typeof actor !== 'string' || !this.operators.has(actor.toLowerCase())) throw new ForbiddenException('Settlement operator access required');
-    const [owner] = await tx.select({ status: s.users.status }).from(s.users).where(eq(s.users.id, actor)).for('share');
-    if (owner?.status !== 'ACTIVE') throw new ForbiddenException('Active settlement operator required');
+    if (typeof actor !== 'string' || !(await s.readPlatformRoles(tx, actor, 'auth_finance', true)).includes('super_admin')) throw new ForbiddenException('The Withdrawal approvals permission is required');
   }
-  private async context(tx: any, itemId: string, actor: string) {
+  private async context(tx: any, itemId: string, actor: string | null) {
     await tx.execute(sql`set local lock_timeout = '5s'`);
     await tx.execute(sql`set local statement_timeout = '8s'`);
-    await this.authorize(actor, tx);
+    if (actor) await this.authorize(actor, tx);
     const [lookup] = await tx.select().from(s.adsPromoterSettlementItems).where(eq(s.adsPromoterSettlementItems.id, itemId));
     if (!lookup) throw new NotFoundException('Settlement item not found');
     await tx.execute(sql`set local lock_timeout = '5s'`);
@@ -41,7 +41,7 @@ export class AdClearanceService {
       receipt.amountUsdCents !== item.earnedUsdCents || receipt.grossAmountUsdCents !== item.billedUsdCents ||
       !Number.isSafeInteger(item.earnedUsdCents) || item.earnedUsdCents < 0 || item.earnedUsdCents > 2147483647 ||
       receipt.idempotencyKey !== `ads-earning:v3:${item.id}`) throw new ConflictException('Settlement proof requires reconciliation');
-    if ([promoter.userId, campaign.advertiserId].includes(actor)) throw new ForbiddenException('Financial beneficiaries cannot review their settlement');
+    if (actor && [promoter.userId, campaign.advertiserId].includes(actor)) throw new ForbiddenException('Financial beneficiaries cannot review their settlement');
     if (!item.holdExpiresAt || item.holdExpiresAt > new Date()) throw new ConflictException('The 72-hour clearance hold has not expired');
     return { item, receipt, meta, promoter, campaign };
   }
@@ -82,13 +82,8 @@ export class AdClearanceService {
     actor = typeof actor === 'string' ? actor.toLowerCase() : '';
     itemId = itemId.toLowerCase();
     return this.db.transaction(async tx => {
-      const { item, receipt, meta, promoter, campaign } = await this.context(tx, itemId, actor);
-      const [rejection] = await tx.select().from(s.billingProviderEvents).where(and(
-        eq(s.billingProviderEvents.provider, 'paystack'),
-        eq(s.billingProviderEvents.eventType, 'internal.ad.rejection'),
-        sql`${s.billingProviderEvents.errorMessage} is distinct from 'review_dismissed'`,
-        sql`${s.billingProviderEvents.reference} like ${'internal.ad.rejection:' + meta.escrowId + ':' + promoter.id + ':%'}`));
-      if (rejection) throw new ConflictException('Settlement generation is under rejection review');
+      const context = await this.context(tx, itemId, actor), { item, receipt, meta, promoter, campaign } = context;
+      await this.assertNoRejection(tx, meta.escrowId, promoter.id);
       const [draft] = await tx.select().from(s.billingProviderEvents).where(and(eq(s.billingProviderEvents.id, draftId),
         eq(s.billingProviderEvents.provider, 'paystack'), eq(s.billingProviderEvents.reference, `internal.ad.clearance:${itemId}`))).for('update');
       const proof = draft?.rawPayload as any;
@@ -98,6 +93,27 @@ export class AdClearanceService {
       if ([promoter.userId, campaign.advertiserId].includes(proof.preparedBy)) throw new ForbiddenException('Financial beneficiaries cannot review their settlement');
       if (draft.processed && item.clearanceStatus === 'cleared' && receipt.status === 'completed') return { itemId, status: 'cleared', replayed: true };
       if (draft.processed || item.clearanceStatus !== 'pending' || receipt.status !== 'pending') throw new ConflictException('Clearance state requires reconciliation');
+      return this.credit(tx, context, { draftId: draft.id, preparedBy: proof.preparedBy, reviewedBy: actor, evidenceId: proof.evidenceId });
+    });
+  }
+
+  private async assertNoRejection(tx: any, escrowId: string, promoterId: string) {
+    const [rejection] = await tx.select().from(s.billingProviderEvents).where(and(
+      eq(s.billingProviderEvents.provider, 'paystack'), eq(s.billingProviderEvents.eventType, 'internal.ad.rejection'),
+      sql`${s.billingProviderEvents.errorMessage} is distinct from 'review_dismissed'`,
+      sql`${s.billingProviderEvents.reference} like ${'internal.ad.rejection:' + escrowId + ':' + promoterId + ':%'}`));
+    if (rejection) throw new ConflictException('Settlement generation is under rejection review');
+  }
+  /** Settlement refuses a suspended website. One suspended during the 72 hours must not be paid without a person looking. */
+  private async assertNoSuspendedWebsite(tx: any, escrowId: string, promoterId: string) {
+    const suspended: any = await tx.execute(sql`SELECT 1 FROM ads_settlement_claims c JOIN ads_interactions e ON e.id=c.interaction_id JOIN ads_serves v ON v.id=c.serve_id
+      LEFT JOIN ads_placements p ON p.id=v.placement_id JOIN ads_promoter_websites w ON w.id IN (e.website_id,v.website_id,p.website_id)
+      WHERE c.escrow_id=${escrowId}::uuid AND c.promoter_id=${promoterId}::uuid AND w.is_suspended LIMIT 1`);
+    if ((suspended.rows ?? suspended).length) throw new ConflictException('A website these earnings came from is suspended');
+  }
+  /** Every fraud check runs here, for people and for the automatic release alike. Then the earning is paid into the wallet once. */
+  private async credit(tx: Transaction, { item, receipt, meta, promoter }: Awaited<ReturnType<AdClearanceService['context']>>, proof: { draftId: string; preparedBy: string; reviewedBy: string; evidenceId: string }) {
+      const itemId = item.id;
       if (!promoter.isActive || promoter.isSuspended) throw new ConflictException('Publisher is not eligible for clearance');
       const [beneficiary] = await tx.select({ status: s.users.status }).from(s.users).where(eq(s.users.id, promoter.userId)).for('share');
       if (beneficiary?.status !== 'ACTIVE') throw new ConflictException('Publisher account is not active');
@@ -210,13 +226,65 @@ export class AdClearanceService {
       }
       await tx.update(s.billingWallets).set({ balanceUsdCents: finalBalance, version: sql`${s.billingWallets.version} + 1`, updatedAt: now }).where(eq(s.billingWallets.id, wallet.id));
       await tx.update(s.billingTransactions).set({ status: 'completed', balanceBeforeUsdCents: wallet.balanceUsdCents, balanceAfterUsdCents: balance,
-        metadata: JSON.stringify({ ...meta, clearance: { draftId, preparedBy: proof.preparedBy, reviewedBy: actor, evidenceId: proof.evidenceId,
+        metadata: JSON.stringify({ ...meta, clearance: { draftId: proof.draftId, preparedBy: proof.preparedBy, reviewedBy: proof.reviewedBy, evidenceId: proof.evidenceId,
           clearedAt: now.toISOString(), recoveryOffsets: offsets, availableEarningsUsdCents: availableEarnings } }), updatedAt: now })
         .where(eq(s.billingTransactions.id, receipt.id));
       await tx.update(s.adsPromoterSettlementItems).set({ status: 'credited', clearanceStatus: 'cleared', clearedAt: now }).where(eq(s.adsPromoterSettlementItems.id, itemId));
       await tx.update(s.adsSettlementBatches).set({ totalCreditedUsdCents: sql`${s.adsSettlementBatches.totalCreditedUsdCents} + ${item.earnedUsdCents}` }).where(eq(s.adsSettlementBatches.id, item.batchId));
-      await tx.update(s.billingProviderEvents).set({ processed: true, processedAt: now }).where(eq(s.billingProviderEvents.id, draft.id));
+      await tx.update(s.billingProviderEvents).set({ processed: true, processedAt: now }).where(eq(s.billingProviderEvents.id, proof.draftId));
       return { itemId, status: 'cleared', replayed: false };
-    });
+  }
+
+  /** Releases an earning that passes every check after its 72-hour hold. One that does not pass waits for people, with the reason. */
+  async releaseAutomatically(itemId: string): Promise<'cleared' | 'needs_review' | 'skipped'> {
+    try {
+      return await this.db.transaction(async tx => {
+        const context = await this.context(tx, itemId, null), { item, receipt } = context;
+        if (item.clearanceStatus !== 'pending' || receipt.status !== 'pending') return 'skipped' as const;
+        const reference = `internal.ad.clearance:${itemId}`, evidenceId = 'automatic-fraud-checks', actor = 'automatic';
+        const [draft] = await tx.insert(s.billingProviderEvents).values({ provider: 'paystack', reference, eventType: 'internal.ad.clearance', processed: false,
+          rawPayload: { version: 3, itemId, evidenceId, preparedBy: actor, preparedAt: new Date().toISOString(), amountUsdCents: item.earnedUsdCents, billedUsdCents: item.billedUsdCents } }).onConflictDoNothing().returning();
+        // People already started to review this one, so they finish it.
+        if (!draft) return 'skipped' as const;
+        await this.assertNoRejection(tx, context.meta.escrowId, context.promoter.id);
+        await this.assertNoSuspendedWebsite(tx, context.meta.escrowId, context.promoter.id);
+        await this.credit(tx, context, { draftId: draft.id, preparedBy: actor, reviewedBy: actor, evidenceId });
+        return 'cleared' as const;
+      });
+    } catch (error) {
+      if (!(error instanceof ConflictException)) throw error;
+      const reason = REVIEW_REASONS[error.message] ?? 'records_do_not_match', reference = `internal.ad.auto_check:${itemId}`;
+      await this.db.insert(s.billingProviderEvents).values({ provider: 'paystack', reference, eventType: 'internal.ad.auto_check', processed: false, rawPayload: { version: 1, itemId, checkedAt: new Date().toISOString() }, errorMessage: reason })
+        .onConflictDoUpdate({ target: [s.billingProviderEvents.provider, s.billingProviderEvents.reference], set: { errorMessage: reason, rawPayload: { version: 1, itemId, checkedAt: new Date().toISOString() } } });
+      return 'needs_review';
+    }
+  }
+  /** Held earnings past 72 hours that nobody has started to review. Failed ones are checked again after 30 minutes. */
+  async dueForRelease(limit = 50): Promise<string[]> {
+    const result: any = await this.db.execute(sql`SELECT i.id FROM ads_promoter_settlement_items i JOIN billing_transactions t ON t.id=i.billing_transaction_id
+      LEFT JOIN billing_provider_events c ON c.reference='internal.ad.auto_check:'||i.id::text
+      WHERE i.clearance_status='pending' AND t.status='pending' AND i.hold_expires_at<=clock_timestamp()
+      AND NOT EXISTS(SELECT 1 FROM billing_provider_events d WHERE d.reference='internal.ad.clearance:'||i.id::text)
+      AND (c.id IS NULL OR (c.raw_payload->>'checkedAt')::timestamptz<clock_timestamp()-interval '30 minutes')
+      ORDER BY (c.raw_payload->>'checkedAt')::timestamptz NULLS FIRST,i.hold_expires_at LIMIT ${limit}`);
+    return (result.rows ?? result).map((row: any) => row.id);
+  }
+  /** Earnings that failed a check, for people with the permission. */
+  async needsReview(actor: string) {
+    await this.authorize(actor, this.db);
+    const result: any = await this.db.execute(sql`SELECT i.id,i.earned_usd_cents,i.billed_usd_cents,i.hold_expires_at,i.campaign_id,i.promoter_id,c.error_message AS reason,
+        ca.title AS campaign,u.email AS promoter_email,COALESCE(NULLIF(TRIM(p.full_name),''),NULLIF(TRIM(p.display_name),'')) AS promoter_name,
+        advertiser_recognition_metadata(t.metadata)->>'escrowId' AS escrow_id,${actor}::uuid IN (pr.user_id,ca.advertiser_id) AS yours,
+        r.id AS review_id,r.raw_payload->>'preparedBy' AS prepared_by,r.raw_payload->>'evidenceId' AS review_reason
+      FROM billing_provider_events c JOIN ads_promoter_settlement_items i ON c.reference='internal.ad.auto_check:'||i.id::text
+      JOIN billing_transactions t ON t.id=i.billing_transaction_id JOIN ads_campaigns ca ON ca.id=i.campaign_id JOIN ads_promoters pr ON pr.id=i.promoter_id
+      JOIN users u ON u.id=pr.user_id LEFT JOIN individual_profiles p ON p.user_id=u.id
+      LEFT JOIN LATERAL (SELECT * FROM billing_provider_events d WHERE d.event_type='internal.ad.rejection' AND NOT d.processed
+        AND d.reference LIKE 'internal.ad.rejection:'||(advertiser_recognition_metadata(t.metadata)->>'escrowId')||':'||i.promoter_id::text||':%' ORDER BY d.created_at DESC LIMIT 1) r ON true
+      WHERE c.event_type='internal.ad.auto_check' AND i.clearance_status='pending' AND t.status='pending' ORDER BY i.hold_expires_at LIMIT 201`);
+    const rows = result.rows ?? result;
+    return { more: rows.length > 200, items: rows.slice(0, 200).map((r: any) => ({ itemId: r.id, escrowId: r.escrow_id, promoterId: r.promoter_id, promoter: r.promoter_name ?? r.promoter_email, promoterEmail: r.promoter_email,
+      campaign: r.campaign, earnedUsdCents: Number(r.earned_usd_cents), billedUsdCents: Number(r.billed_usd_cents), holdExpiresAt: new Date(r.hold_expires_at).toISOString(), reason: r.reason, yours: r.yours === true,
+      rejection: r.review_id ? { draftId: r.review_id, reason: r.review_reason, preparedByYou: r.prepared_by === actor.toLowerCase() } : null })) };
   }
 }

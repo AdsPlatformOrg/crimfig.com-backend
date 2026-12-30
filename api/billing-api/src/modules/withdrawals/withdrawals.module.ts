@@ -1,4 +1,3 @@
-import { RefundReviewService } from './refund-review.service';
 import { WithdrawalLedgerService } from './withdrawal-ledger.service';
 import { WithdrawalDispatchService } from './withdrawal-dispatch.service';
 import { Module } from '@nestjs/common';
@@ -12,11 +11,13 @@ import { BillingStaffGrants } from '../security/billing-staff-grants';
 import { WithdrawalApprovalsController } from './withdrawal-approvals.controller';
 import { WithdrawalPayoutWorker } from './withdrawal-payout.worker';
 import { WithdrawalIncidentsController } from './withdrawal-incidents.controller';
+import { AdminSecurityController } from './admin-security.controller';
+import { AdminSecurityService } from './admin-security.service';
 
 @Module({
   imports: [WalletModule, ExchangeRateModule, ProvidersModule],
-  controllers: [WithdrawalsController, WithdrawalApprovalsController, WithdrawalIncidentsController],
-  providers: [BillingStaffGrants, RefundReviewService, WithdrawalsService, WithdrawalLedgerService, WithdrawalDispatchService, WithdrawalAuthorityClient, WithdrawalPayoutWorker],
+  controllers: [WithdrawalsController, WithdrawalApprovalsController, WithdrawalIncidentsController, AdminSecurityController],
+  providers: [BillingStaffGrants, WithdrawalsService, WithdrawalLedgerService, WithdrawalDispatchService, WithdrawalAuthorityClient, WithdrawalPayoutWorker, AdminSecurityService],
   exports: [WithdrawalsService, WithdrawalLedgerService, WithdrawalDispatchService],
 })
 export class WithdrawalsModule {}

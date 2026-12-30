@@ -14,6 +14,10 @@ export const withdrawalRefusals = pgTable('billing_withdrawal_refusals', {
   reference: text('reference').primaryKey(), refusedBy: uuid('refused_by').notNull().references(() => users.id),
   reason: text('reason').notNull(), createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+/** PLAN-0196. When each administrator last read the Security page. */
+export const adminSecurityReads = pgTable('admin_security_reads', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }), readAt: timestamp('read_at', { withTimezone: true }).notNull(),
+});
 export type SecurityEmailKind = 'password_changed' | 'admin_password_changed' | 'admin_access_given' | 'admin_access_removed' | 'two_step_on' | 'two_step_off' | 'two_step_reset' | 'admin_two_step_on' | 'admin_two_step_off' | 'admin_two_step_reset'
   | 'bank_added' | 'bank_removed' | 'withdrawal_received' | 'withdrawal_sent' | 'withdrawal_paid' | 'withdrawal_refused' | 'withdrawal_returned' | 'withdrawal_confirm_again'
   | 'computer_waiting' | 'computer_refused' | 'computer_expired' | 'computer_failed'

@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { netWithdrawalQuote, withdrawalRefundCents, WITHDRAWAL_FEE_POLICY, WITHDRAWAL_REFUND_POLICY } from './withdrawal-fees';
+import { netWithdrawalQuote, WITHDRAWAL_FEE_POLICY, WITHDRAWAL_REFUND_POLICY } from './withdrawal-fees';
 import { createHash } from 'crypto';
 import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -237,6 +237,30 @@ export class WithdrawalLedgerService {
       return true;
     });
   }
+  /** Call only when the gateway confirms that Paystack refused this attempt and that no transfer exists. Returns the money once. */
+  async returnNotSent(reference: string, attempt: number) {
+    return this.db.transaction(async tx => {
+      await tx.execute(sql`set local lock_timeout = '5s'`);
+      await tx.execute(sql`set local statement_timeout = '8s'`);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`withdrawal:${reference}`}, 0))`);
+      const [intent] = await tx.select().from(billingTransactions).where(and(eq(billingTransactions.reference, reference), eq(billingTransactions.type, 'wallet_withdraw'))).for('update');
+      let metadata: any; try { metadata = JSON.parse(intent?.metadata || '{}'); } catch { metadata = {}; }
+      if (!intent || metadata.withdrawalVersion !== 2 || metadata.dispatch !== 'started' || metadata.attempt !== attempt || !Number.isSafeInteger(attempt)) throw new ConflictException('Withdrawal requires reconciliation');
+      if (intent.status === 'failed' && metadata.notSent === true) return false;
+      const [withdrawal] = await tx.select().from(billingWithdrawalRequests).where(and(eq(billingWithdrawalRequests.transactionId, intent.id),
+        eq(billingWithdrawalRequests.userId, intent.userId), eq(billingWithdrawalRequests.paystackTransferReference, reference))).for('update');
+      if (intent.status !== 'pending' || withdrawal?.status !== 'processing' || withdrawal.paystackTransferCode || withdrawal.amountUsdCents !== intent.amountUsdCents) throw new ConflictException('Withdrawal requires reconciliation');
+      const [wallet] = await tx.select().from(billingWallets).where(eq(billingWallets.userId, intent.userId)).for('update');
+      if (!wallet) throw new ConflictException('Withdrawal wallet unavailable');
+      const balances = withdrawalBalances(wallet.balanceUsdCents, wallet.lockedUsdCents, withdrawalTransition('processing', 'failed', intent.amountUsdCents)), now = new Date();
+      await tx.update(billingWallets).set({ balanceUsdCents: balances.available, lockedUsdCents: balances.locked, version: wallet.version + 1, updatedAt: now }).where(eq(billingWallets.id, wallet.id));
+      await tx.update(billingWithdrawalRequests).set({ status: 'failed', processedAt: now, updatedAt: now }).where(eq(billingWithdrawalRequests.id, withdrawal.id));
+      await tx.update(billingTransactions).set({ status: 'failed', failureReason: 'Not accepted by the payment provider', balanceAfterUsdCents: balances.available, updatedAt: now,
+        metadata: JSON.stringify({ ...metadata, notSent: true, terminalStatus: 'failed', terminalAvailableDelta: intent.amountUsdCents, terminalLockedDelta: -intent.amountUsdCents }) }).where(eq(billingTransactions.id, intent.id));
+      await queueSecurityEmail(tx, { key: `withdrawal-failed:${reference}`, kind: 'withdrawal_returned', userId: intent.userId, detail: { amountUsdCents: intent.amountUsdCents } });
+      return true;
+    });
+  }
   /** Payouts whose sending began a while ago and has no final result yet. */
   async unfinishedPayouts(olderThanMs: number) {
     const rows = await this.db.select({ reference: billingTransactions.reference, userId: billingTransactions.userId }).from(billingWithdrawalRequests)
@@ -338,33 +362,7 @@ export class WithdrawalLedgerService {
           recipientCode: metadata.recipientCode, domain: metadata.domain, transferCode: withdrawal.paystackTransferCode }, data);
         transition = withdrawalTransition(withdrawal.status, outcome, withdrawal.amountUsdCents);
         if (metadata.payoutQuote && outcome !== 'success' && transition.changed) {
-          // Only an internal, separately reviewed provider-evidence receipt can authorize fee deductions.
-          // Public callbacks cannot create this namespace; absence is not proof of zero retained cost.
-          const [record] = await tx.select().from(schema.billingProviderEvents).where(and(
-            eq(schema.billingProviderEvents.provider, 'paystack'),
-            eq(schema.billingProviderEvents.reference, `internal.withdrawal.refund:${reference}`),
-            eq(schema.billingProviderEvents.eventType, 'internal.withdrawal.refund')));
-          const evidence = record?.rawPayload as any;
-          const payout = metadata.payoutQuote;
-          const proof = data as { transfer_code: string };
-          if (!record?.processed || evidence?.version !== 2 || evidence.reviewKind !== 'independent-authenticated-operators' || evidence.reference !== reference ||
-              evidence.domain !== metadata.domain || evidence.currency !== 'NGN' ||
-              evidence.transferCode !== proof.transfer_code || !['failed', 'reversed'].includes(evidence.outcome) ||
-              evidence.outcome !== outcome || evidence.quoteId !== payout.quoteId ||
-              typeof evidence.providerEvidenceId !== 'string' || !evidence.providerEvidenceId.trim() ||
-              typeof evidence.preparedBy !== 'string' || typeof evidence.reviewedBy !== 'string' ||
-              !evidence.preparedBy || !evidence.reviewedBy || evidence.preparedBy === evidence.reviewedBy ||
-              !Number.isSafeInteger(evidence.retainedFeeKobo) || evidence.retainedFeeKobo < 0 || evidence.retainedFeeKobo > payout.transferFeeKobo ||
-              !Number.isSafeInteger(evidence.retainedStampDutyKobo) || evidence.retainedStampDutyKobo < 0 || evidence.retainedStampDutyKobo > payout.stampDutyKobo) {
-            throw new Error('Confirmed retained provider charges require reconciliation');
-          }
-          const retainedKobo = evidence.retainedFeeKobo + evidence.retainedStampDutyKobo;
-          const refund = withdrawalRefundCents(withdrawal.amountUsdCents, payout.rate, retainedKobo, payout.totalFeeKobo);
-          refundReconciliation = { policy: WITHDRAWAL_REFUND_POLICY, evidenceId: record.id,
-            retainedKobo, ...refund };
-          if (metadata.refundReconciliation && (metadata.refundReconciliation.retainedKobo !== retainedKobo ||
-              metadata.refundReconciliation.refundUsdCents !== refund.refundUsdCents)) throw new Error('Refund evidence changed after settlement');
-          if (transition.availableDelta > 0) transition.availableDelta = refund.refundUsdCents;
+          refundReconciliation = { policy: WITHDRAWAL_REFUND_POLICY, retainedKobo: 0, retainedUsdCents: 0, refundUsdCents: withdrawal.amountUsdCents };
         }
       } catch { throw new ConflictException('Provider outcome does not match this withdrawal'); }
       if (!transition.changed) return { withdrawalId: withdrawal.id, status: withdrawal.status, alreadyCompleted: true };
@@ -387,98 +385,6 @@ export class WithdrawalLedgerService {
       if (metadata.authorityDigest) await queueSecurityEmail(tx, { key: `withdrawal-${transition.status}:${reference}`, kind: transition.status === 'completed' ? 'withdrawal_paid' : 'withdrawal_returned',
         userId: intent.userId, detail: { amountUsdCents: transition.status === 'completed' ? intent.amountUsdCents : refundReconciliation?.refundUsdCents ?? intent.amountUsdCents } });
       return { withdrawalId: withdrawal.id, status: transition.status, alreadyCompleted: false };
-    });
-  }
-
-  /**
-   * Internal/Operator authority to register verified provider evidence receipts
-   * for failed or reversed withdrawal fee reconciliation.
-   * Requires two distinct reviewers, nonnegative kobo bounded by quoted fees, matching transfer code and domain.
-   */
-  async registerRefundEvidence(params: {
-    reference: string;
-    transferCode: string;
-    outcome: 'failed' | 'reversed';
-    providerEvidenceId: string;
-    preparedBy: string;
-    reviewedBy: string;
-    retainedFeeKobo: number;
-    retainedStampDutyKobo: number;
-  }) {
-    const { reference, transferCode, outcome, providerEvidenceId, preparedBy, reviewedBy, retainedFeeKobo, retainedStampDutyKobo } = params;
-    if (!/^[a-z0-9_-]{16,50}$/.test(reference)) throw new ConflictException('Invalid transfer reference');
-    if (!['failed', 'reversed'].includes(outcome)) throw new ConflictException('Invalid refund outcome');
-    if (typeof providerEvidenceId !== 'string' || !providerEvidenceId.trim()) throw new ConflictException('Valid providerEvidenceId is required');
-    if (typeof preparedBy !== 'string' || !preparedBy.trim() || typeof reviewedBy !== 'string' || !reviewedBy.trim() || preparedBy.trim() === reviewedBy.trim()) {
-      throw new ConflictException('Dual distinct operators (preparedBy and reviewedBy) are required');
-    }
-    if (!Number.isSafeInteger(retainedFeeKobo) || retainedFeeKobo < 0 || !Number.isSafeInteger(retainedStampDutyKobo) || retainedStampDutyKobo < 0) {
-      throw new ConflictException('Retained charges must be non-negative safe integers in kobo');
-    }
-
-    return this.db.transaction(async tx => {
-      await tx.execute(sql`set local lock_timeout = '5s'`);
-      await tx.execute(sql`set local statement_timeout = '8s'`);
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`withdrawal:${reference}`}, 0))`);
-
-      const [intent] = await tx.select().from(billingTransactions).where(and(
-        eq(billingTransactions.reference, reference), eq(billingTransactions.provider, 'paystack'))).for('update');
-      if (!intent) throw new NotFoundException('Reserved withdrawal not found');
-
-      let metadata: any;
-      try { metadata = JSON.parse(intent.metadata || '{}'); } catch { metadata = {}; }
-      if (intent.type !== 'wallet_withdraw' || metadata.withdrawalVersion !== 2 ||
-          metadata.domain !== this.paystack.paymentDomain() || !metadata.payoutQuote) {
-        throw new ConflictException('Withdrawal does not have an active quote or requires domain reconciliation');
-      }
-
-      const payout = metadata.payoutQuote;
-      if (retainedFeeKobo > payout.transferFeeKobo || retainedStampDutyKobo > payout.stampDutyKobo) {
-        throw new ConflictException('Retained charges exceed quoted limits');
-      }
-
-      const eventRef = `internal.withdrawal.refund:${reference}`;
-      const [existing] = await tx.select().from(schema.billingProviderEvents).where(and(
-        eq(schema.billingProviderEvents.provider, 'paystack'),
-        eq(schema.billingProviderEvents.reference, eventRef),
-        eq(schema.billingProviderEvents.eventType, 'internal.withdrawal.refund'))).for('update');
-
-      if (existing) {
-        const prior = existing.rawPayload as any;
-        if (prior?.version === 1 && prior?.transferCode === transferCode && prior?.outcome === outcome &&
-            prior?.quoteId === payout.quoteId && prior?.retainedFeeKobo === retainedFeeKobo &&
-            prior?.retainedStampDutyKobo === retainedStampDutyKobo && prior?.providerEvidenceId === providerEvidenceId.trim()) {
-          return { reference, evidenceId: existing.id, alreadyRegistered: true };
-        }
-        throw new ConflictException('Refund evidence is already registered with differing details; requires operator audit');
-      }
-
-      const rawPayload = {
-        version: 1,
-        reference,
-        domain: metadata.domain,
-        currency: 'NGN',
-        transferCode,
-        outcome,
-        quoteId: payout.quoteId,
-        providerEvidenceId: providerEvidenceId.trim(),
-        preparedBy: preparedBy.trim(),
-        reviewedBy: reviewedBy.trim(),
-        retainedFeeKobo,
-        retainedStampDutyKobo,
-        registeredAt: new Date().toISOString(),
-      };
-
-      const [inserted] = await tx.insert(schema.billingProviderEvents).values({
-        provider: 'paystack',
-        reference: eventRef,
-        eventType: 'internal.withdrawal.refund',
-        rawPayload,
-        processed: true,
-        processedAt: new Date(),
-      }).returning();
-
-      return { reference, evidenceId: inserted.id, alreadyRegistered: false };
     });
   }
 }

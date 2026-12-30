@@ -135,35 +135,11 @@ Fonts/theme/capability-copy/alerts/moderation wrapping corrected; remaining stag
 checks tracked explicitly. Every phase approved; PLAN-0009 remains IN_PROGRESS; conditional merges/push
 not executed. Auth build attachment still deferred. No live funds/provider account/migration/deployment.
 
-## Independent refund evidence review (PLAN-0009)
+## Failed withdrawals (PLAN-0196)
 
-`BILLING_REFUND_OPERATOR_IDS` is a server-only JSON array of explicitly authorized user UUIDs.
-Default `[]` denies every review operation. Invalid values prevent service construction. Never accept
-operator roles/identities from request data or access-token role claims. Current ACTIVE user status
-is checked for both preparation and approval; a suspended preparer cannot have their draft approved.
-Do not put real operator IDs into the example file; configure actual grants through deployment config.
-
-- `POST /api/v1/withdrawals/:reference/refund-evidence/prepare`: body contains providerEvidenceId,
-  retainedFeeKobo and retainedStampDutyKobo. An authorized operator must inspect provider balance
-  evidence before attesting these costs. The server independently verifies transfer identity/outcome.
-  Creates an immutable pending draft, without money movement or an approved refund receipt.
-- `GET /api/v1/withdrawals/:reference/refund-evidence`: authorized operator reads the draft and ID.
-- `POST /api/v1/withdrawals/:reference/refund-evidence/approve`: a different authenticated operator
-  sends the exact draftId after independently reviewing the provider evidence. Both grants and current
-  account states are checked, as are fresh provider verification and original quote/transfer identity.
-  Approval stores a version-2 receipt atomically; concurrent approvals reuse the same draft. A callback
-  retry or owner status recovery then applies the refund through the existing atomic ledger authority.
-- The old single-call `POST .../refund-evidence` remains forbidden. Two supplied names are not approval.
-
-Neither operator may prepare/review their own withdrawal. Amounts above quoted fee/levy bounds require
-separate investigation. Fees are not inferred from missing provider fields or a single fee_charged
-value: operator evidence refers to actual retained costs, not the original gross debit. Version-1
-receipts from the earlier unprotected workflow cannot authorize quoted refunds; investigate any such
-historical records before release. No automatic conversion/adoption of those records is permitted.
-
-These endpoints implement controlled human attestation; they do not automatically parse/download or
-prove the contents of an external evidence document. The two operators must actually inspect it.
-Actual operator grants, provider acceptance and process-crash verification remain release gates.
+A failed, reversed, rejected, blocked or abandoned transfer returns the whole amount to the wallet once.
+A transfer that Paystack clearly refused is returned after 10 minutes and a second check that it does
+not exist. Any unclear result stays locked and is never sent again. Nobody enters or approves an amount.
 
 
 ### PLAN-0009 subscription payment contract v2
@@ -176,7 +152,7 @@ BILLING_SUBSCRIPTION_RENEWALS_ENABLED=true enables bounded minute scans; default
 
 ### Funded ad clearance contract (ACT-20261022-021)
 
-`BILLING_SETTLEMENT_OPERATOR_IDS` is a JSON array of authorized user UUIDs, default `[]`. No operator is automatically granted by dashboard access. Global authentication supplies the actor; each transaction rechecks ACTIVE status. The advertiser and publisher cannot prepare or approve their own settlement. Preparation records an immutable fraud-review evidence reference; a separate granted active reviewer must approve after the 72-hour hold. Evidence references represent accountable human review, not automatic proof of human impressions.
+Verified earnings with no held or fraudulent clicks are credited by themselves after the 72-hour hold (PLAN-0196). `GET /api/v1/ad-settlements/items` lists the ones that need a person. Deciding on them needs the Platform Admin role with the `auth_finance` scope (shown as Withdrawal approvals), read from the platform role tables inside each transaction. The advertiser and publisher cannot prepare or approve their own settlement, and preparing and approving need two different people.
 
 - `GET /api/v1/ad-settlements/items/:itemId/review`: operator-only receipt/review inspection.
 - `POST /api/v1/ad-settlements/items/:itemId/review`: `{ evidenceId }`, immutable preparation.

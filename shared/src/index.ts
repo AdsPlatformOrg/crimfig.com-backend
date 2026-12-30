@@ -128,6 +128,7 @@ export * from './financial-security/urgent-email';
 export * from './financial-security/notices';
 export * from './financial-security/admin-actions';
 export * from './financial-security/incident-operations';
+export * from './financial-security/security-log';
 export * from './money-actions';
 
 export * from './monitoring/request-diagnostics';

@@ -35,7 +35,7 @@ export interface WorkloadKey { publicKey: string; role: 'billing' | 'auth' | 'ev
 const prefix = '/internal/v1/withdrawals/';
 export const FINANCIAL_PRIVATE_ROUTES: Readonly<Record<WorkloadKey['role'], readonly string[]>> = {
   billing: [...['prepare', 'confirm', 'execute', 'release', 'ready', 'queue', 'computers', 'approve', 'availability'].map(name => prefix + name),
-    '/internal/v1/incidents/overview', '/internal/v1/incidents/act', '/internal/v1/provider/request', '/internal/v1/provider/webhook'],
+    '/internal/v1/security/status', '/internal/v1/security/history', '/internal/v1/incidents/overview', '/internal/v1/incidents/act', '/internal/v1/provider/request', '/internal/v1/provider/webhook'],
   evidence: ['/internal/v1/provider/observe'],
   auth: [`${prefix}challenge`, `${prefix}challenge-batch`],
 };
@@ -93,6 +93,13 @@ export class FinancialPrivateApi {
       if (!this.providerBroker) throw new Error('Provider broker unavailable');
       return path.endsWith('/observe') ? this.providerBroker.observe(input) : path.endsWith('/webhook')
         ? { valid: this.providerBroker.verifyWebhook(input.rawBase64, input.signature) } : this.providerBroker.call(input);
+    }
+    // Billing checks that the caller is a Platform Admin. Nothing here can change a stop or an approval.
+    if (path.startsWith('/internal/v1/security/')) {
+      if (!this.incidents) throw new Error('Security records unavailable');
+      if (path.endsWith('/history')) return this.incidents.history(input);
+      const personId = await this.reviewer(input.userId);
+      return { ...await this.incidents.status(input.userId, input.since ?? null), ...await this.computers(input), personId: personId ?? null };
     }
     if (path.startsWith('/internal/v1/incidents/')) {
       const personId = await this.reviewer(input.userId);

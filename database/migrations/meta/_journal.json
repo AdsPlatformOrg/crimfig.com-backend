@@ -512,6 +512,20 @@
       "when": 1798574400000,
       "tag": "0080_sign_in_email_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1798632000000,
+      "tag": "0081_admin_security_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1798633800000,
+      "tag": "0082_access_requests_three_days",
+      "breakpoints": true
     }
   ]
 }

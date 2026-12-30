@@ -81,8 +81,9 @@ export interface IndependentAssessment {
   platformDayUsdCents: number; outstandingUsdCents: number; hotFloatUsdCents: number;
 }
 export type PolicyDecision = { outcome: 'deny' | 'hold'; reason: string } | { outcome: 'review'; reviewers: 1 | 2; digest: string };
-export const reviewersRequired = (amountUsdCents: number, elevated: boolean): 1 | 2 =>
-  amountUsdCents > policy.secondReviewerAboveUsdCents || elevated ? 2 : 1;
+/** One admin is enough after a recent account change only while the person's total for the day stays small. */
+export const reviewersRequired = (amountUsdCents: number, elevated: boolean, ownerDayUsdCents?: number): 1 | 2 =>
+  amountUsdCents > policy.secondReviewerAboveUsdCents || (elevated && !(amountUsdCents + ownerDayUsdCents! <= policy.recentChangeSingleReviewerDayUsdCents)) ? 2 : 1;
 /** Assessment/exposure must be loaded by the authority under its allocation lock, never supplied by public Billing callers.
  * The best outcome is 'review': no amount is ever sent without an admin. */
 export function evaluateWithdrawal(binding: WithdrawalBinding, assessment: IndependentAssessment | null, now: number): PolicyDecision {
@@ -104,7 +105,7 @@ export function evaluateWithdrawal(binding: WithdrawalBinding, assessment: Indep
   if (counters.some(key => !Number.isSafeInteger(assessment[key]) || assessment[key] < 0)) return { outcome: 'hold', reason: 'invalid_exposure' };
   if (binding.amountUsdCents > policy.withdrawalUsdCents || assessment.hotFloatUsdCents > policy.hotFloatUsdCents
     || counters.filter(key => key !== 'hotFloatUsdCents').some(key => binding.amountUsdCents > policy[key] - assessment[key])) return { outcome: 'hold', reason: 'limit_reached' };
-  return { outcome: 'review', reviewers: reviewersRequired(binding.amountUsdCents, assessment.risk === 'elevated'), digest };
+  return { outcome: 'review', reviewers: reviewersRequired(binding.amountUsdCents, assessment.risk === 'elevated', assessment.ownerDayUsdCents), digest };
 }
 
 /** Reviews that still count: signed by a registered computer, by a current admin who is not the owner, recently enough. */

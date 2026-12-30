@@ -12,6 +12,10 @@ export function noticeText(kind: AuthorityNotice, audience: 'actor' | 'security'
     payouts_approved: ['Withdrawals approved', `${who} approved ${detail?.count} withdrawal${detail?.count === 1 ? '' : 's'}, ${usd(detail?.totalUsdCents)} in total.`],
     withdrawals_frozen: ['Withdrawals frozen', 'An administrator froze withdrawals. Nothing is sent until they are allowed again.'],
     withdrawals_unfrozen: ['Withdrawals allowed again', 'Two administrators allowed withdrawals again.'],
+    withdrawals_resumed: ['Withdrawals are working again', 'The safety checks have been healthy for 5 minutes, so the stop they caused has ended by itself.'],
+    withdrawals_lift_requested: ['Your approval is needed to allow withdrawals', `Another administrator asked to allow withdrawals again. Open Security in the Billing administration console and approve within 30 minutes.`],
+    paystack_balance_low: ['Paystack balance is too low', 'An approved withdrawal is waiting because the Paystack balance cannot cover it. Add money to Paystack. It is sent automatically while its approval is valid.'],
+    payout_unconfirmed: ['A withdrawal result is not confirmed', 'Paystack has not confirmed whether a withdrawal was sent. Its money stays locked and nothing is sent again. Check the transfer in Paystack.'],
     device_registered: ['Approval computer registered', `A computer was registered for ${audience === 'actor' ? 'you' : 'an administrator'} to approve withdrawals. It can be used 48 hours after this. If this is wrong, remove the computer in the Billing administration console.`],
     device_revoked: ['Approval computer removed', `A computer can no longer approve withdrawals for ${audience === 'actor' ? 'you' : 'an administrator'}.`],
   }[kind];

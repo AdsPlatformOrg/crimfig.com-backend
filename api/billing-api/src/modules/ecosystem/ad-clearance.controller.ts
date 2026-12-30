@@ -21,6 +21,12 @@ export class ApproveAdClearanceDto {
 export class AdClearanceController {
   constructor(private readonly clearance: AdClearanceService) {}
 
+  @Get()
+  @ApiOperation({ summary: 'Earnings that failed an automatic check and wait for people' })
+  async needsReview(@Req() req: any) {
+    return { status: 'success', data: await this.clearance.needsReview(req.user.sub) };
+  }
+
   @Get(':itemId/review')
   @ApiOperation({ summary: 'Granted operator: inspect held earnings and immutable review evidence' })
   async read(@Req() req: any, @Param('itemId', new ParseUUIDPipe({ version: '4' })) itemId: string) {

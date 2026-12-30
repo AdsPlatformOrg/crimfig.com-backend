@@ -21,6 +21,7 @@ export class FinancialAlertMonitor {
       if (seen && now - Number(seen.at) > EVIDENCE_OUTAGE_MS) await this.store.ingestTrustedEvent({ id: `evidence-${Math.floor(Number(seen.at))}`,
         source: 'independent_watchdog', kind: 'protection_outage', environment: this.environment, scope: 'evidence', observedAt: Math.floor(Number(seen.at)) }, now);
     }
+    await this.store.closeRecoveredOutages(this.environment);
     await this.store.escalateUnacknowledged(now);
     await this.worker.tick();
     // Written last, so a failed delivery pass never looks healthy.

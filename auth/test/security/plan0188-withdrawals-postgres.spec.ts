@@ -30,6 +30,8 @@ import { WithdrawalsService } from '../../../api/billing-api/src/modules/withdra
 import { config } from '../../src/config/config';
 import { SecurityEmailWorker } from '../../src/modules/email/security-email.worker';
 import { securityNoticeText } from '../../src/modules/email/security-notice-text';
+import { AdminSecurityService } from '../../../api/billing-api/src/modules/withdrawals/admin-security.service';
+import { ProviderRefusedError } from '../../../shared/src/financial-security/paystack-adapter';
 import { FinancialAuthorizationService } from '../../src/modules/financial-authorization/financial-authorization.service';
 import { MfaService } from '../../src/modules/mfa/mfa.service';
 const { generateSync } = require('otplib');
@@ -62,7 +64,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     if (url.hostname !== '127.0.0.1' || !['25432', '25444', '25452'].includes(url.port) || url.pathname !== '/plan0009_test' || url.username !== 'plan0009test') throw Error('Refusing non-disposable database');
     admin = new Pool({ connectionString: url.href, max: 8, options: `-c search_path=${model}` }); db = drizzle(admin, { schema });
     const folder = resolve(__dirname, '../../../shared/src/financial-security');
-    for (const file of ['authority-schema.sql', 'authority-schema-002-pilot.sql', 'authority-schema-003-computers.sql', 'authority-grants.sql']) await admin.query(readFileSync(resolve(folder, file), 'utf8'));
+    for (const file of ['authority-schema.sql', 'authority-schema-002-pilot.sql', 'authority-schema-003-computers.sql', 'authority-schema-004-safe-sending.sql', 'authority-grants.sql']) await admin.query(readFileSync(resolve(folder, file), 'utf8'));
     await q(`CREATE SCHEMA ${model}`);
     // Actual Drizzle columns, enums, unique constraints and foreign keys, followed by the real migrations.
     const tables = [schema.users, schema.individualProfiles, schema.mfaDevices, schema.billingExchangeRates, schema.billingWallets, schema.billingTransactions, schema.billingProviderEvents, schema.billingBankAccounts, schema.billingWithdrawalRequests] as any[], known = tables.map(getTableName);
@@ -78,7 +80,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     }
     await q(`CREATE TABLE platform_roles(key text PRIMARY KEY,scopes text[]);
       CREATE TABLE platform_user_role_grants(user_id uuid,role_key text,scope text,state text DEFAULT 'active',valid_from timestamptz DEFAULT now()-interval '1 day',expires_at timestamptz,version integer DEFAULT 1)`);
-    for (const file of ['0027_financial_auth_challenges.sql', '0070_withdrawal_requests.sql']) await q(readFileSync(resolve(__dirname, '../../../database/migrations', file), 'utf8').replace(/public\./g, `${model}.`));
+    for (const file of ['0027_financial_auth_challenges.sql', '0070_withdrawal_requests.sql', '0081_admin_security_reads.sql']) await q(readFileSync(resolve(__dirname, '../../../database/migrations', file), 'utf8').replace(/public\./g, `${model}.`));
     for (const name of ['gateway', 'worker', 'provisioner', 'reader']) {
       await q(`DROP ROLE IF EXISTS p188_${name}; CREATE ROLE p188_${name} LOGIN`);
       await q(name === 'reader' ? `GRANT USAGE ON SCHEMA ${model} TO p188_reader; GRANT SELECT ON ALL TABLES IN SCHEMA ${model} TO p188_reader` : `GRANT crimfig_${name} TO p188_${name}`);
@@ -128,7 +130,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     await q("INSERT INTO financial_authority.service_heartbeats VALUES('alerts',now())");
     submit = jest.fn(async (b: any, payout: any) => { transfers.push({ reference: b.reference, amount: payout.amountKobo, currency: 'NGN', domain: 'test', status: 'pending', transfer_code: 'TRF_1', recipient: { recipient_code: b.recipientCode } });
       return { reference: b.reference, digest: withdrawalDigest(b), receipt: 'TRF_1' }; });
-    const executor = new IndependentWithdrawalExecutor(new PostgresFinancialAuthority(pools.gateway), { submit }, { independentlyVerified: async () => (await pools.gateway.query("SELECT ready FROM financial_authority.runtime_readiness WHERE id='withdrawal' AND valid_until>clock_timestamp()")).rows[0]?.ready === true }, { [authId]: auth.public });
+    const executor = new IndependentWithdrawalExecutor(new PostgresFinancialAuthority(pools.gateway), { submit, balanceKobo: async () => balance }, { independentlyVerified: async () => (await pools.gateway.query("SELECT ready FROM financial_authority.runtime_readiness WHERE id='withdrawal' AND valid_until>clock_timestamp()")).rows[0]?.ready === true }, { [authId]: auth.public });
     api = new FinancialPrivateApi(new PostgresFinancialAuthority(pools.gateway), new PostgresQuoteSource(pools.reader), executor, trustedWorkloads({ [authId]: auth.public }, { billing: { publicKey: workload.public, role: 'billing' }, evidence: { publicKey: workload.public, role: 'evidence' } }),
       { [authId]: auth.public }, 'authority', authority.private, new PaystackProviderBroker('sk_test_' + 'x'.repeat(24), paystack), new FinancialIncidentOperations(pools.gateway));
     const viaGateway = (async (_url: any, init: any) => new Response(JSON.stringify(await api.handle('/internal/v1/provider/observe', JSON.parse(init.body))))) as typeof fetch;
@@ -286,7 +288,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     await worker.tick(); expect(submit).not.toHaveBeenCalled(); expect(await status(w.reference)).toBe('pending');
   });
   test('above $100 two different admins must approve', async () => {
-    const w = await ask(150); await evidence.tick(); await approve([w]); expect((await client.queue(second)).items[0]).toMatchObject({ reviews: 1, reviewersRequired: 2, approved: false, reviewedByYou: false });
+    balance = 20_000_000; const w = await ask(150); await evidence.tick(); await approve([w]); expect((await client.queue(second)).items[0]).toMatchObject({ reviews: 1, reviewersRequired: 2, approved: false, reviewedByYou: false });
     await approve([w]); await worker.tick(); expect(submit).not.toHaveBeenCalled(); await approve([w], second); await worker.tick(); expect(submit).toHaveBeenCalledTimes(1);
   });
   test('an approval waits while checks are down, and must be given again after 48 hours', async () => {
@@ -378,6 +380,124 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     const w = await ask(); await q("UPDATE billing_withdrawal_requests SET created_at=now()-interval '25 hours'"); (worker as any).startedAt = Date.now() - 11 * 60_000; await worker.tick(); await worker.tick();
     expect((await emails(reviewer)).filter(k => k === 'approval_reminder')).toHaveLength(1); expect((await emails(owner))).not.toContain('approval_reminder'); expect(await emails(null)).toEqual(['withdrawal_checks_stopped']);
     await q('DELETE FROM security_email_outbox'); await evidence.tick(); await approve([w]); await worker.tick(); expect(await emails(null)).toEqual([]); expect(await emails(reviewer)).toEqual([]);
+  });
+
+  // ── PLAN-0196 ─────────────────────────────────────────────────────────────
+  const monitor = () => new FinancialAlertMonitor(pools.worker, new PostgresFinancialAuthority(pools.worker), { submit: jest.fn() }, 'test', Date.now, () => true);
+  const hold = async (scope = 'environment:test') => (await q('SELECT active FROM financial_authority.holds WHERE scope=$1', [scope]))[0]?.active ?? false;
+  const signed = (actor: string, action: AdminActionProof['action'], resource: string, requestId: string, issuedAt = Date.now(), lifetime = 29 * 60_000) => {
+    const p: AdminActionProof = { keyId: deviceId(actor), actorId: actor, personId: person(actor), action, resource, requestId, issuedAt, expiresAt: issuedAt + (['unfreeze', 'resolve'].includes(action) ? lifetime : 200_000), signature: '' };
+    p.signature = sign(null, adminActionMessage(p), devices[actor].key).toString('base64url'); return p; };
+  const act = (actor: string, action: AdminActionProof['action'], resource: string, requestId: string = randomUUID(), issuedAt?: number, lifetime?: number) => client.actOnIncident(actor, signed(actor, action, resource, requestId, issuedAt, lifetime));
+  const outage = async () => { await evidence.tick(); await q("UPDATE financial_authority.service_heartbeats SET observed_at=now()-interval '3 minutes' WHERE service='evidence'"); await monitor().tick(); };
+  const healthyFor = (minutes: number) => q("UPDATE financial_authority.service_heartbeats SET healthy_since=now()-$1*interval '1 minute',observed_at=now() WHERE service='evidence'", [minutes]);
+  const refusedAgo = (minutes: number) => q("UPDATE financial_authority.intents SET refused_at=now()-$1*interval '1 minute' WHERE refused_at IS NOT NULL", [minutes]);
+  const settled = async () => { await q("UPDATE billing_withdrawal_requests SET updated_at=now()-interval '3 minutes'"); await worker.tick(); };
+
+  test('an outage stop ends by itself after 5 healthy minutes and closes its incident', async () => {
+    await outage(); expect(await hold()).toBe(true); await evidence.tick(); await monitor().tick(); expect(await hold()).toBe(true);
+    await healthyFor(4.8); await monitor().tick(); expect(await hold()).toBe(true);
+    await healthyFor(5.1); await monitor().tick(); await monitor().tick(); expect(await hold()).toBe(false); expect(await q('SELECT state FROM financial_authority.incidents')).toEqual([{ state: 'resolved' }]);
+    expect(await q("SELECT event FROM financial_authority.audit WHERE event IN ('outage_ended','outage_stop_lifted') ORDER BY event")).toHaveLength(2); expect(await q("SELECT kind,audience FROM financial_authority.notices WHERE kind='withdrawals_resumed'")).toEqual([{ kind: 'withdrawals_resumed', audience: 'security' }]);
+    expect((await evidence.tick()).ready).toBe(true);
+  });
+  test('an outage never ends or takes over a stop that needs two people', async () => {
+    await evidence.tick(); await act(reviewer, 'freeze', 'environment:test'); await outage(); await evidence.tick(); await healthyFor(6); await monitor().tick();
+    expect(await hold()).toBe(true); expect(await q('SELECT state FROM financial_authority.incidents')).toEqual([{ state: 'resolved' }]);
+    await q("UPDATE financial_authority.holds SET active=false"); await outage(); transfers = [{ reference: 'not ours', amount: 1, currency: 'NGN', domain: 'test', status: 'success', transfer_code: 'TRF_9', recipient: {} }];
+    await evidence.tick(); await healthyFor(6); await monitor().tick(); expect(await hold()).toBe(true); expect(await q("SELECT event->>'kind' AS kind FROM financial_authority.incidents WHERE state<>'resolved'")).toEqual([{ kind: 'unmatched_outflow' }]);
+    await expect(pools.worker.query("UPDATE financial_authority.incidents SET state='resolved'")).rejects.toThrow('permission denied');
+  });
+  test('after a long outage the checks look back to when they last ran, so money that left meanwhile keeps the stop', async () => {
+    await evidence.tick(); await q("UPDATE financial_authority.service_heartbeats SET observed_at=now()-interval '40 hours' WHERE service='evidence'"); await monitor().tick(); expect(await hold()).toBe(true);
+    const seen: number[] = [], provider = (evidence as any).provider, list = provider.transfersSince.bind(provider); provider.transfersSince = (from: number) => { seen.push(from); return list(from); };
+    try { await evidence.tick(); await evidence.tick(); } finally { provider.transfersSince = list; }
+    // The second check still looks back that far, because the outage is still open.
+    expect(seen).toHaveLength(2); for (const from of seen) expect(from).toBeLessThan(Date.now() - 40 * 3600_000);
+    await healthyFor(6); await monitor().tick(); expect(await hold()).toBe(false);
+  });
+  test('a new stop made while a lift is being applied wins', async () => {
+    await evidence.tick(); await act(reviewer, 'freeze', 'environment:test'); const id = randomUUID(); await act(reviewer, 'unfreeze', 'environment:test', id);
+    const operations = new FinancialIncidentOperations(pools.gateway as any), apply = operations.act.bind(operations);
+    operations.act = async (...args: any[]) => { operations.act = apply; await operations.submit(signed(second, 'freeze', 'environment:test', randomUUID())); return (apply as any)(...args); };
+    expect(await operations.submit(signed(second, 'unfreeze', 'environment:test', id))).toEqual({ state: 'refused', reason: 'changed' }); expect(await hold()).toBe(true);
+  });
+  test('an administrator stop cannot be lifted while the checks are down', async () => {
+    await evidence.tick(); await act(reviewer, 'freeze', 'environment:test'); await outage(); await q("UPDATE financial_authority.service_heartbeats SET observed_at=now()-interval '31 seconds' WHERE service='evidence'");
+    expect(await act(reviewer, 'unfreeze', 'environment:test')).toEqual({ state: 'refused', reason: 'cause_still_open' }); expect(await hold()).toBe(true);
+  });
+  test('a low Paystack balance starts nothing, warns once a day, and the payout goes out after a top-up', async () => {
+    const w = await ask(); await evidence.tick(); await approve([w]); balance = 4_999_999; await worker.tick(); (worker as any).retryAt.clear(); await worker.tick();
+    expect(submit).not.toHaveBeenCalled(); expect(await status(w.reference)).toBe('pending'); expect(await q("SELECT 1 FROM financial_authority.notices WHERE kind='paystack_balance_low'")).toHaveLength(1); expect((await client.securityStatus(reviewer, null)).lowBalanceSince).not.toBeNull();
+    balance = 5_000_000; (worker as any).retryAt.clear(); await evidence.tick(); await worker.tick(); expect(submit).toHaveBeenCalledTimes(1); expect((await client.securityStatus(reviewer, null)).lowBalanceSince).toBeNull();
+  });
+  test('a transfer Paystack clearly refused comes back once, after 10 minutes, and never stops or repeats a payout', async () => {
+    submit.mockRejectedValueOnce(new ProviderRefusedError('refused')); const w = await ask(); await evidence.tick(); await approve([w]); await worker.tick(); expect(submit).toHaveBeenCalledTimes(1);
+    expect(await evidence.tick()).toMatchObject({ ready: true, settled: 0 }); await settled(); expect(await status(w.reference)).toBe('processing'); expect(await wallet()).toEqual({ available: 45000, locked: 5000 });
+    await expect(q("UPDATE financial_authority.allocations SET outstanding=false,outcome='not_sent',settled_at=now()")).rejects.toThrow('10 minutes');
+    await refusedAgo(9); expect((await evidence.tick()).settled).toBe(0); await refusedAgo(11); expect(await evidence.tick()).toMatchObject({ ready: true, settled: 1 }); expect((await evidence.tick()).settled).toBe(0);
+    await Promise.all([settled(), ledger.returnNotSent(w.reference, 1)]); await settled(); expect(await status(w.reference)).toBe('failed'); expect(await wallet()).toEqual({ available: 50000, locked: 0 }); expect(await emails()).toContain('withdrawal_returned');
+    const intent = { userId: owner, reference: w.reference, attempt: 2, authorityDigest: w.digest }; await expect(client.execute(intent)).resolves.toMatchObject({ state: 'held' }); expect(submit).toHaveBeenCalledTimes(1);
+    const next = await ask(60); await evidence.tick(); await approve([next]); await worker.tick(); expect(submit).toHaveBeenCalledTimes(2);
+    // Paid after all: money out without an approval.
+    transfers.push({ reference: w.reference, amount: 4_992_500, currency: 'NGN', domain: 'test', status: 'success', transfer_code: 'TRF_7', recipient: { recipient_code: 'RCP_o1' } }); expect(await evidence.tick()).toMatchObject({ unmatched: 1 }); expect(await hold()).toBe(true);
+  });
+  test('a refused transfer that Paystack still knows, or cannot answer about, returns nothing', async () => {
+    submit.mockRejectedValueOnce(new ProviderRefusedError('refused')); const w = await ask(); await evidence.tick(); await approve([w]); await worker.tick(); await refusedAgo(20);
+    // The lookup says missing, but the list shows it. An entry with another case is found only in the list.
+    const found = { reference: w.reference, amount: 4_992_500, currency: 'NGN', domain: 'test', status: 'pending', transfer_code: 'TRF_8', recipient: { recipient_code: 'RCP_o1' } };
+    transfers = [found]; jest.spyOn(transfers, 'find').mockReturnValue(undefined); expect(await evidence.tick()).toMatchObject({ ready: false, settled: 0 }); await evidence.tick();
+    expect(await q("SELECT 1 FROM financial_authority.notices WHERE kind='payout_unconfirmed'")).toHaveLength(1); expect((await client.securityStatus(reviewer, null)).unconfirmedPayouts).toBe(1);
+    await settled(); expect(await wallet()).toEqual({ available: 45000, locked: 5000 });
+    transfers = [{ ...found, status: 'success' }]; expect((await evidence.tick()).settled).toBe(1); await settled(); expect(await status(w.reference)).toBe('completed'); expect((await client.securityStatus(reviewer, null)).unconfirmedPayouts).toBe(0);
+  });
+  test('a failed transfer returns the full amount once', async () => {
+    const w = await ask(); await evidence.tick(); await approve([w]); await worker.tick(); transfers[0].status = 'failed'; await Promise.all([ledger.complete(w.reference, paid(w.reference, 'failed')), ledger.complete(w.reference, paid(w.reference, 'failed'))]);
+    expect(await wallet()).toEqual({ available: 50000, locked: 0 }); expect((await evidence.tick()).settled).toBe(1);
+  });
+  test('after a recent change one admin is enough up to $25 a day, counting everything sent that day', async () => {
+    await q("UPDATE billing_bank_accounts SET updated_at=now()-interval '2 days'"); const a = await ask(20), b = await ask(10), c = await ask(26); await evidence.tick();
+    const items = Object.fromEntries((await client.queue(reviewer)).items.map((i: any) => [i.reference, [i.reviewersRequired, i.recentChange]])); expect(items).toEqual({ [a.reference]: [1, true], [b.reference]: [1, true], [c.reference]: [2, true] });
+    await approve([a, b, c]); await worker.tick(); expect(submit).toHaveBeenCalledTimes(1); await evidence.tick(); expect((await client.queue(second)).items.map((i: any) => i.reviewersRequired)).toEqual([2, 2]);
+    await approve([b], second); (worker as any).retryAt.clear(); await worker.tick(); expect(submit).toHaveBeenCalledTimes(2);
+  });
+  test('two different people lift a stop within 30 minutes, and lifting closes the problem behind it', async () => {
+    transfers = [{ reference: 'not ours', amount: 1, currency: 'NGN', domain: 'test', status: 'success', transfer_code: 'TRF_9', recipient: {} }]; await evidence.tick(); const id = randomUUID();
+    expect(await act(reviewer, 'unfreeze', 'environment:test', id)).toEqual({ state: 'recorded' }); expect(await act(reviewer, 'unfreeze', 'environment:test', id)).toEqual({ state: 'recorded' });
+    expect(await q("SELECT actor_id,audience FROM financial_authority.notices WHERE kind='withdrawals_lift_requested'")).toEqual([{ actor_id: second, audience: 'actor' }]);
+    expect(await act(second, 'unfreeze', 'environment:test')).toEqual({ state: 'refused', reason: 'already_requested' });
+    // Two accounts of one person are one approval.
+    await q("SET session_replication_role=replica; UPDATE financial_authority.admin_devices SET person_id='person-2'; UPDATE financial_authority.platform_admins SET person_id='person-2'; RESET session_replication_role");
+    const same = signed(second, 'unfreeze', 'environment:test', id); const twin = { ...same, personId: 'person-2' }; twin.signature = sign(null, adminActionMessage(twin), devices[second].key).toString('base64url'); expect(await client.actOnIncident(second, twin)).toEqual({ state: 'recorded' });
+    await q("SET session_replication_role=replica; UPDATE financial_authority.admin_devices SET person_id='person-3' WHERE actor_id=$1::text; RESET session_replication_role".replace('$1::text', "'" + second + "'")); await evidence.tick();
+    await q('DELETE FROM financial_authority.pending_admin_actions'); expect(await act(reviewer, 'unfreeze', 'environment:test', id)).toEqual({ state: 'recorded' });
+    expect(await act(second, 'unfreeze', 'environment:test', id)).toEqual({ state: 'applied' }); expect(await act(second, 'unfreeze', 'environment:test', id)).toEqual({ state: 'applied' });
+    expect(await hold()).toBe(false); expect(await q('SELECT state FROM financial_authority.incidents')).toEqual([{ state: 'resolved' }]); expect((await evidence.tick()).ready).toBe(true);
+  });
+  test('a late second approval, a cause that is still there or a new problem does not lift a stop', async () => {
+    await evidence.tick(); await act(reviewer, 'freeze', 'environment:test'); const id = randomUUID();
+    await act(reviewer, 'unfreeze', 'environment:test', id, Date.now() - 29 * 60_000, 29 * 60_000 + 300); await new Promise(done => setTimeout(done, 400));
+    expect(await act(second, 'unfreeze', 'environment:test', id)).toEqual({ state: 'recorded' }); expect(await hold()).toBe(true); await expect(act(second, 'unfreeze', 'environment:test', randomUUID(), Date.now(), 31 * 60_000)).rejects.toThrow();
+    transfers = [{ reference: 'not ours', amount: 1, currency: 'NGN', domain: 'test', status: 'success', transfer_code: 'TRF_9', recipient: {} }]; await evidence.tick();
+    expect(await act(reviewer, 'unfreeze', 'environment:test', id)).toEqual({ state: 'refused', reason: 'changed' }); expect(await hold()).toBe(true); expect(await q('SELECT 1 FROM financial_authority.pending_admin_actions')).toHaveLength(0);
+    await q("DELETE FROM financial_authority.alert_deliveries; DELETE FROM financial_authority.incidents; DELETE FROM financial_authority.holds"); transfers = []; await outage(); await evidence.tick(); await q("UPDATE financial_authority.service_heartbeats SET observed_at=now()-interval '31 seconds' WHERE service='evidence'");
+    expect(await act(reviewer, 'unfreeze', 'environment:test')).toEqual({ state: 'refused', reason: 'cause_still_open' });
+  });
+  test('every Billing administrator sees the stop and the log, but only their own reminders and nothing private', async () => {
+    const service = new AdminSecurityService(db, client), viewer = randomUUID(); await q("INSERT INTO users(id,email,status) VALUES($1,'viewer@example.test','ACTIVE')", [viewer]);
+    const w = await ask(); await outage(); await evidence.tick(); await approve([w]); await act(reviewer, 'unfreeze', 'environment:test');
+    await schema.queueSecurityEmail(db, { key: 'x1', kind: 'admin_password_changed', userId: null }); await schema.queueSecurityEmail(db, { key: 'x2', kind: 'password_changed', userId: owner });
+    await q("UPDATE financial_authority.alert_deliveries SET state='failed' WHERE recipient=$1", [policy.recipients[0]]);
+    const seen = await service.status(viewer); expect(seen).toMatchObject({ available: true, urgent: 1, stops: [{ scope: 'environment:test', cause: 'protection_outage', causeOpen: false, seenBy: null, lift: { people: [{ you: false, name: '2@example.test' }] } }], you: { canReview: false, keyIds: [], personId: null } });
+    expect(seen.setup.find(p => p.you)).toMatchObject({ permission: false, twoStep: false, computer: false, readyAt: null }); expect(seen.setup.filter(p => p.permission && p.readyAt)).toHaveLength(2); await expect(client.incidents(viewer)).rejects.toThrow();
+    const log = await service.notifications(viewer, 'all', null), kinds = log.entries.map(e => e.kind); expect(log.complete).toBe(true);
+    expect(kinds).toEqual(expect.arrayContaining(['protection_outage', 'withdrawals_lift_requested', 'payouts_approved', 'admin_password_changed', 'device_registered'])); expect(kinds).not.toContain('approval_needed'); expect(kinds).not.toContain('password_changed'); expect([...log.entries.map(e => e.at)].sort().reverse()).toEqual(log.entries.map(e => e.at));
+    expect((await service.notifications(viewer, 'failed', null)).entries).toMatchObject([{ kind: 'protection_outage', failed: 1, securityAddresses: 2 }]); expect((await service.notifications(viewer, 'action', null)).entries.map(e => e.kind).sort()).toEqual(['protection_outage', 'withdrawals_lift_requested']);
+    expect((await service.notifications(reviewer, 'all', null)).entries).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'approval_needed', emailed: ['You'], open: true })]));
+    for (const text of [JSON.stringify(seen), JSON.stringify(log)]) for (const secret of ['0001234567', 'signature', deviceId(reviewer), w.reference, ...codes, '1@example.test']) expect(text).not.toContain(secret);
+    expect(seen.newCount).toBe(log.entries.length); await service.markRead(viewer, log.entries[0].at); await service.markRead(viewer, log.entries[3].at); expect((await service.status(viewer)).newCount).toBe(0); expect((await service.status(second)).newCount).toBeGreaterThan(0);
+    await service.markRead(viewer, '2999-01-01T00:00:00.000000Z'); await schema.queueSecurityEmail(db, { key: 'x3', kind: 'admin_two_step_off', userId: null }); expect((await service.status(viewer)).newCount).toBe(1);
+    process.env.FINANCIAL_AUTHORITY_URL = ''; try { expect(await service.status(viewer)).toMatchObject({ available: false }); expect(await service.notifications(viewer, 'all', null)).toMatchObject({ complete: false }); } finally { process.env.FINANCIAL_AUTHORITY_URL = 'https://gateway.invalid'; }
   });
 
   // ── Independent checks (from PLAN-0187) ───────────────────────────────────
