@@ -292,7 +292,7 @@ export class AdstationController extends PublisherInventoryController {
 
   @Get('websites/:websiteId/health')
   @ApiOperation({
-    summary: 'Audit consideration slot health and 48h grace status',
+    summary: 'Read whether the website may show ads. Changes nothing',
   })
   async getWebsiteHealth(
     @Req() req: any,
