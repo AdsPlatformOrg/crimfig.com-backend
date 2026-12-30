@@ -49,7 +49,9 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
     // A computer registered before this change.
     await q("INSERT INTO financial_authority.admin_devices VALUES('device-old','old','old','old',true)");
     // The order of a real environment: permissions are already there when the wait is added.
-    for (const file of ['authority-schema-004-safe-sending.sql', 'authority-grants.sql']) await admin.query(readFileSync(resolve(folder, file), 'utf8'));
+    await admin.query('CREATE ROLE crimfig_gateway NOLOGIN; CREATE ROLE crimfig_worker NOLOGIN'); expect(await prepare.inspectSafeSending(admin)).toEqual({ schema: false, grants: false });
+    await admin.query(readFileSync(resolve(folder, 'authority-schema-004-safe-sending.sql'), 'utf8')); expect(await prepare.inspectSafeSending(admin)).toEqual({ schema: true, grants: false }); // stopped part way
+    await prepare.addSafeSending(admin); await prepare.addSafeSending(admin); expect(await prepare.inspectSafeSending(admin)).toEqual({ schema: true, grants: true });
     expect((await prepare.inspectAuthority(admin)).wait).toBe(false); await expect(requireComputerWait(admin)).rejects.toThrow('approval-computers-setup');
     await prepare.addWait(admin); expect((await prepare.inspectAuthority(admin)).wait).toBe(true); await requireComputerWait(admin);
     await q(`CREATE SCHEMA ${model}`);
@@ -130,7 +132,7 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
     expect(await state(id)).toBe('waiting'); await nothingRegistered();
   });
   test('only the right admins can ask, see, or approve', async () => {
-    await expect(ask(ben)).rejects.toThrow('Independent financial review'); await expect(ask(dan)).rejects.toThrow('Independent financial review');
+    await expect(ask(ben)).rejects.toThrow('Withdrawal approvals'); await expect(ask(dan)).rejects.toThrow('Withdrawal approvals');
     const id = await ask(); await expect(approve(id, dan)).rejects.toThrow('Platform Admin'); await expect(computers.list(dan)).rejects.toThrow('Platform Admin'); await nothingRegistered();
     await q('INSERT INTO auth_financial_identities VALUES($1,$2,false,now())', [cat, 'cat']); await expect(ask(cat, pair())).rejects.toThrow('stopped');
   });

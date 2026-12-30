@@ -1,5 +1,5 @@
 /* global require, process, console, __dirname, fetch, URL, AbortSignal, Buffer, module, setTimeout */
-// PLAN-0194: prepares one environment for approval computers, before the new version is released. Run by a person, never by a deployment.
+// PLAN-0194 and PLAN-0196: prepares one environment for approval computers and safe sending, before the new version is released. Run by a person, never by a deployment.
 //   node scripts/approval-computers-setup.cjs staging            checks and changes nothing in the databases or settings
 //   node scripts/approval-computers-setup.cjs staging --apply    makes what is missing; safe to run again
 // Both open a temporary connection to each database and close it at the end. No value is printed.
@@ -10,7 +10,7 @@ const { createRequire } = require('node:module');
 const root = path.resolve(__dirname, '..');
 const { Client } = createRequire(path.join(root, 'database/package.json'))('pg');
 const LOGIN = 'crimfig_registrar', GROUP = 'crimfig_provisioner', SETTING = 'FINANCIAL_PROVISIONER_DATABASE_URL';
-const schemaFile = path.join(root, 'shared/src/financial-security/authority-schema-003-computers.sql');
+const authoritySql = name => fs.readFileSync(path.join(root, 'shared/src/financial-security', name), 'utf8');
 
 /** What PostgreSQL stores for a password. Sending this keeps the password itself off the connection. */
 function storedPassword(password, salt = randomBytes(16)) {
@@ -26,7 +26,17 @@ async function inspectAuthority(db) {
   if (!row.ready || !row.group) throw Error('The authority database is missing the PLAN-0188 setup');
   return { wait: row.wait, login: row.login };
 }
-const addWait = db => db.query(fs.readFileSync(schemaFile, 'utf8'));
+const addWait = db => db.query(authoritySql('authority-schema-003-computers.sql'));
+/** PLAN-0196: the columns and rules that return refused transfers and end outage stops, then the matching permissions. */
+async function inspectSafeSending(db) {
+  const { schema } = await one(db, "SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='financial_authority' AND table_name='intents' AND column_name='refused_at') AS schema");
+  // The last permission in the grants file that only this version has.
+  return { schema, grants: schema && (await one(db, "SELECT has_column_privilege('crimfig_gateway','financial_authority.intents','refused_at','UPDATE') AND has_function_privilege('crimfig_worker','financial_authority.close_recovered_outages(text)','EXECUTE') AS ok")).ok };
+}
+async function addSafeSending(db) {
+  if (!(await inspectSafeSending(db)).schema) await db.query(authoritySql('authority-schema-004-safe-sending.sql'));
+  await db.query(authoritySql('authority-grants.sql'));
+}
 /** A login that belongs to the registration group and nothing else. */
 async function saveLogin(db, password) {
   await db.query('BEGIN');
@@ -103,6 +113,9 @@ async function main([environment, flag], token) {
     if (state.wait) say('Authority database: the 48-hour wait is there');
     else if (apply) { await addWait(authority.db); state = await inspectAuthority(authority.db); if (!state.wait) throw Error('The 48-hour wait was not saved'); say('Authority database: added the 48-hour wait'); }
     else need('the 48-hour wait in the authority database');
+    if ((await inspectSafeSending(authority.db)).grants) say('Authority database: the safe sending rules are there');
+    else if (apply) { await addSafeSending(authority.db); if (!(await inspectSafeSending(authority.db)).grants) throw Error('The safe sending rules were not saved'); say('Authority database: added the safe sending rules'); }
+    else need('the safe sending rules in the authority database');
 
     // 2. The main database, with the existing release command. It checks every earlier migration first.
     const main = await open(idOf('crimfig_core'), core.POSTGRES_USER, core.POSTGRES_PASSWORD, core.POSTGRES_DB || core.PGDATABASE, true);
@@ -143,5 +156,5 @@ async function main([environment, flag], token) {
   if (left) { say(`NOT READY: ${left} thing(s) needed. Nothing was changed. Add --apply to make them.`); process.exitCode = 2; }
   else say('READY: release the backend, then the frontend. Saved settings are used from the next deployment.');
 }
-module.exports = { storedPassword, inspectAuthority, addWait, saveLogin, checkLogin };
+module.exports = { storedPassword, inspectAuthority, addWait, inspectSafeSending, addSafeSending, saveLogin, checkLogin };
 if (require.main === module) main(process.argv.slice(2), process.env.RAILWAY_API_TOKEN).catch(error => { console.error(`Stopped: ${error.message}`); process.exitCode = 1; });

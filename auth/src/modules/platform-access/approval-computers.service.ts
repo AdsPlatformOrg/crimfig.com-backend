@@ -67,7 +67,7 @@ export class ApprovalComputersService {
     this.signingKey();
     return this.transaction(userId, async (tx) => {
       if (!(await this.canApproveWithdrawals(tx, userId)))
-        throw new ForbiddenException("You need Platform Admin access for Independent financial review.");
+        throw new ForbiddenException("You need Platform Admin access for Withdrawal approvals.");
       if ((await this.identity(tx, userId))?.active === false)
         throw new ForbiddenException("Withdrawal approval was stopped for your account. It cannot be restarted here.");
       await tx.execute(sql`UPDATE approval_computer_requests SET state='expired',updated_at=clock_timestamp()
@@ -175,7 +175,7 @@ export class ApprovalComputersService {
     return this.mfa.confirmAdminAction(userId, code, policy.recoveryCooldownMs, async (tx) => {
       const { request, deciderPerson } = await this.open(tx, userId, id);
       await this.requireJob(tx);
-      if (!(await this.canApproveWithdrawals(tx, request.user_id))) throw new ConflictException("This admin no longer has Independent financial review access.");
+      if (!(await this.canApproveWithdrawals(tx, request.user_id))) throw new ConflictException("This admin no longer has Withdrawal approvals access.");
       await tx.execute(sql`INSERT INTO auth_financial_identities(user_id,person_id,active,recovery_cleared_at)
         VALUES(${request.user_id}::uuid,${`account:${request.user_id}`},true,clock_timestamp()+${policy.recoveryCooldownMs}::bigint*interval '1 millisecond') ON CONFLICT(user_id) DO NOTHING`);
       const identity = await this.identity(tx, request.user_id);
