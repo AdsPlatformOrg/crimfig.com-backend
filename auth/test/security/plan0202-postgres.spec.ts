@@ -188,7 +188,7 @@ run('PLAN-0201 and PLAN-0202 phase 2 on PostgreSQL', () => {
     await expect(reviews.review(f.campaign.id, admin, { ...body, approvedAdIds: [], rejectCampaign: { reasonCode: 'LOW_QUALITY' } })).rejects.toThrow(/Only a whole campaign/);
     expect(await reviews.review(f.campaign.id, admin, body)).toMatchObject({ outcome: 'finished', status: 'active' });
     expect((await rows("select id from ads_creatives where campaign_id=$1 and status='active' and review_status='approved'", [f.campaign.id])).map(row => row.id).sort()).toEqual([f.ids[1], next.id].sort());
-    expect(await f.emails()).toHaveLength(1);
+    expect((await f.emails()).map(email => email.kind).sort()).toEqual(['campaign_approved', 'new_ads_reviewed']);
   });
 
   test('the list has one row for each campaign, oldest first, and leaves out finished ones', async () => {
