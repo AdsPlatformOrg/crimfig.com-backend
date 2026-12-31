@@ -526,6 +526,13 @@
       "when": 1798633800000,
       "tag": "0082_access_requests_three_days",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1798720200000,
+      "tag": "0083_crimfig_rates_and_holds",
+      "breakpoints": true
     }
   ]
 }

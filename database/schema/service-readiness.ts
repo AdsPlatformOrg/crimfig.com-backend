@@ -25,7 +25,7 @@ const tableNames: Record<ReleaseService, string[]> = {
     'billing_withdrawal_requests', 'ads_campaigns', 'ads_campaign_escrows',
     'ads_opportunity_reservations', 'ads_settlement_claims', 'ads_settlement_batches',
     'ads_settlement_carries', 'ads_promoter_settlement_items',
-    'ads_click_quarantine_cohorts', 'ads_click_hold_events', 'admin_security_reads',
+    'ads_click_quarantine_cohorts', 'ads_click_hold_events', 'admin_security_reads', 'billing_rate_checks', 'billing_withdrawal_holds', 'billing_card_returns',
   ],
   auth: [
     'users', 'platform_roles', 'platform_user_role_grants', 'platform_role_change_requests', 'platform_role_audit', 'individual_profiles', 'organizations', 'organization_members',
