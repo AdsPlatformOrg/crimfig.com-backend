@@ -40,7 +40,7 @@ describe('PLAN-0052 independent read model', () => {
     if (scenario === 'new-bank') s.row.bank_version = new Date();
     if (scenario === 'low-balance') s.wallet.balance_usd_cents = 4999;
     if (scenario === 'unproven-money') s.deposit.proven = false;
-    if (scenario === 'waiting-deposit') s.deposit.paid_at = new Date(Date.now() - 6 * 86_400_000).toISOString(), s.deposit.updated_ms = Date.now();
+    if (scenario === 'waiting-deposit') { s.deposit.paid_at = new Date(Date.now() - 6 * 86_400_000).toISOString(); s.deposit.updated_ms = Date.now(); }
     if (scenario === 'international-card') s.deposit.country = 'US';
     if (scenario === 'dispute') s.hold.held = true;
     // The newest good rate is lower than the one the quote names.
