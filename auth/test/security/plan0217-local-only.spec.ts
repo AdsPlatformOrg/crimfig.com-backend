@@ -41,6 +41,9 @@ const locked: [string, Env][] = [
 @Controller('existing')
 class ExistingController { @Get() read() { return { ok: true }; } }
 
+/** Shares the database with every feature, as the real server's database module does. */
+class SharedDatabase {}
+
 describe('PLAN-0217 local-only lock', () => {
   beforeAll(() => { jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined); });
   afterAll(() => jest.restoreAllMocks());
@@ -79,9 +82,12 @@ describe('PLAN-0217 local-only lock', () => {
     async function start(env: Env, roles: string[] = []) {
       const database = { ...grantFixture({ [id]: roles }), query: { users: { findFirst: async () => ({ id, email: 'a@example.test', status: 'ACTIVE' }) } } };
       const module = await Test.createTestingModule({
-        imports: [DashboardAuthModule, ...localFeatureModules(env)],
+        imports: [
+          { module: SharedDatabase, global: true, providers: [{ provide: DATABASE_TOKEN, useValue: database }], exports: [DATABASE_TOKEN] },
+          DashboardAuthModule, ...localFeatureModules(env),
+        ],
         controllers: [ExistingController],
-        providers: [AdsStaffGrants, { provide: DATABASE_TOKEN, useValue: database }, { provide: ConfigService, useValue: { get: () => undefined } }, { provide: APP_GUARD, useClass: AdsAccessGuard }],
+        providers: [AdsStaffGrants, { provide: ConfigService, useValue: { get: () => undefined } }, { provide: APP_GUARD, useClass: AdsAccessGuard }],
       }).compile();
       app = module.createNestApplication({ logger: false });
       configureAdsApi(app);
@@ -97,6 +103,7 @@ describe('PLAN-0217 local-only lock', () => {
       routes = Object.keys(SwaggerModule.createDocument(app!, new DocumentBuilder().build()).paths).filter(path => path !== '/api/v1/existing');
       expect(routes).toContain('/api/v1/partner-links/open/{code}');
       expect(routes.every(path => path.startsWith('/api/v1/partner-links/'))).toBe(true);
+      await app!.close(); app = undefined;
     });
 
     it.each(locked.slice(0, 3))('answers 404 to visitors, members and admins: %s', async (_name, env) => {
