@@ -2,13 +2,13 @@
 
 /** 1.5% each way. Payments to us use buy; withdrawals and the naira shown for a wallet use sell. */
 export const RATE_SPREAD_BPS = 150;
-/** Every request costs money. A wallet visit asks for a new rate once the last request is this old. */
-export const RATE_VISIT_AGE_MS = 30 * 60_000;
-/** Without visitors, the timer asks this often, so withdrawals do not stop. */
-export const RATE_BACKUP_AGE_MS = 3 * 60 * 60_000;
-/** After a refused or failed answer, nobody asks again before this. */
-export const RATE_RETRY_MS = 30 * 60_000;
-/** Judged by the provider's own time, so saving an old rate again never makes it newer. */
+/** Every request costs money, so the timer asks about 4 times a day (JED, 2026-12-31). */
+export const RATE_CHECK_MS = 6 * 60 * 60_000;
+/** After a request that got no usable answer. A refused rate is an answer and waits for the next normal check. */
+export const RATE_RETRY_MS = 2 * 60 * 60_000;
+/** An administrator can check by hand, but not more often than this. */
+export const RATE_MANUAL_MS = 60_000;
+/** Judged by the provider's own time, so an old answer is never saved as a new rate. */
 export const RATE_LIFETIME_MS = 24 * 60 * 60_000;
 export const RATE_MAX_ABOVE_OFFICIAL_BPS = 1_500;
 export const RATE_MAX_CHANGE_BPS = 500;
@@ -51,18 +51,21 @@ export function rateProblem(quote: { mid: bigint; updatedAt: number }, official:
 }
 
 export interface CrimfigRate { rateId: string; buy: number; sell: number; buyMicros: bigint; sellMicros: bigint; fetchedAt: Date; providerUpdatedAt: Date }
-/** Accepts a saved row only when every figure still follows from the provider's own answer. `at` is null to ignore its age. */
-export function crimfigRate(row: any, at: number | null): CrimfigRate | null {
-  if (!row?.id || row.source !== 'monierate' || (row.refusedReason ?? null) !== null) return null;
+/** Accepts a saved row only when every figure still follows from the provider's own answer. A good rate stays usable however old it is.
+ * `sudden` also allows a rate that waits only because it moved more than 5%. */
+export function crimfigRate(row: any, sudden = false): CrimfigRate | null {
+  const refused = row?.refusedReason ?? null;
+  if (!row?.id || row.source !== 'monierate' || (refused !== null && !(sudden && refused === 'sudden_change'))) return null;
   const proof = providerRate(row.rawMainResponse), saved = new Date(row.providerUpdatedAt).getTime(), fetched = new Date(row.fetchedAt).getTime();
   if (!proof || saved !== proof.updatedAt || !Number.isFinite(fetched)) return null;
   try {
     const buy = buyMicros(proof.mid), sell = sellMicros(proof.mid);
     if (rateMicros(String(row.usdToNgn)) !== proof.mid || rateMicros(String(row.buyRate)) !== buy || rateMicros(String(row.sellRate)) !== sell || buy <= sell) return null;
-    if (at !== null && (!current(proof.updatedAt, at) || fetched > at + 60_000)) return null;
     return { rateId: row.id, buy: Number(rateText(buy)), sell: Number(rateText(sell)), buyMicros: buy, sellMicros: sell, fetchedAt: new Date(fetched), providerUpdatedAt: new Date(saved) };
   } catch { return null; }
 }
+/** Withdrawals never wait for a rate (JED, 2026-12-31). While a sudden change waits for an administrator, they use the lower rate, so CrimFig never overpays. */
+export const withdrawalRate = (accepted: CrimfigRate | null, waiting: CrimfigRate | null) => accepted && waiting && waiting.sellMicros < accepted.sellMicros ? waiting : accepted;
 /** The same row as read by a plain SQL query. */
-export const crimfigRateFromSql = (row: any, at: number | null) => crimfigRate(row && { id: row.id, source: row.source, usdToNgn: row.usd_to_ngn, buyRate: row.buy_rate,
-  sellRate: row.sell_rate, refusedReason: row.refused_reason, providerUpdatedAt: row.provider_updated_at, rawMainResponse: row.raw_main_response, fetchedAt: row.fetched_at }, at);
+export const crimfigRateFromSql = (row: any, sudden = false) => crimfigRate(row && { id: row.id, source: row.source, usdToNgn: row.usd_to_ngn, buyRate: row.buy_rate,
+  sellRate: row.sell_rate, refusedReason: row.refused_reason, providerUpdatedAt: row.provider_updated_at, rawMainResponse: row.raw_main_response, fetchedAt: row.fetched_at }, sudden);

@@ -16,19 +16,19 @@ describe('PLAN-0052 independent read model', () => {
     const row: any = { status: 'ACTIVE', is_email_verified: true, active: true, is_verified: true, person_id: 'person', recovery_cleared_at: new Date(0),
       recipient_code: 'RCP_1', bank_code: '001', account_number: '0123456789', bank_version: new Date(1000),
       quote: { ...input, reference, requestId: input.requestId, recipientCode: 'RCP_1', ...netWithdrawalQuote(5_050_000), split: [{ depositId: DEPOSIT, amountUsdCents: 5000, rate: '1010.000000' }], pricing: PRICING_RULES, pricedAt: new Date(Date.now() - 1000).toISOString(), rateId: RATE, domain: 'test', expiresAt: new Date(Date.now() + 60000).toISOString() } };
-    const wallet = { balance_usd_cents: 5000, locked_usd_cents: 0 }, old = Date.now() - 10 * 86_400_000, hold = { held: false }, payout = { row: null as any };
+    const wallet = { balance_usd_cents: 5000, locked_usd_cents: 0 }, old = Date.now() - 10 * 86_400_000, hold = { held: false }, now = { rate: null as any }, payout = { row: null as any };
     const deposit: any = { id: DEPOSIT, type: 'wallet_fund', status: 'completed', provider: 'paystack', reference: 'dep', amount_usd_cents: 5000, amount_ngn_kobo: 10_000_000, rate: '2000', metadata: '{}', ledger_order: '1', ledger_return_order: null,
       created_ms: old, updated_ms: old, proven: true, paid_at: new Date(old).toISOString(), channel: 'card', country: 'NG', fees: '0' };
     const ledger = [deposit], rate = rateRow();
     const db = { query: jest.fn(async (query: string) => ({ rows: query.startsWith('SELECT e.') ? [row] : query.startsWith('SELECT balance') ? [wallet] : query.startsWith('SELECT EXISTS') ? [hold] : query.startsWith('SELECT t.id') ? ledger
-      : query.startsWith('SELECT t.metadata') ? (payout.row ? [payout.row] : []) : query.includes('billing_exchange_rates') ? [rate] : [] })), release: jest.fn() };
+      : query.startsWith('SELECT t.metadata') ? (payout.row ? [payout.row] : []) : query.includes('billing_exchange_rates') ? [query.includes('WHERE id=') ? rate : now.rate ?? rate] : [] })), release: jest.fn() };
     const pool = { connect: jest.fn().mockResolvedValue(db), query: jest.fn().mockResolvedValue({ rows: [] }) };
-    return { row, wallet, deposit, hold, rate, ledger, payout, db, pool, source: new PostgresQuoteSource(pool as any) };
+    return { row, wallet, deposit, hold, now, rate, ledger, payout, db, pool, source: new PostgresQuoteSource(pool as any) };
   }
   test('invalid input cannot access the read source', async () => {
     const s = setup(); await expect(s.source.binding({ ...input, userId: 'forged' })).rejects.toThrow(); expect(s.pool.connect).not.toHaveBeenCalled();
   });
-  test.each(['suspended', 'changed-recipient', 'wrong-amount', 'expired', 'recovery-hold', 'email-not-verified', 'stopped-identity', 'new-bank', 'low-balance', 'unproven-money', 'above-limit', 'waiting-deposit', 'international-card', 'dispute', 'paused-rate', 'old-rate', 'wrong-naira', 'old-rules', 'future-price'])('rejects %s source facts without a binding', async scenario => {
+  test.each(['suspended', 'changed-recipient', 'wrong-amount', 'expired', 'recovery-hold', 'email-not-verified', 'stopped-identity', 'new-bank', 'low-balance', 'unproven-money', 'above-limit', 'waiting-deposit', 'international-card', 'dispute', 'no-rate', 'old-high-rate', 'high-rate-not-accepted', 'wrong-naira', 'old-rules', 'future-price'])('rejects %s source facts without a binding', async scenario => {
     const s = setup();
     if (scenario === 'suspended') s.row.status = 'SUSPENDED';
     if (scenario === 'changed-recipient') s.row.recipient_code = 'RCP_other';
@@ -43,8 +43,11 @@ describe('PLAN-0052 independent read model', () => {
     if (scenario === 'waiting-deposit') s.deposit.paid_at = new Date(Date.now() - 6 * 86_400_000).toISOString(), s.deposit.updated_ms = Date.now();
     if (scenario === 'international-card') s.deposit.country = 'US';
     if (scenario === 'dispute') s.hold.held = true;
-    if (scenario === 'paused-rate') s.rate.refused_reason = 'sudden_change' as any;
-    if (scenario === 'old-rate') Object.assign(s.rate, (({ providerUpdatedAt, rawMainResponse }) => ({ provider_updated_at: providerUpdatedAt, raw_main_response: rawMainResponse }))(providerRow('1025.380711', Date.now() - 86_400_001)));
+    // The newest good rate is lower than the one the quote names.
+    const lower = () => { const p = providerRow('1000'); s.now.rate = { ...rateRow(), id: '88888888-8888-4888-8888-888888888888', usd_to_ngn: p.usdToNgn, buy_rate: p.buyRate, sell_rate: p.sellRate, provider_updated_at: p.providerUpdatedAt, raw_main_response: p.rawMainResponse }; };
+    if (scenario === 'no-rate') s.rate.refused_reason = 'below_official_rate' as any;
+    if (scenario === 'high-rate-not-accepted') { lower(); s.rate.refused_reason = 'sudden_change' as any; }
+    if (scenario === 'old-high-rate') { lower(); s.rate.fetched_at = new Date(Date.now() - 86_400_001); }
     if (scenario === 'wrong-naira') s.row.quote.netKobo++;
     if (scenario === 'old-rules') delete s.row.quote.pricing;
     if (scenario === 'future-price') s.row.quote.pricedAt = new Date(Date.now() + 60_000).toISOString();
@@ -64,10 +67,14 @@ describe('PLAN-0052 independent read model', () => {
     const payout = (change: object = {}, attempt = 1) => { s.payout.row = { ...row, ...change }; return s.source.payout(b, attempt); };
     for (const bad of [{ withdrawal_owner: 'other' }, { withdrawal_usd: 1 }, { withdrawal_kobo: 1 }, { locked_usd_cents: 0 }, { is_email_verified: false }, { rate_id: 'other' }, { amount_ngn_kobo: netKobo + 1, withdrawal_kobo: netKobo + 1 },
       { metadata: JSON.stringify({ ...meta, dispatch: 'not_started' }) }, { metadata: JSON.stringify({ ...meta, authorityDigest: 'other' }) }, { metadata: 'broken' }]) expect(await payout(bad)).toBeNull();
-    s.hold.held = true; expect(await payout()).toBeNull(); s.hold.held = false; s.rate.refused_reason = 'sudden_change' as any; expect(await payout()).toBeNull(); s.rate.refused_reason = null;
+    s.hold.held = true; expect(await payout()).toBeNull(); s.hold.held = false; s.rate.refused_reason = 'below_official_rate' as any; expect(await payout()).toBeNull(); s.rate.refused_reason = null;
     s.deposit.rate = '1000'; expect(await payout()).toBeNull(); s.deposit.rate = '2000';
     expect(await payout({}, 2)).toBeNull(); expect(await payout()).toEqual({ amountKobo: netKobo, feeKobo: totalFeeKobo, exchangeRateId: RATE });
     Object.assign(b, { minimumKobo: netKobo + 1 }); expect(await payout({ metadata: JSON.stringify({ ...meta, authorityDigest: withdrawalDigest(b) }) })).toBeNull();
+  });
+  test('the last good rate is used however old it is', async () => {
+    const s = setup(), p = providerRow('1025.380711', Date.now() - 9 * 86_400_000); Object.assign(s.rate, { provider_updated_at: p.providerUpdatedAt, raw_main_response: p.rawMainResponse, fetched_at: p.providerUpdatedAt });
+    expect(await s.source.binding(input)).toMatchObject({ reference });
   });
   test('current owned quote produces canonical destination and exact amount using read-only transaction', async () => {
     const s = setup(); const binding = await s.source.binding(input);

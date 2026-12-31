@@ -8,7 +8,7 @@ ALTER TABLE billing_exchange_rates
   ADD COLUMN IF NOT EXISTS provider_updated_at timestamptz,
   ADD COLUMN IF NOT EXISTS refused_reason text,
   ADD COLUMN IF NOT EXISTS accepted_by uuid REFERENCES users(id),
-  ADD COLUMN IF NOT EXISTS accepted_note text;--> statement-breakpoint
+  ADD COLUMN IF NOT EXISTS requested_by uuid REFERENCES users(id);--> statement-breakpoint
 -- The source is compared as text because a new enum value cannot be used in the transaction that adds it.
 ALTER TABLE billing_exchange_rates ADD CONSTRAINT billing_exchange_rates_crimfig_check CHECK (
   source::text <> 'monierate' OR (provider_updated_at IS NOT NULL AND buy_rate > sell_rate AND sell_rate > 0));--> statement-breakpoint

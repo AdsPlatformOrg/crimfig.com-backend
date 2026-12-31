@@ -3,9 +3,10 @@ import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core';
 import { getTableColumns, getTableName } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import { Logger } from '@nestjs/common';
+import { ForbiddenException, Logger } from '@nestjs/common';
 import * as schema from '@crimfig/database/schema';
 import { CrimfigRateService } from '../../../api/billing-api/src/modules/exchange-rate/crimfig-rate.service';
+import { AdminExchangeRateController } from '../../../api/billing-api/src/modules/exchange-rate/admin-exchange-rate.controller';
 import { ExchangeRateService } from '../../../api/billing-api/src/modules/exchange-rate/exchange-rate.service';
 import { WalletService } from '../../../api/billing-api/src/modules/wallet/wallet.service';
 import { providerRow } from './crimfig-rate.fixture';
@@ -53,36 +54,52 @@ run('PLAN-0200 rates, limits and late payments on real PostgreSQL', () => {
     return { id: t.id as string, proof: { reference, status: 'success', currency: 'NGN', domain: 'test', amount: t.amount_ngn_kobo, paid_at: new Date(Date.now() - paidMsAgo).toISOString(), metadata: { transactionId: t.id, userId: owner }, customer: { email: 'owner@example.test' } } }; };
   const cents = async () => (await q('SELECT balance_usd_cents AS c FROM billing_wallets WHERE user_id=$1', [owner]))[0]?.c ?? 0;
 
-  test('many visits at once make one paid request, and a new one only after 30 minutes', async () => {
-    await Promise.all(Array.from({ length: 12 }, () => copy().visit())); expect(fetcher).toHaveBeenCalledTimes(1);
+  test('about 4 paid requests a day, however many copies and visitors there are', async () => {
+    await Promise.all(Array.from({ length: 12 }, () => copy().forVisitor())); expect(fetcher).toHaveBeenCalledTimes(1);
     const [url, init] = fetcher.mock.calls[0]; expect(url).toBe('https://api.monierate.com/core/rates/latest.json?base=USD&quote=NGN&market=parallel'); expect(init.headers.api_key).toBe(KEY);
-    await later(29); await copy().visit(); expect(fetcher).toHaveBeenCalledTimes(1); await later(1.1); await Promise.all([copy().visit(), copy().visit()]); expect(fetcher).toHaveBeenCalledTimes(2);
-    await rates.refresh(3 * HOUR); await later(179); await rates.refresh(3 * HOUR); expect(fetcher).toHaveBeenCalledTimes(2); await later(1.1); await rates.refresh(3 * HOUR); expect(fetcher).toHaveBeenCalledTimes(3);
+    await later(359); await Promise.all([copy().forVisitor(), copy().forPayer(), rates.refresh(6 * HOUR)]); expect(fetcher).toHaveBeenCalledTimes(1);
+    await later(1.1); await copy().forVisitor(); expect(fetcher).toHaveBeenCalledTimes(1); await Promise.all([rates.refresh(6 * HOUR), copy().refresh(6 * HOUR)]); expect(fetcher).toHaveBeenCalledTimes(2);
+    // A refused rate is an answer. Only a failed request is tried again sooner, after 2 hours.
+    fetcher.mockImplementation(async () => answer(1000)); await later(361); await rates.refresh(6 * HOUR); await later(121); await rates.refresh(6 * HOUR); expect(fetcher).toHaveBeenCalledTimes(3);
+    fetcher.mockImplementation(async () => new Response('', { status: 500 })); await later(240); await expect(rates.refresh(6 * HOUR)).rejects.toThrow(); await later(119); await rates.refresh(6 * HOUR); expect(fetcher).toHaveBeenCalledTimes(4); await later(1.1); await expect(rates.refresh(6 * HOUR)).rejects.toThrow(); expect(fetcher).toHaveBeenCalledTimes(5);
   });
   test('no key, or no official rate to check against, makes no paid request', async () => {
-    delete process.env.MONIERATE_API_KEY; await rates.visit(); process.env.MONIERATE_API_KEY = KEY; await q("DELETE FROM billing_exchange_rates"); fetcher.mockImplementation(async () => new Response(null, { status: 503 }));
-    await rates.visit(); expect(fetcher.mock.calls.filter(([url]) => String(url).includes('monierate'))).toHaveLength(0);
+    delete process.env.MONIERATE_API_KEY; await rates.forVisitor(); process.env.MONIERATE_API_KEY = KEY; await q("DELETE FROM billing_exchange_rates"); fetcher.mockImplementation(async () => new Response(null, { status: 503 }));
+    await rates.forVisitor(); expect(fetcher.mock.calls.filter(([url]) => String(url).includes('monierate'))).toHaveLength(0);
   });
   test('a failed answer keeps the last good rate, saves nothing and never logs the key', async () => {
-    await rates.refresh(0); await later(31);
-    for (const bad of [async () => { throw new Error(KEY); }, async () => new Response('', { status: 500 }), async () => new Response('x'), async () => Response.json({ status: 'success', data: {} })]) { fetcher.mockImplementation(bad as any); await copy().visit(); await later(31); }
+    await rates.refresh(0); await later(121);
+    for (const bad of [async () => { throw new Error(KEY); }, async () => new Response('', { status: 500 }), async () => new Response('x'), async () => Response.json({ status: 'success', data: {} })]) { fetcher.mockImplementation(bad as any); await copy().refresh(2 * HOUR).catch(() => undefined); await later(121); }
     expect(fetcher).toHaveBeenCalledTimes(5); expect(await saved()).toHaveLength(1); expect((await rates.currentOrNull())!.buy).toBeCloseTo(BUY(1480), 6); expect(logs.join()).not.toContain(KEY);
   });
-  test.each([['sudden_change', 1580], ['below_official_rate', 1399], ['too_far_above_official_rate', 1611]])('%s pauses withdrawals and alerts once a day, while payments keep the last good rate', async (reason, mid) => {
+  test.each([['sudden_change', 1580], ['below_official_rate', 1399], ['too_far_above_official_rate', 1611]])('%s stops nothing: the last good rate stays in use and administrators hear once a day', async (reason, mid) => {
     await rate(reason === 'too_far_above_official_rate' ? 1600 : reason === 'below_official_rate' ? 1410 : 1480); const before = (await rates.payment())!.buy; fetcher.mockImplementation(async () => answer(mid)); expect(await rates.refresh(0)).toBe(false);
-    expect((await saved()).at(-1)).toEqual({ mid, refused_reason: reason }); expect(await rates.currentOrNull()).toBeNull(); await expect(rates.current()).rejects.toMatchObject({ status: 503 });
-    expect((await rates.payment())!.buy).toBe(before); await Promise.all([rates.alertIfPaused(), copy().alertIfPaused()]); expect(await q("SELECT kind,user_id,detail FROM security_email_outbox")).toEqual([{ kind: 'rate_paused', user_id: null, detail: { reason } }]);
+    expect((await saved()).at(-1)).toEqual({ mid, refused_reason: reason }); expect((await rates.current()).buy).toBe(before);
+    expect((await rates.payment())!.buy).toBe(before); await Promise.all([rates.alertProblem(), copy().alertProblem()]); expect(await q("SELECT kind,user_id,detail FROM security_email_outbox")).toEqual([{ kind: 'rate_problem', user_id: null, detail: { reason } }]);
     const checkout = await fund(10); expect(checkout.rate).toBeCloseTo(before, 6); expect(checkout.checkoutReady).toBe(true);
-    const view = await wallet.getBalance(owner); expect(view).toMatchObject({ withdrawalsPaused: true, ngnEquivalent: null }); expect(view.buyRate).toBeCloseTo(before, 6); expect(view.usd).toBeDefined();
+    const view = await wallet.getBalance(owner); expect(view).toMatchObject({ withdrawalsPaused: false, ngnEquivalent: { exchangeRate: expect.any(Number) } }); expect(view.buyRate).toBeCloseTo(before, 6); expect(view.usd).toBeDefined();
   });
   test('payments go on at the last good rate however old it is; without any rate ever, they do not start', async () => {
     fetcher.mockImplementation(async () => new Response(null, { status: 500 })); await expect(fund(10)).rejects.toMatchObject({ status: 503 }); expect(checkouts).not.toHaveBeenCalled(); expect((await wallet.getBalance(owner)).buyRate).toBeNull();
-    const old = Date.now() - 9 * 24 * HOUR; await rate(1450, { ...providerRow(1450, old), fetchedAt: new Date(old) }); expect((await fund(10)).amountNgn).toBeCloseTo(BUY(1450) * 10, 2); expect(await rates.alertIfPaused()).toBe('rate_too_old');
+    const old = Date.now() - 9 * 24 * HOUR; await rate(1450, { ...providerRow(1450, old), fetchedAt: new Date(old) }); expect((await fund(10)).amountNgn).toBeCloseTo(BUY(1450) * 10, 2); expect(await rates.alertProblem()).toBe('rate_too_old'); expect((await rates.current()).buy).toBeCloseTo(BUY(1450), 6);
   });
   test('an administrator can accept a sudden change once, and nothing else', async () => {
     await rate(1480); fetcher.mockImplementation(async () => answer(1580)); await rates.refresh(0); const { waiting } = await rates.adminStatus(); expect(waiting).toMatchObject({ buyRate: 1603.7, sellRate: 1556.3 });
-    const both = await Promise.allSettled([rates.accept(admin, waiting!.rateId, 'Checked'), copy().accept(admin, waiting!.rateId, 'Checked')]); expect(both.filter(b => b.status === 'fulfilled')).toHaveLength(1); expect((await rates.current()).sell).toBe(1556.3);
-    await rate(1300, { refusedReason: 'below_official_rate' }); const [row] = await q("SELECT id FROM billing_exchange_rates WHERE refused_reason='below_official_rate'"); await expect(rates.accept(admin, row.id, 'No')).rejects.toMatchObject({ status: 409 });
+    const both = await Promise.allSettled([rates.accept(admin, waiting!.rateId), copy().accept(admin, waiting!.rateId)]); expect(both.filter(b => b.status === 'fulfilled')).toHaveLength(1); expect((await rates.current()).sell).toBe(1556.3);
+    await rate(1300, { refusedReason: 'below_official_rate' }); const [row] = await q("SELECT id FROM billing_exchange_rates WHERE refused_reason='below_official_rate'"); await expect(rates.accept(admin, row.id)).rejects.toMatchObject({ status: 409 });
+  });
+  test('while a sudden change waits, withdrawals use the lower rate and payments the last good one', async () => {
+    await rate(1480); fetcher.mockImplementation(async () => answer(1580)); await rates.refresh(0); expect((await rates.current()).sell).toBeCloseTo(1480 * 0.985, 6);
+    fetcher.mockImplementation(async () => answer(1401)); await rates.refresh(0); expect((await rates.current()).sell).toBeCloseTo(1401 * 0.985, 6); expect((await rates.payment())!.buy).toBeCloseTo(BUY(1480), 6);
+  });
+  test('a check by hand makes one request, shows old and new rates, and records who asked', async () => {
+    await rate(1480); fetcher.mockImplementation(async () => answer(1500)); const both = await Promise.allSettled([rates.checkNow(admin), copy().checkNow(admin)]); expect(fetcher).toHaveBeenCalledTimes(1);
+    const done = both.find(b => b.status === 'fulfilled') as PromiseFulfilledResult<any>, not = both.find(b => b.status === 'rejected') as PromiseRejectedResult; expect(not.reason.status).toBe(429);
+    expect(done.value).toMatchObject({ before: { sellRate: 1457.8 }, status: { problem: null, sellRate: 1477.5, waiting: null } }); expect(await q('SELECT requested_by FROM billing_exchange_rates WHERE usd_to_ngn=1500')).toEqual([{ requested_by: admin }]);
+    await later(1.1); fetcher.mockImplementation(async () => answer(1590)); const { status } = await rates.checkNow(admin); expect(status).toMatchObject({ problem: 'sudden_change', sellRate: 1477.5, waiting: { sellRate: 1566.15 } });
+    await rates.accept(admin, status.waiting!.rateId); expect(fetcher).toHaveBeenCalledTimes(2); expect((await rates.current()).sell).toBe(1566.15); expect(await q('SELECT accepted_by FROM billing_exchange_rates WHERE accepted_by IS NOT NULL')).toEqual([{ accepted_by: admin }]);
+    await later(1.1); fetcher.mockImplementation(async () => new Response('', { status: 500 })); await expect(rates.checkNow(admin)).rejects.toMatchObject({ status: 503 }); expect((await rates.current()).sell).toBe(1566.15);
+    const no = new AdminExchangeRateController({ approver: async () => { throw new ForbiddenException(); } } as any, rates); await later(5); await expect(no.check({} as any)).rejects.toMatchObject({ status: 403 }); expect(fetcher).toHaveBeenCalledTimes(3);
   });
   test('limits hold when deposits arrive together, counting unpaid checkouts', async () => {
     await rate(1480); await expect(fund(1000.01)).rejects.toMatchObject({ response: { code: 'FUNDING_LIMIT' } });

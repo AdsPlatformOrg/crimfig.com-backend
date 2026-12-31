@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { Pool, PoolClient } from 'pg';
 import { CardReturnTerms, IndependentQuoteSource, OwnerAvailability, PayoutTerms, payoutWithinBinding, payoutRange, WithdrawalBinding, WithdrawalRequestInput, FINANCIAL_SECURITY_POLICY as policy, withdrawalDigest } from '@crimfig/shared';
-import { crimfigRateFromSql } from '../modules/exchange-rate/crimfig-rate';
+import { crimfigRateFromSql, RATE_LIFETIME_MS, withdrawalRate } from '../modules/exchange-rate/crimfig-rate';
 import { cardReturnAmount, priceWithdrawal, PRICING_RULES, samePrice, WalletSources } from '../modules/withdrawals/wallet-sources';
 import { ledgerRows, ownerMoney, pricedAt, WAITING_WITHDRAWALS } from './money-facts';
 
@@ -21,12 +21,19 @@ export class PostgresQuoteSource implements IndependentQuoteSource {
       const result = await work(db); await db.query('COMMIT'); return result;
     } catch (error) { await db.query('ROLLBACK'); throw error; } finally { db.release(); }
   }
-  /** The newest rate, or null while it is refused or too old. Then nothing is confirmed or sent. */
+  /** The rate for withdrawals now, worked out as Billing does. Null only before the first good rate. */
   private async currentRate(db: PoolClient) {
-    return crimfigRateFromSql((await db.query(`SELECT ${RATE} FROM billing_exchange_rates WHERE source='monierate' ORDER BY fetched_at DESC LIMIT 1`)).rows[0], Date.now());
+    const newest = async (allowed: string) => (await db.query(`SELECT ${RATE} FROM billing_exchange_rates WHERE source='monierate' AND (${allowed}) ORDER BY fetched_at DESC LIMIT 1`)).rows[0];
+    return withdrawalRate(crimfigRateFromSql(await newest('refused_reason IS NULL')), crimfigRateFromSql(await newest("refused_reason IS NULL OR refused_reason='sudden_change'"), true));
   }
+  /** The rate a quote names. Any but the current one must be a good rate from the last day, or a lower one, so Billing cannot pick an old high rate. */
   private async rate(db: PoolClient, id: unknown) {
-    return uuid(id) ? crimfigRateFromSql((await db.query(`SELECT ${RATE} FROM billing_exchange_rates WHERE id=$1`, [id])).rows[0], Date.now()) : null;
+    const current = await this.currentRate(db);
+    if (!current || !uuid(id) || current.rateId === id) return current && uuid(id) ? current : null;
+    const row = (await db.query(`SELECT ${RATE} FROM billing_exchange_rates WHERE id=$1`, [id])).rows[0], named = crimfigRateFromSql(row, true);
+    if (!named || named.rateId !== id) return null;
+    const age = Date.now() - named.fetchedAt.getTime();
+    return named.sellMicros <= current.sellMicros || (row.refused_reason === null && age >= -60_000 && age < RATE_LIFETIME_MS) ? named : null;
   }
   async binding(input: WithdrawalRequestInput): Promise<WithdrawalBinding> {
     if (![input.userId, input.requestId, input.quoteId, input.bankAccountId].every(uuid)
@@ -49,7 +56,7 @@ export class PostgresQuoteSource implements IndependentQuoteSource {
       if (!money || money.held || money.clearedUsdCents < input.amountUsdCents
         || (money.thisPendingUsdCents ? money.thisPendingUsdCents !== input.amountUsdCents : money.balanceUsdCents < input.amountUsdCents)) throw new Error('Not enough available money');
       // Work out the split and the naira again instead of trusting the figures in the quote.
-      const rate = await this.currentRate(db) && await this.rate(db, q.rateId), at = pricedAt({ payoutQuote: q }, Date.now());
+      const rate = await this.rate(db, q.rateId), at = pricedAt({ payoutQuote: q }, Date.now());
       const priced = rate && at !== null && q.pricing === PRICING_RULES ? priceWithdrawal(money.sources, input.amountUsdCents, at, rate.sellMicros) : null;
       if (!priced || !samePrice(priced, q)) throw new Error('Withdrawal quote does not match the wallet');
       const binding: WithdrawalBinding = { reference, requestId: q.requestId, ownerId: input.userId, ownerPersonId: r.person_id,
@@ -149,7 +156,7 @@ export class PostgresQuoteSource implements IndependentQuoteSource {
       && meta.authorityDigest === withdrawalDigest(binding) && meta.payoutQuote?.quoteId === binding.quoteId && meta.payoutQuote.rateId === r.rate_id;
     if (!reserved) return null;
     // Work out the sources, the rate and the naira again instead of trusting the figures in the ledger.
-    const rate = await this.currentRate(db) && await this.rate(db, r.rate_id), money = await ownerMoney(db, binding.ownerId, binding.environment, binding.reference), at = pricedAt(meta, Date.now());
+    const rate = await this.rate(db, r.rate_id), money = await ownerMoney(db, binding.ownerId, binding.environment, binding.reference), at = pricedAt(meta, Date.now());
     if (!rate || !money || money.held || at === null || meta.payoutQuote.pricing !== PRICING_RULES) return null;
     try {
       const priced = priceWithdrawal(money.sources, binding.amountUsdCents, at, rate.sellMicros);
