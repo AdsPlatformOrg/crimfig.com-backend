@@ -16,6 +16,7 @@ import { AdsStaffGrants } from '../../../api/ads-api/src/modules/security/ads-st
 import { PartnerLinksModule } from '../../../api/ads-api/src/local-only/partner-links/partner-links.module';
 import { idFingerprint, openDetails, sealDetails } from '../../../api/ads-api/src/local-only/partner-links/id-details';
 import { ageInNigeria, approvedPage, paysForVisits } from '../../../api/ads-api/src/local-only/partner-links/partner-links.service';
+import { reportText, signReport } from '../../../api/ads-api/src/local-only/partner-links/results.service';
 
 describe('PLAN-0217 partner link rules', () => {
   it('works out age on the Nigerian date', () => {
@@ -83,7 +84,7 @@ const url = process.env.PLAN0217_PG_URL;
       (await db.insert(schema.adsCreatives).values({ campaignId: saved.id, adStackId: stack.id, destinationUrl, reviewStatus }).returning())[0].id as string;
     return { id: saved.id as string, page, ad, creativeId: await ad(page) };
   };
-  const offer = (creativeId: string, changes = {}) => ({ creativeId, conversion: 'paid order', commissionUsdCents: 500, active: true, ...changes });
+  const offer = (creativeId: string, changes = {}) => ({ creativeId, conversion: 'paid order', commissionUsdCents: 500, dailyLimitUsdCents: 100000, returnDays: 0, sources: ['website'], ...changes });
   const details = (changes = {}) => ({ dateOfBirth: '1995-05-05', country: 'NG', fullName: 'Made Up Person', idType: 'nin', idNumber: `TEST-${randomUUID().slice(0, 13)}`, promisesLabels: true, ...changes });
   let admin: string;
   const waitingFor = async (person: string) => (await rows('SELECT submission_id AS id FROM partner_links.partners WHERE user_id=$1', [person]))[0].id as string;
@@ -96,17 +97,42 @@ const url = process.env.PLAN0217_PG_URL;
     expect((await call(person, 'POST', 'me', details())).data).toEqual({ idCheck: 'waiting', reason: null });
     expect((await decide(person)).data).toEqual({ idCheck: 'passed' });
   };
+  type Key = { offerId: string; key: string };
+  /** What an advertiser's server sends. `sign` changes the message after it was signed. */
+  const report = async (key: Key, body: Record<string, unknown>, { at = Date.now(), sign = {} as Record<string, unknown> } = {}) => {
+    const time = String(Math.floor(at / 1000));
+    const response = await fetch(`${base}/api/v1/partner-links/results`, { method: 'POST', body: JSON.stringify({ ...body, ...sign }),
+      headers: { 'Content-Type': 'application/json', 'X-CrimFig-Offer': key.offerId, 'X-CrimFig-Time': time, 'X-CrimFig-Signature': signReport(key.key, time, body) } });
+    const json: any = await response.json();
+    return { status: response.status, result: json.data?.result, message: json.message ?? json.data?.message };
+  };
+  const confirmed = (visit: string, changes = {}) => ({ event: 'confirmed', id: `order-${randomUUID()}`, visit, source: 'website', happenedAt: new Date().toISOString(), ...changes });
+  const visitCode = (page: string | null) => new URL(page!).searchParams.get('cf_visit')!;
+  const testTracking = async (advertiser: string, campaignId: string, key: Key, source = 'website') => {
+    const { page } = (await call(advertiser, 'POST', `campaigns/${campaignId}/offer/tracking-test`, { source })).data;
+    return report(key, confirmed(visitCode(page), { source }));
+  };
+  const startOffer = async (advertiser: string, c: { id: string; creativeId: string }, changes = {}, money = 100000) => {
+    const path = `campaigns/${c.id}/offer`;
+    expect((await call(advertiser, 'PUT', path, offer(c.creativeId, changes))).status).toBe(200);
+    if (money) await call(advertiser, 'POST', `${path}/test-money`, { usdCents: money });
+    const key: Key = (await call(advertiser, 'POST', `${path}/key`)).data;
+    expect((await testTracking(advertiser, c.id, key)).result).toBe('test_passed');
+    expect((await call(advertiser, 'POST', `${path}/start`)).data.offer).toMatchObject({ active: true, available: true, tracking: { status: 'working' } });
+    return key;
+  };
   /** An advertiser with a running offer, and a partner who has a link to it. */
-  const shared = async () => {
+  const shared = async (changes = {}, money = 100000) => {
     const advertiser = await user(), partner = await user(), c = await campaign(advertiser);
-    expect((await call(advertiser, 'PUT', `campaigns/${c.id}/offer`, offer(c.creativeId))).status).toBe(200);
+    const key = await startOffer(advertiser, c, changes, money);
     await pass(partner);
     const item = (await call(partner, 'GET', 'offers')).data.find((o: any) => o.page === c.page);
     const made = await call(partner, 'POST', `offers/${item.id}/link`);
     const short = made.data.link.path as string;
     expect(short).toMatch(/^\/a\/[A-Za-z0-9]{8}$/);
     // The website sends /a/code here.
-    return { advertiser, partner, c, offerId: item.id as string, short, path: short.replace('/a/', '/api/v1/partner-links/open/') };
+    return { advertiser, partner, c, key, visit: async () => visitCode((await open(short.replace('/a/', '/api/v1/partner-links/open/'))).to),
+      offerId: item.id as string, short, path: short.replace('/a/', '/api/v1/partner-links/open/') };
   };
 
   beforeAll(async () => {
@@ -130,10 +156,12 @@ const url = process.env.PLAN0217_PG_URL;
     if (previous === undefined) delete process.env.JWT_ACCESS_SECRET; else process.env.JWT_ACCESS_SECRET = previous;
   });
 
-  it('needs a sign-in for everything except opening a link', async () => {
+  it('needs a sign-in for everything except opening a link and signed results', async () => {
     const id = randomUUID();
     for (const [method, path] of [['GET', 'campaigns'], ['PUT', `campaigns/${id}/offer`], ['GET', 'me'], ['POST', 'me'], ['GET', 'offers'], ['POST', `offers/${id}/link`],
-      ['GET', 'id-checks'], ['POST', `id-checks/${id}/details`], ['POST', `id-checks/${id}/decision`]])
+      ['GET', 'id-checks'], ['GET', 'earnings'], ['GET', 'tracking-checks'], ['POST', 'earnings/release-due'],
+      ['POST', `tracking-checks/${id}/stop`], ['POST', `tracking-checks/${id}/clear`],
+      ...['start', 'stop', 'test-money', 'key', 'tracking-test'].map(step => ['POST', `campaigns/${id}/offer/${step}`]), ['POST', `id-checks/${id}/details`], ['POST', `id-checks/${id}/decision`]])
       expect((await call(null, method, path)).status).toBe(401);
   });
 
@@ -143,7 +171,7 @@ const url = process.env.PLAN0217_PG_URL;
     expect((await call(stranger, 'PUT', path, offer(c.creativeId))).status).toBe(404);
     for (const creativeId of [other.creativeId, await c.ad('https://shop.example.test/waiting', 'pending'), await c.ad('javascript:alert(1)'), randomUUID()])
       expect((await call(owner, 'PUT', path, offer(creativeId))).status).toBe(400);
-    for (const bad of [{ commissionUsdCents: 0 }, { commissionUsdCents: 1.5 }, { commissionUsdCents: -5 }, { conversion: 'click' }, { conversion: '  a  ' }, { conversion: 'x'.repeat(61) }, { page: 'https://evil.example.test' }])
+    for (const bad of [{ commissionUsdCents: 0 }, { commissionUsdCents: 1.5 }, { commissionUsdCents: -5 }, { conversion: 'click' }, { conversion: '  a  ' }, { conversion: 'x'.repeat(61) }, { page: 'https://evil.example.test' }, { dailyLimitUsdCents: 499 }, { returnDays: 181 }, { sources: [] }, { sources: ['browser'] }, { active: true }])
       expect((await call(owner, 'PUT', path, offer(c.creativeId, bad))).status).toBe(400);
     for (const change of ["status='paused'", "moderation_status='rejected'", 'content_revision=2', 'submission_intent_id=gen_random_uuid()']) {
       const d = await campaign(owner);
@@ -153,11 +181,12 @@ const url = process.env.PLAN0217_PG_URL;
     expect(await rows('SELECT o.id FROM partner_links.offers o JOIN ads_campaigns c ON c.id=o.campaign_id WHERE c.advertiser_id=$1', [owner])).toEqual([]);
 
     const saved = await call(owner, 'PUT', path, offer(c.creativeId));
-    expect(saved.data).toMatchObject({ id: c.id, running: true, offer: { commissionUsdCents: 500, active: true, partners: 0 } });
+    expect(saved.data).toMatchObject({ id: c.id, running: true, offer: { commissionUsdCents: 500, active: false, available: false, partners: 0, tracking: { status: 'not_set_up' } } });
     expect(saved.data.pages).toEqual([{ creativeId: c.creativeId, url: c.page }]);
     await call(owner, 'PUT', path, offer(c.creativeId, { commissionUsdCents: 700, conversion: '  first   paid subscription ' }));
     expect(await rows('SELECT commission_usd_cents, conversion FROM partner_links.offers WHERE campaign_id=$1', [c.id])).toEqual([{ commission_usd_cents: 700, conversion: 'first paid subscription' }]);
     expect((await call(stranger, 'GET', 'campaigns')).data).toEqual([]);
+    for (const step of ['start', 'stop', 'key']) expect((await call(stranger, 'POST', `${path}/${step}`)).status).toBe(404);
   });
 
   it('takes made-up ID details only, keeps them encrypted and waits for staff', async () => {
@@ -237,18 +266,24 @@ const url = process.env.PLAN0217_PG_URL;
     expect((await call(advertiser, 'GET', 'offers')).data.some((o: any) => o.id === offerId)).toBe(false);
     expect((await call(advertiser, 'POST', `offers/${offerId}/link`)).status).toBe(403);
     expect(Object.keys((await call(partner, 'GET', 'offers')).data[0]).sort())
-      .toEqual(['available', 'commissionUsdCents', 'conversion', 'id', 'link', 'page', 'title']);
+      .toEqual(['available', 'commissionUsdCents', 'conversion', 'earnsUsdCents', 'id', 'link', 'page', 'title', 'tracking']);
   });
 
   it('opens the approved page and nothing else, and counts people apart from previews', async () => {
     const { c, partner, offerId, path } = await shared();
     const other = 'https://evil.example.test/';
     for (const extra of ['', `?url=${other}`, `?to=${encodeURIComponent(other)}&redirect=${other}&next=//evil.example.test`])
-      expect(await open(path + extra)).toEqual({ status: 302, to: c.page, cache: 'no-store' });
-    await open(path, { headers: { 'User-Agent': 'Googlebot/2.1' } });
+    {
+      const opened = await open(path + extra);
+      expect(opened).toMatchObject({ status: 302, cache: 'no-store' });
+      expect(opened.to).toBe(`${c.page}?cf_visit=${visitCode(opened.to)}`);
+      expect(visitCode(opened.to)).toMatch(/^[\w-]{22}$/);
+    }
+    // A preview gets no visit code, so it can never lead to a result.
+    expect((await open(path, { headers: { 'User-Agent': 'Googlebot/2.1' } })).to).toBe(c.page);
     await open(path, { method: 'HEAD' });
     expect((await call(partner, 'GET', 'offers')).data.find((o: any) => o.id === offerId).link.openings).toBe(3);
-    expect(await rows('SELECT automated, count(*)::int n FROM partner_links.openings v JOIN partner_links.links l ON l.id=v.link_id WHERE l.offer_id=$1 GROUP BY 1 ORDER BY 1', [offerId]))
+    expect(await rows('SELECT automated, count(*)::int n FROM partner_links.visits v JOIN partner_links.links l ON l.id=v.link_id WHERE l.offer_id=$1 GROUP BY 1 ORDER BY 1', [offerId]))
       .toEqual([{ automated: false, n: 3 }, { automated: true, n: 2 }]);
     for (const wrong of ['A'.repeat(8), 'A'.repeat(17), 'short', encodeURIComponent(other), '%27%20OR%201=1--'])
       expect((await open(`/api/v1/partner-links/open/${wrong}`)).status).toBe(404);
@@ -270,14 +305,202 @@ const url = process.env.PLAN0217_PG_URL;
   it('an advertiser can stop an offer after the campaign is paused, and the partner sees it stopped', async () => {
     const { advertiser, partner, c, offerId } = await shared();
     await pool.query("UPDATE ads_campaigns SET status='paused' WHERE id=$1", [c.id]);
-    expect((await call(advertiser, 'PUT', `campaigns/${c.id}/offer`, offer(c.creativeId, { active: false }))).data.offer.active).toBe(false);
+    expect((await call(advertiser, 'POST', `campaigns/${c.id}/offer/stop`)).data.offer.active).toBe(false);
     expect((await call(partner, 'GET', 'offers')).data.find((o: any) => o.id === offerId).available).toBe(false);
     expect((await call(partner, 'POST', `offers/${offerId}/link`)).status).toBe(409);
   });
 
+  it('an offer starts only after money and a passed test for each source, and a new page or key needs a new test', async () => {
+    const advertiser = await user(), c = await campaign(advertiser), path = `campaigns/${c.id}/offer`;
+    await call(advertiser, 'PUT', path, offer(c.creativeId, { sources: ['app', 'website'] }));
+    const start = async () => (await call(advertiser, 'POST', `${path}/start`)).message;
+    expect(await start()).toMatch(/Test your tracking/);
+    expect((await call(advertiser, 'POST', `${path}/tracking-test`, { source: 'website' })).message).toBe('Make a key first.');
+    const key: Key = (await call(advertiser, 'POST', `${path}/key`)).data;
+    expect(JSON.stringify(await rows('SELECT * FROM partner_links.offers WHERE id=$1', [key.offerId]))).not.toContain(key.key);
+    expect((await testTracking(advertiser, c.id, key)).result).toBe('test_passed');
+    expect(await start()).toMatch(/Test your tracking/);
+    const { page } = (await call(advertiser, 'POST', `${path}/tracking-test`, { source: 'app' })).data;
+    expect((await report(key, confirmed(visitCode(page)))).message).toBe('This was a test for the app, but the result says website.');
+    expect((await testTracking(advertiser, c.id, key, 'app')).result).toBe('test_passed');
+    expect(await start()).toMatch(/Add enough money/);
+    await call(advertiser, 'POST', `${path}/test-money`, { usdCents: 1000 });
+    expect(await start()).toBeUndefined();
+    expect(await rows('SELECT 1 FROM partner_links.results WHERE offer_id=$1', [key.offerId])).toEqual([]);
+
+    const moved = await c.ad('https://shop.example.test/new-page');
+    expect((await call(advertiser, 'PUT', path, offer(moved, { sources: ['website'] }))).data.offer).toMatchObject({ active: false, tracking: { status: 'not_set_up' } });
+    await testTracking(advertiser, c.id, key);
+    expect(await start()).toBeUndefined();
+    const next: Key = (await call(advertiser, 'POST', `${path}/key`)).data;
+    expect((await call(advertiser, 'GET', 'campaigns')).data[0].offer.active).toBe(false);
+    expect((await testTracking(advertiser, c.id, key)).status).toBe(401);
+    expect((await testTracking(advertiser, c.id, next)).result).toBe('test_passed');
+  });
+
+  it('counts one signed result once, at the terms of the visit, and holds it for 30 days or the return time', async () => {
+    const { advertiser, partner, c, key, visit } = await shared({ returnDays: 45 });
+    const code = await visit();
+    await call(advertiser, 'PUT', `campaigns/${c.id}/offer`, offer(c.creativeId, { commissionUsdCents: 100, conversion: 'cheaper thing', returnDays: 0 }));
+    const body = confirmed(code);
+    const answers = await Promise.all(Array.from({ length: 6 }, () => report(key, body)));
+    expect(answers.map(answer => answer.result).sort()).toEqual([...Array(5).fill('already_received'), 'received']);
+    const [saved] = await rows("SELECT *, round(extract(epoch FROM hold_until - happened_at) / 86400)::int AS days FROM partner_links.results WHERE offer_id=$1", [key.offerId]);
+    expect(saved).toMatchObject({ commission_usd_cents: 500, partner_usd_cents: 275, conversion: 'paid order', status: 'held', days: 45 });
+    expect((await call(partner, 'GET', 'earnings')).data).toMatchObject({ heldUsdCents: 275, releasedUsdCents: 0, results: [{ usdCents: 275, status: 'held' }] });
+    await report(key, confirmed(await visit()));
+    expect((await rows('SELECT round(extract(epoch FROM hold_until - happened_at) / 86400)::int AS days FROM partner_links.results WHERE offer_id=$1 ORDER BY received_at', [key.offerId])).map(row => row.days)).toEqual([45, 30]);
+  });
+
+  it('refuses forged, changed and old messages, and such messages never stop an offer', async () => {
+    const { advertiser, key, visit } = await shared(), other = await shared();
+    const code = await visit(), body = confirmed(code);
+    const bad = [
+      await report({ ...key, key: '0'.repeat(64) }, body), await report({ ...key, key: other.key.key }, body), await report({ offerId: randomUUID(), key: key.key }, body),
+      await report(key, body, { sign: { id: 'changed' } }), await report(key, body, { at: Date.now() - 6 * 60000 }), await report(key, body, { at: Date.now() + 6 * 60000 }),
+    ];
+    expect(bad.map(answer => answer.status)).toEqual(Array(6).fill(401));
+    expect(await rows('SELECT 1 FROM partner_links.results WHERE offer_id=$1', [key.offerId])).toEqual([]);
+    const mine = async () => (await call(advertiser, 'GET', 'campaigns')).data[0].offer;
+    expect(await mine()).toMatchObject({ active: true, available: true, tracking: { status: 'check' } });
+    expect((await report(key, body)).result).toBe('received');
+    expect((await mine()).tracking.status).toBe('working');
+    expect(reportText('1', { event: 'a', id: 'b' })).toBe('1\na\nb\n\n\n\n');
+  });
+
+  it('flags real mistakes, stops the offer after three, and opens it again after a passed test', async () => {
+    const { advertiser, partner, c, key, visit, path, offerId } = await shared(), other = await shared();
+    const code = await visit(), hour = 3600000;
+    expect((await report(key, confirmed(await other.visit()))).message).toMatch(/keeps cf_visit/);
+    expect((await call(advertiser, 'GET', 'campaigns')).data[0].offer.tracking.status).toBe('check');
+    await report(key, confirmed(code));
+    for (const wrong of [{ happenedAt: 'yesterday' }, { happenedAt: new Date(Date.now() - hour).toISOString() }]) expect((await report(key, confirmed(code, wrong))).status).toBe(422);
+    expect((await open(path)).status).toBe(302);
+    expect((await report(key, confirmed(code, { source: 'app' }))).status).toBe(422);
+    expect((await open(path)).status).toBe(404);
+    expect((await call(advertiser, 'GET', 'campaigns')).data[0].offer).toMatchObject({ active: false, tracking: { status: 'problem' } });
+    expect((await call(partner, 'GET', 'offers')).data.find((o: any) => o.id === offerId)).toMatchObject({ available: false, tracking: 'problem' });
+    expect((await call(admin, 'GET', 'tracking-checks')).data[0].tracking.status).toBe('problem');
+    expect((await call(advertiser, 'POST', `campaigns/${c.id}/offer/start`)).status).toBe(409);
+    // Missed results can still be sent while it is stopped.
+    expect((await report(key, confirmed(code))).result).toBe('received');
+    expect((await testTracking(advertiser, c.id, key)).result).toBe('test_passed');
+    expect((await call(advertiser, 'POST', `campaigns/${c.id}/offer/start`)).data.offer.available).toBe(true);
+    expect((await open(path)).status).toBe(302);
+  });
+
+  it('warns about many visits without a result', async () => {
+    const { advertiser, key, visit } = await shared();
+    const status = async () => (await call(advertiser, 'GET', 'campaigns')).data[0].offer.tracking.status;
+    for (let i = 0; i < 19; i++) await visit();
+    expect(await status()).toBe('working');
+    const last = await visit();
+    expect(await status()).toBe('check');
+    await report(key, confirmed(last));
+    expect(await status()).toBe('working');
+  });
+
+  it('counts a result for 7 days after the visit, even when it is sent late', async () => {
+    const { key, visit } = await shared(), day = 86400000;
+    const on = async (happenedDaysAfter: number) => {
+      const code = await visit();
+      await pool.query("UPDATE partner_links.visits SET opened_at = now() - interval '20 days' WHERE code=$1", [code]);
+      return (await report(key, confirmed(code, { happenedAt: new Date(Date.now() - 20 * day + happenedDaysAfter * day).toISOString() }))).result;
+    };
+    expect(await on(6.9)).toBe('received');
+    expect(await on(7.1)).toBe('not_counted');
+  });
+
+  it('never spends more than the money added, keeps extra results waiting, and stops new visits', async () => {
+    const { advertiser, partner, c, key, visit, path } = await shared({}, 1200);
+    const codes = [await visit(), await visit(), await visit(), await visit()];
+    await Promise.all(codes.map(code => report(key, confirmed(code))));
+    const statuses = async () => (await rows('SELECT status FROM partner_links.results WHERE offer_id=$1 ORDER BY status', [key.offerId])).map(row => row.status);
+    expect(await statuses()).toEqual(['held', 'held', 'waiting_for_money', 'waiting_for_money']);
+    expect((await call(advertiser, 'GET', 'campaigns')).data[0].offer).toMatchObject({ moneyLeftUsdCents: 200, waitingForMoney: 2, available: false });
+    expect((await call(partner, 'GET', 'earnings')).data).toMatchObject({ heldUsdCents: 550, waitingUsdCents: 550 });
+    expect((await open(path)).status).toBe(404);
+    expect((await call(advertiser, 'POST', `campaigns/${c.id}/offer/test-money`, { usdCents: -500 })).status).toBe(400);
+    await call(advertiser, 'POST', `campaigns/${c.id}/offer/test-money`, { usdCents: 1300 });
+    expect(await statuses()).toEqual(['held', 'held', 'held', 'held']);
+    expect((await open(path)).status).toBe(302);
+  });
+
+  it('stops new visits at the daily limit but still counts earlier visits', async () => {
+    const { key, visit, path } = await shared({ dailyLimitUsdCents: 600 });
+    const codes = [await visit(), await visit()];
+    expect((await report(key, confirmed(codes[0]))).result).toBe('received');
+    expect((await open(path)).status).toBe(404);
+    expect((await report(key, confirmed(codes[1]))).result).toBe('received');
+    await pool.query("UPDATE partner_links.results SET received_at = received_at - interval '1 day' WHERE offer_id=$1", [key.offerId]);
+    expect((await open(path)).status).toBe(302);
+  });
+
+  it('a cancelled result returns the money once and shows the partner why, before and after release', async () => {
+    const { advertiser, partner, key, visit } = await shared();
+    const first = confirmed(await visit()), second = confirmed(await visit());
+    await report(key, first); await report(key, second);
+    const cancel = (id: string, reason = 'The buyer returned the shoes.') => report(key, { event: 'cancelled', id, reason });
+    const left = async () => (await call(advertiser, 'GET', 'campaigns')).data[0].offer.moneyLeftUsdCents;
+    expect((await cancel(first.id, '')).status).toBe(422);
+    expect((await Promise.all([cancel(first.id), cancel(first.id), cancel(first.id)])).map(answer => answer.result).sort()).toEqual(['already_received', 'already_received', 'cancelled']);
+    expect(await left()).toBe(99500);
+    expect((await report(key, first)).result).toBe('already_received');
+
+    expect((await call(admin, 'POST', 'earnings/release-due')).status).toBe(201);
+    expect((await call(partner, 'GET', 'earnings')).data).toMatchObject({ heldUsdCents: 275, releasedUsdCents: 0 });
+    await pool.query("UPDATE partner_links.results SET hold_until = now() - interval '1 minute' WHERE offer_id=$1", [key.offerId]);
+    await Promise.all([call(admin, 'POST', 'earnings/release-due'), call(admin, 'POST', 'earnings/release-due')]);
+    expect((await call(partner, 'GET', 'earnings')).data).toMatchObject({ heldUsdCents: 0, releasedUsdCents: 275 });
+    expect((await cancel(second.id)).result).toBe('cancelled');
+    const after = (await call(partner, 'GET', 'earnings')).data;
+    expect(after).toMatchObject({ heldUsdCents: 0, releasedUsdCents: 0 });
+    expect(after.results.map((item: any) => [item.status, item.reason]).sort()).toEqual([['cancelled', 'The buyer returned the shoes.'], ['refunded', 'The buyer returned the shoes.']]);
+    expect(await left()).toBe(100000);
+    expect((await rows('SELECT e.status FROM partner_links.result_events e JOIN partner_links.results r ON r.id=e.result_id WHERE r.external_id=$1 ORDER BY e.id', [second.id])).map(row => row.status))
+      .toEqual(['held', 'released', 'refunded']);
+  });
+
+  it('does not release earnings of a suspended partner', async () => {
+    const { partner, key, visit } = await shared();
+    await report(key, confirmed(await visit()));
+    await pool.query("UPDATE partner_links.results SET hold_until = now() - interval '1 minute' WHERE offer_id=$1", [key.offerId]);
+    await pool.query("UPDATE users SET status='SUSPENDED' WHERE id=$1", [partner]);
+    await call(admin, 'POST', 'earnings/release-due');
+    expect(await rows('SELECT status FROM partner_links.results WHERE offer_id=$1', [key.offerId])).toEqual([{ status: 'held' }]);
+  });
+
+  it('pays nothing when the partner and advertiser share an ID or a bank account', async () => {
+    const bank = (person: string, number: string) => pool.query("INSERT INTO billing_bank_accounts(user_id, bank_name, bank_code, account_number, account_name) VALUES ($1, 'Made-up Bank', '999', $2, 'Made Up')", [person, number]);
+    const same = await shared(), different = await shared(), sameId = await shared();
+    await bank(same.partner, '0000000001'); await bank(same.advertiser, '0000000001');
+    await bank(different.partner, '0000000002'); await bank(different.advertiser, '0000000003');
+    await call(sameId.advertiser, 'POST', 'me', details());
+    await pool.query('UPDATE partner_links.partners SET id_fingerprint=(SELECT id_fingerprint FROM partner_links.partners WHERE user_id=$2) WHERE user_id=$1', [sameId.advertiser, sameId.partner]);
+    for (const [pair, result, status] of [[same, 'not_counted', 'refused'], [different, 'received', 'held'], [sameId, 'not_counted', 'refused']] as const) {
+      const answer = await report(pair.key, confirmed(await pair.visit()));
+      expect(answer).toEqual({ status: 200, result, message: undefined });
+      expect(await rows('SELECT status FROM partner_links.results WHERE offer_id=$1', [pair.key.offerId])).toEqual([{ status }]);
+    }
+    expect((await call(same.advertiser, 'GET', 'campaigns')).data[0].offer.moneyLeftUsdCents).toBe(100000);
+  });
+
+  it('staff can stop an offer for a problem, and only staff can open it again', async () => {
+    const { advertiser, c, key, path } = await shared(), start = () => call(advertiser, 'POST', `campaigns/${c.id}/offer/start`);
+    expect((await call(advertiser, 'POST', `tracking-checks/${key.offerId}/stop`, { reason: 'Partners say sales are missing.' })).status).toBe(403);
+    await call(admin, 'POST', `tracking-checks/${key.offerId}/stop`, { reason: 'Partners say sales are missing.' });
+    expect((await open(path)).status).toBe(404);
+    expect((await testTracking(advertiser, c.id, key)).result).toBe('test_passed');
+    expect((await start()).message).toBe('Partners say sales are missing.');
+    expect((await call(admin, 'POST', `tracking-checks/${key.offerId}/clear`)).status).toBe(201);
+    expect((await start()).status).toBe(409);
+    await testTracking(advertiser, c.id, key);
+    expect((await start()).data.offer.available).toBe(true);
+  });
+
   it('changes no campaign budget, wallet or ad record', async () => {
-    const { c, path } = await shared();
-    await open(path);
+    const { c, key, visit } = await shared();
+    await report(key, confirmed(await visit()));
     expect(await rows('SELECT remaining_budget_usd_cents::int n FROM ads_campaigns WHERE id=$1', [c.id])).toEqual([{ n: 5000 }]);
     for (const table of ['ads_interactions', 'ads_placements', 'billing_transactions'])
       expect(await rows(`SELECT count(*)::int n FROM ${table}`)).toEqual([{ n: 0 }]);

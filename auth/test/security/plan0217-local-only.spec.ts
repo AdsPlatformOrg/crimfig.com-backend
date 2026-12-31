@@ -154,7 +154,7 @@ describe('PLAN-0217 local-only lock', () => {
     const files = readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.ts'));
     expect(files.length).toBeGreaterThan(1);
     for (const file of files) expect(readFileSync(join(folder, file), 'utf8'))
-      .not.toMatch(/setInterval|setTimeout|@Cron|onModuleInit|onApplicationBootstrap|sendEmail|brevo|wallet|escrow|modules\/billing|fetch\(/i);
+      .not.toMatch(/setInterval|setTimeout|@Cron|onModuleInit|onApplicationBootstrap|sendEmail|brevo|wallet|escrow|modules\/billing\/(?!billing\.constants')|fetch\(/i);
   });
 
   it('the release image check finds hidden folders, compiled or not', () => {

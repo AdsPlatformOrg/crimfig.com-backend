@@ -17,7 +17,8 @@ const postgres = process.env.POSTGRES_BIN || 'C:\\Program Files\\PostgreSQL\\17\
 const testing = process.argv.includes('--test');
 // The website and sign-in ports come from the short list the website's session code allows on a local computer.
 const ports = { database: testing ? 25473 : 25472, web: 3106, signIn: 3100, api: 3219 };
-const web = `http://localhost:${ports.web}`, signIn = `http://localhost:${ports.signIn}`;
+let web = '';
+const signIn = `http://localhost:${ports.signIn}`;
 const websiteFolder = [process.env.PARTNER_LINKS_WEB, path.join(root, '../affiliate-lock-frontend'), path.join(root, '../frontend')]
   .filter(Boolean).map(folder => path.join(folder, 'web/ads'))
   .find(folder => fs.existsSync(path.join(folder, 'src/app/(workspace)/partner-links/page.local.tsx')));
@@ -85,6 +86,40 @@ async function addMadeUpData(client) {
   }
 }
 
+/** The made-up shop. It remembers its visitor's code and signs each result on its own server, as a real shop would. */
+const shop = { connection: '', broken: false, orders: 0, last: '' };
+const readForm = async req => { let body = ''; for await (const part of req) body += part; return new URLSearchParams(body); };
+async function sendResult(body) {
+  const [offer, key] = shop.connection.split('.');
+  if (!key) return 'Paste the connection code first.';
+  const time = String(Math.floor(Date.now() / 1000));
+  const text = [time, body.event, body.id, body.visit || '', body.source || '', body.happenedAt || '', body.reason || ''].join('\n');
+  const response = await fetch(`http://127.0.0.1:${ports.api}/api/v1/partner-links/results`, { method: 'POST', body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', 'X-CrimFig-Offer': offer, 'X-CrimFig-Time': time, 'X-CrimFig-Signature': createHmac('sha256', key).update(text).digest('hex') } });
+  const answer = await response.json();
+  return `CrimFig answered: ${answer.data?.result?.replaceAll('_', ' ') ?? answer.message}`;
+}
+async function shopAction(req, action, visit) {
+  const form = await readForm(req);
+  if (action === 'settings') { shop.connection = (form.get('connection') || '').trim(); shop.broken = form.get('broken') === 'on'; return 'Shop settings saved.'; }
+  if (action === 'buy') {
+    shop.last = `ORDER-${++shop.orders}`;
+    return `${shop.last} is paid. ` + await sendResult({ event: 'confirmed', id: shop.last, visit: shop.broken ? 'lost' : visit || '', source: form.get('source') === 'app' ? 'app' : 'website', happenedAt: new Date().toISOString() });
+  }
+  if (action === 'refund') return shop.last ? `${shop.last} is refunded. ` + await sendResult({ event: 'cancelled', id: shop.last, reason: 'The buyer returned it.' }) : 'Buy something first.';
+  return 'Unknown action.';
+}
+/** Moves results back in time, so a 30-day hold can be tried today. */
+async function skipDays() {
+  const { Client } = createRequire(path.join(root, 'database/package.json'))('pg');
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    await client.query("UPDATE partner_links.visits SET opened_at = opened_at - interval '31 days'");
+    await client.query("UPDATE partner_links.results SET happened_at = happened_at - interval '31 days', hold_until = hold_until - interval '31 days', received_at = received_at - interval '31 days'");
+  } finally { await client.end(); }
+}
+
 /** A pretend sign-in for the made-up people, and the made-up shop their links open. */
 function startSignIn() {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -93,7 +128,7 @@ function startSignIn() {
     const body = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ sub: person.id, email: person.email, type: 'access', iat: now, exp: now + 3600 })}`;
     return `${body}.${createHmac('sha256', jwtSecret).update(body).digest('base64url')}`;
   };
-  server = http.createServer((req, res) => {
+  const answer = async (req, res) => {
     const url = new URL(req.url, signIn);
     const person = people[/(?:^|; )try_as=(\w+)/.exec(req.headers.cookie || '')?.[1]];
     const page = body => { res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -118,10 +153,24 @@ function startSignIn() {
       res.writeHead(302, { 'Set-Cookie': `try_as=${url.pathname.slice('/as/'.length)}; Path=/; HttpOnly; SameSite=Lax`, Location: web + chosen.home });
       return res.end();
     }
-    if (/^\/shop\/\w+$/.test(url.pathname)) return page('<h1>Made-up shop</h1><p>This is the approved page. The partner link worked.</p>');
+    if (url.pathname === '/skip-days' && req.method === 'POST') { await skipDays(); return page('<h1>31 days passed</h1><p>The admin can now release earnings.</p><p><a href="/">Back</a></p>'); }
+    if (/^\/shop\/\w+$/.test(url.pathname)) {
+      const saved = /(?:^|; )shop_visit=([\w-]+)/.exec(req.headers.cookie || '')?.[1];
+      const visit = url.searchParams.get('cf_visit') || saved;
+      if (/^[\w-]{1,64}$/.test(visit || '')) res.setHeader('Set-Cookie', `shop_visit=${visit}; Path=/shop; HttpOnly; SameSite=Lax`);
+      const said = req.method === 'POST' ? await shopAction(req, url.pathname.slice('/shop/'.length), saved) : '';
+      const safe = value => value.replace(/[&<>"]/g, letter => `&#${letter.charCodeAt(0)};`);
+      return page(`<h1>Made-up shop</h1>${said ? `<p role="status"><strong>${safe(said)}</strong></p>` : '<p>This is the approved page. The partner link worked.</p>'}
+        <form method="post" action="/shop/buy"><p><label>Buy in the <select name="source"><option>website</option><option>app</option></select></label> <button>Buy now</button></p></form>
+        <form method="post" action="/shop/refund"><p><button>Refund the last order</button></p></form>
+        <form method="post" action="/shop/settings"><h2>Shop settings</h2><p><label>Connection code<br><input name="connection" style="width:100%;font:inherit" value="${safe(shop.connection)}"></label></p>
+        <p><label><input type="checkbox" name="broken" ${shop.broken ? 'checked' : ''}> Break tracking (the shop loses the visit code)</label></p><p><button>Save settings</button></p></form>`);
+    }
     return page(`<h1>Try partner links</h1><p>These people are made up. Choose one:</p>${Object.entries(people)
-      .map(([key, value]) => `<p><a href="/as/${key}">${value.name}</a></p>`).join('')}`);
-  });
+      .map(([key, value]) => `<p><a href="/as/${key}">${value.name}</a></p>`).join('')}
+      <p><a href="/shop/home">Made-up shop</a></p><form method="post" action="/skip-days"><button>Pretend 31 days passed</button></form>`);
+  };
+  server = http.createServer((req, res) => { answer(req, res).catch(error => { console.error(error.message); if (!res.headersSent) res.writeHead(500); res.end('Something went wrong.'); }); });
   return new Promise((resolve, reject) => server.once('error', reject).listen(ports.signIn, 'localhost', resolve));
 }
 
@@ -150,11 +199,16 @@ function stop(code = 0) {
 }
 process.on('SIGINT', () => stop()); process.on('SIGTERM', () => stop());
 
+const isFree = port => new Promise(resolve => {
+  const probe = net.createServer().once('error', () => resolve(false));
+  probe.listen(port, () => probe.close(() => resolve(true)));
+});
 async function requireFreePorts() {
-  for (const port of testing ? [ports.database] : Object.values(ports)) await new Promise((resolve, reject) => {
-    const probe = net.createServer().once('error', () => reject(new Error(`Port ${port} is in use. Close the other copy of this, or the program using it, and try again.`)));
-    probe.listen(port, () => probe.close(resolve));
-  });
+  // Other work on this computer may use some of the website's local ports.
+  if (!testing) for (const port of [3106, 3105, 3107, 3006, 3005]) if (await isFree(port)) { ports.web = port; break; }
+  web = `http://localhost:${ports.web}`;
+  for (const port of testing ? [ports.database] : Object.values(ports))
+    if (!await isFree(port)) throw new Error(`Port ${port} is in use. Close the other copy of this, or the program using it, and try again.`);
 }
 
 (async () => {
