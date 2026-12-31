@@ -1,17 +1,26 @@
-import { randomBytes } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DATABASE_TOKEN } from '../../modules/database/database.module';
 import { FraudRulesService } from '../../modules/verification/fraud-rules.service';
+import { type IdDetails, idFingerprint, openDetails, sealDetails } from './id-details';
 
-export type ConversionType = 'sale' | 'signup';
-export interface OfferInput { creativeId: string; conversionType: ConversionType; commissionUsdCents: number; active: boolean }
-export interface EnrolInput { dateOfBirth: string; country: string; testId: string; promisesLabels: boolean }
+export interface OfferInput { creativeId: string; conversion: string; commissionUsdCents: number; active: boolean }
+export interface EnrolInput extends IdDetails { country: string; promisesLabels: boolean }
+export type IdCheck = 'not_started' | 'waiting' | 'passed' | 'failed';
 
-/** The only ID numbers the pretend check accepts, so nobody types a real one. */
-export const TEST_IDS = { passes: 'TEST-PASS', fails: 'TEST-FAIL' };
+/** Only made-up ID numbers are accepted while this is locked, so nobody types a real one. */
+const MADE_UP_ID = /^TEST-[A-Z0-9-]{3,24}$/i;
 const MINIMUM_AGE = 18;
+
+/** Letters and numbers that are hard to mix up when read or typed. */
+const CODE_LETTERS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz';
+const newCode = (length: number) => Array.from({ length }, () => CODE_LETTERS[randomInt(CODE_LETTERS.length)]).join('');
+const linkPath = (code: string) => `/a/${code}`;
+
+/** Partners are never paid for visits, so an offer cannot call one a conversion. */
+export const paysForVisits = (conversion: string) => /\b(clicks?|views?|visits?|impressions?|opens?)\b/i.test(conversion);
 
 /** Partners can send people to a campaign only while it runs exactly as it was approved. */
 const RUNNING = sql`c.status = 'active' AND c.moderation_status = 'approved' AND c.current_submission_id IS NOT NULL
@@ -46,7 +55,7 @@ export class PartnerLinksService {
   async campaigns(advertiserId: string) {
     const rows = await this.rows<any>(sql`
       SELECT c.id, c.title, (${RUNNING}) AS running, cr.id AS "creativeId", cr.destination_url AS page,
-        o.creative_id AS "offerCreativeId", o.conversion_type AS "conversionType", o.commission_usd_cents AS "commissionUsdCents", o.active,
+        o.creative_id AS "offerCreativeId", o.conversion, o.commission_usd_cents AS "commissionUsdCents", o.active,
         (SELECT count(*)::int FROM partner_links.links l WHERE l.offer_id = o.id) AS partners
       FROM ads_campaigns c
       LEFT JOIN partner_links.offers o ON o.campaign_id = c.id
@@ -57,7 +66,7 @@ export class PartnerLinksService {
     for (const row of rows) {
       const campaign = campaigns.get(row.id) ?? {
         id: row.id, title: row.title, running: row.running, pages: [],
-        offer: row.offerCreativeId ? { creativeId: row.offerCreativeId, conversionType: row.conversionType,
+        offer: row.offerCreativeId ? { creativeId: row.offerCreativeId, conversion: row.conversion,
           commissionUsdCents: row.commissionUsdCents, active: row.active, partners: row.partners } : null,
       };
       campaigns.set(row.id, campaign);
@@ -84,49 +93,97 @@ export class PartnerLinksService {
         return;
       }
       if (!campaign.running) throw new ConflictException('Only an approved, running campaign can offer commission.');
+      if (paysForVisits(input.conversion)) throw new BadRequestException('Choose something people do after the visit, such as a paid order.');
       const [ad] = await this.rows<any>(sql`SELECT cr.destination_url AS page FROM ads_creatives cr
         WHERE cr.id = ${input.creativeId} AND cr.campaign_id = ${campaignId} AND ${APPROVED_AD}`, tx);
       if (!approvedPage(ad?.page)) throw new BadRequestException('Choose one of the approved pages in this campaign.');
-      await tx.execute(sql`INSERT INTO partner_links.offers (campaign_id, creative_id, conversion_type, commission_usd_cents)
-        VALUES (${campaignId}, ${input.creativeId}, ${input.conversionType}, ${input.commissionUsdCents})
-        ON CONFLICT (campaign_id) DO UPDATE SET creative_id = excluded.creative_id, conversion_type = excluded.conversion_type,
+      await tx.execute(sql`INSERT INTO partner_links.offers (campaign_id, creative_id, conversion, commission_usd_cents)
+        VALUES (${campaignId}, ${input.creativeId}, ${input.conversion}, ${input.commissionUsdCents})
+        ON CONFLICT (campaign_id) DO UPDATE SET creative_id = excluded.creative_id, conversion = excluded.conversion,
           commission_usd_cents = excluded.commission_usd_cents, active = true, updated_at = now()`);
     });
     return (await this.campaigns(advertiserId)).find(campaign => campaign.id === campaignId);
   }
 
   async partner(userId: string) {
-    const [row] = await this.rows<any>(sql`SELECT id_check AS "idCheck" FROM partner_links.partners WHERE user_id = ${userId}`);
-    return { idCheck: (row?.idCheck ?? 'not_started') as 'not_started' | 'passed' | 'failed' };
+    const [row] = await this.rows<any>(sql`SELECT id_check AS "idCheck", reason FROM partner_links.partners WHERE user_id = ${userId}`);
+    return { idCheck: (row?.idCheck ?? 'not_started') as IdCheck, reason: (row?.reason ?? null) as string | null };
   }
 
-  /** A pretend ID check. A real provider is chosen before partner links open to customers. */
+  /** Saves the details for staff to check. The person never deals with an ID provider. */
   async enrol(userId: string, input: EnrolInput) {
     if (input.promisesLabels !== true) throw new BadRequestException('Agree to mark every post as a paid promotion.');
     if (input.country !== 'NG') throw new BadRequestException('Partner links are only for people in Nigeria.');
     const age = ageInNigeria(input.dateOfBirth);
     if (age === null || age < 0 || age > 120) throw new BadRequestException('Enter a real date of birth.');
     if (age < MINIMUM_AGE) throw new ForbiddenException('You must be 18 or older.');
-    if (!Object.values(TEST_IDS).includes(input.testId))
-      throw new BadRequestException(`This is a pretend check. Use ${TEST_IDS.passes} or ${TEST_IDS.fails}, never a real ID number.`);
-    const result = input.testId === TEST_IDS.passes ? 'passed' : 'failed';
-    // Someone who already passed stays passed.
-    await this.db.execute(sql`INSERT INTO partner_links.partners (user_id, id_check, provider, promised_labels_at)
-      VALUES (${userId}, ${result}, 'test', now())
-      ON CONFLICT (user_id) DO UPDATE SET id_check = excluded.id_check, promised_labels_at = now(), checked_at = now()
-      WHERE partners.id_check <> 'passed'`);
+    if (!MADE_UP_ID.test(input.idNumber)) throw new BadRequestException('Use a made-up ID number that starts with TEST-, never a real one.');
+    const details: IdDetails = { fullName: input.fullName, dateOfBirth: input.dateOfBirth, idType: input.idType, idNumber: input.idNumber };
+    await this.db.transaction(async tx => {
+      const [sent] = await this.rows<any>(sql`INSERT INTO partner_links.partners (user_id, id_check, details, id_fingerprint, promised_labels_at)
+        VALUES (${userId}, 'waiting', ${sealDetails(userId, details)}, ${idFingerprint(details)}, now())
+        ON CONFLICT (user_id) DO UPDATE SET id_check = 'waiting', submission_id = gen_random_uuid(), details = excluded.details,
+          id_fingerprint = excluded.id_fingerprint, reason = NULL, promised_labels_at = now(), submitted_at = now()
+        WHERE partners.id_check = 'failed' RETURNING submission_id AS id`, tx);
+      if (!sent) throw new ConflictException('Your details were already sent.');
+      await this.record(tx, userId, sent.id, userId, 'sent');
+    });
     return this.partner(userId);
   }
 
+  private async record(db: { execute(query: SQL): Promise<unknown> }, partnerId: string, submissionId: string, actorId: string, action: string, reason: string | null = null) {
+    await db.execute(sql`INSERT INTO partner_links.id_check_events (partner_id, submission_id, actor_id, action, reason)
+      VALUES (${partnerId}, ${submissionId}, ${actorId}, ${action}, ${reason})`);
+  }
+
+  /** For staff: who is waiting, oldest first. Names and ID numbers show only when one is opened. */
+  async waitingIdChecks() {
+    return this.rows<{ submissionId: string; email: string; submittedAt: string }>(sql`SELECT p.submission_id AS "submissionId", u.email, p.submitted_at AS "submittedAt"
+      FROM partner_links.partners p JOIN users u ON u.id = p.user_id WHERE p.id_check = 'waiting' ORDER BY p.submitted_at, p.user_id LIMIT 100`);
+  }
+
+  /** For staff: the details to check. Each look is recorded first. */
+  async idDetails(staffId: string, submissionId: string) {
+    const [row] = await this.rows<any>(sql`SELECT p.user_id AS "userId", p.details, EXISTS (SELECT 1 FROM partner_links.partners other
+        WHERE other.id_fingerprint = p.id_fingerprint AND other.user_id <> p.user_id) AS "usedByAnotherAccount"
+      FROM partner_links.partners p WHERE p.submission_id = ${submissionId} AND p.id_check = 'waiting'`);
+    if (!row) throw new NotFoundException('This ID check is no longer waiting.');
+    await this.record(this.db, row.userId, submissionId, staffId, 'viewed');
+    return { ...openDetails(row.userId, row.details), usedByAnotherAccount: row.usedByAnotherAccount as boolean };
+  }
+
+  async decideIdCheck(staffId: string, submissionId: string, passed: boolean, reason?: string) {
+    if (!passed && !reason) throw new BadRequestException('Tell the person what to correct.');
+    await this.db.transaction(async tx => {
+      const [row] = await this.rows<any>(sql`SELECT user_id AS "userId", id_fingerprint AS fingerprint FROM partner_links.partners
+        WHERE submission_id = ${submissionId} AND id_check = 'waiting' FOR UPDATE`, tx);
+      if (!row) throw new ConflictException('This ID check is no longer waiting.');
+      if (row.userId === staffId) throw new ForbiddenException('Someone else must check your ID.');
+      const seen = await this.rows(sql`SELECT 1 FROM partner_links.id_check_events
+        WHERE submission_id = ${submissionId} AND actor_id = ${staffId} AND action = 'viewed' LIMIT 1`, tx);
+      if (!seen.length) throw new ConflictException('Open the details before you decide.');
+      if (passed) {
+        // Two people deciding on the same ID at the same moment take turns here.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${row.fingerprint}, 217))`);
+        const taken = await this.rows(sql`SELECT 1 FROM partner_links.partners WHERE id_fingerprint = ${row.fingerprint} AND id_check = 'passed'`, tx);
+        if (taken.length) throw new ConflictException('This ID already belongs to another partner.');
+      }
+      const result = passed ? 'passed' : 'failed', note = passed ? null : reason!;
+      await tx.execute(sql`UPDATE partner_links.partners SET id_check = ${result}, reason = ${note} WHERE user_id = ${row.userId}`);
+      await this.record(tx, row.userId, submissionId, staffId, result, note);
+    });
+    return { idCheck: passed ? 'passed' : 'failed' };
+  }
+
   private async requirePartner(userId: string) {
-    if ((await this.partner(userId)).idCheck !== 'passed') throw new ForbiddenException('Pass the ID check first.');
+    if ((await this.partner(userId)).idCheck !== 'passed') throw new ForbiddenException('Your ID must be checked first.');
   }
 
   /** Offers a partner can share now, plus their own links whose offer has stopped. Never the advertiser's identity or budget. */
   async offers(userId: string) {
     await this.requirePartner(userId);
     const rows = await this.rows<any>(sql`
-      SELECT o.id, c.title, cr.destination_url AS page, o.conversion_type AS "conversionType",
+      SELECT o.id, c.title, cr.destination_url AS page, o.conversion,
         o.commission_usd_cents AS "commissionUsdCents", (o.active AND ${RUNNING} AND ${APPROVED_AD}) AS available, l.code,
         (SELECT count(*)::int FROM partner_links.openings v WHERE v.link_id = l.id AND NOT v.automated) AS openings
       FROM partner_links.offers o
@@ -136,7 +193,7 @@ export class PartnerLinksService {
       WHERE c.advertiser_id <> ${userId} AND ((o.active AND ${RUNNING} AND ${APPROVED_AD}) OR l.id IS NOT NULL)
       ORDER BY o.created_at DESC, o.id`);
     return rows.filter(row => approvedPage(row.page)).map(({ code, openings, page, ...offer }) => ({
-      ...offer, page: approvedPage(page), link: code ? { path: `/api/v1/partner-links/open/${code}`, openings } : null,
+      ...offer, page: approvedPage(page), link: code ? { path: linkPath(code), openings } : null,
     }));
   }
 
@@ -150,14 +207,17 @@ export class PartnerLinksService {
     if (!offer) throw new NotFoundException('Offer not found.');
     if (offer.owner === userId) throw new ForbiddenException('You cannot earn from your own campaign.');
     if (!offer.available || !approvedPage(offer.page)) throw new ConflictException('This offer has stopped.');
-    await this.db.execute(sql`INSERT INTO partner_links.links (offer_id, partner_id, code)
-      VALUES (${offerId}, ${userId}, ${randomBytes(16).toString('base64url')}) ON CONFLICT (offer_id, partner_id) DO NOTHING`);
+    // A code that is already taken is tried again, one letter longer each time.
+    for (let length = 8; length <= 16; length++) {
+      await this.db.execute(sql`INSERT INTO partner_links.links (offer_id, partner_id, code) VALUES (${offerId}, ${userId}, ${newCode(length)}) ON CONFLICT DO NOTHING`);
+      if ((await this.rows(sql`SELECT 1 FROM partner_links.links WHERE offer_id = ${offerId} AND partner_id = ${userId}`)).length) break;
+    }
     return (await this.offers(userId)).find(item => item.id === offerId);
   }
 
   /** The approved page for a link that still works, or null. Openings are counted but never paid. */
   async open(code: string, visit: { method: string; userAgent?: string }): Promise<string | null> {
-    if (!/^[\w-]{22}$/.test(code)) return null;
+    if (!/^[A-Za-z0-9]{8,16}$/.test(code)) return null;
     const [link] = await this.rows<any>(sql`SELECT l.id, cr.destination_url AS page
       FROM partner_links.links l
       JOIN partner_links.partners p ON p.user_id = l.partner_id AND p.id_check = 'passed'

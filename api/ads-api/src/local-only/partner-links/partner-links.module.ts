@@ -1,16 +1,21 @@
 import { ArgumentsHost, Body, Catch, Controller, ExceptionFilter, Get, HttpException, Logger, Module, Param, ParseUUIDPipe, Post, Put, Req, Res, UseFilters } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '@crimfig/shared';
-import { Equals, IsBoolean, IsIn, IsInt, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { Equals, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min } from 'class-validator';
 import type { Request, Response } from 'express';
 import { FraudRulesService } from '../../modules/verification/fraud-rules.service';
-import { type ConversionType, PartnerLinksService } from './partner-links.service';
+import { AdsRoles } from '../../modules/security/ads-staff-grants';
+import { ID_TYPES, type IdDetails } from './id-details';
+import { PartnerLinksService } from './partner-links.service';
 
 type Signed = Request & { user: { sub: string } };
+/** Extra spaces never count towards the length. */
+const Tidy = () => Transform(({ value }) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : value);
 
 export class OfferDto {
   @IsUUID() creativeId: string;
-  @IsIn(['sale', 'signup']) conversionType: ConversionType;
+  @Tidy() @IsString() @Length(3, 60, { message: 'Say what you pay for in 3 to 60 letters.' }) conversion: string;
   /** The top value only stops typing mistakes. It is not a price rule. */
   @IsInt() @Min(1) @Max(1_000_000) commissionUsdCents: number;
   @IsBoolean() active: boolean;
@@ -19,8 +24,15 @@ export class OfferDto {
 export class EnrolDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Enter a real date of birth.' }) dateOfBirth: string;
   @IsString() @MaxLength(2) country: string;
-  @IsString() @MaxLength(20) testId: string;
+  @Tidy() @IsString() @Length(3, 120, { message: 'Enter your full name as it is on your ID.' }) fullName: string;
+  @IsIn(ID_TYPES, { message: 'Choose the type of ID.' }) idType: IdDetails['idType'];
+  @Tidy() @IsString() @Length(3, 30, { message: 'Enter your ID number.' }) idNumber: string;
   @Equals(true, { message: 'Agree to mark every post as a paid promotion.' }) promisesLabels: boolean;
+}
+
+export class IdDecisionDto {
+  @IsBoolean() passed: boolean;
+  @IsOptional() @Tidy() @IsString() @Length(5, 300, { message: 'Write a reason of 5 to 300 letters.' }) reason?: string;
 }
 
 /** Shows this feature's own messages. The public API contract must not list them while they are locked. */
@@ -62,7 +74,7 @@ export class PartnerLinksController {
   async me(@Req() req: Signed) { return { status: 'success', data: await this.partnerLinks.partner(req.user.sub) }; }
 
   @Post('me')
-  @ApiOperation({ summary: 'Become a partner with a pretend ID check' })
+  @ApiOperation({ summary: 'Send ID details for staff to check' })
   async enrol(@Req() req: Signed, @Body() dto: EnrolDto) {
     return { status: 'success', data: await this.partnerLinks.enrol(req.user.sub, dto) };
   }
@@ -75,6 +87,27 @@ export class PartnerLinksController {
   @ApiOperation({ summary: "Get the partner's link for an offer" })
   async createLink(@Req() req: Signed, @Param('offerId', ParseUUIDPipe) offerId: string) {
     return { status: 'success', data: await this.partnerLinks.createLink(req.user.sub, offerId) };
+  }
+
+  @AdsRoles('super_admin', 'ads_admin')
+  @Get('id-checks')
+  @ApiOperation({ summary: 'Staff: people waiting for an ID check' })
+  async idChecks() { return { status: 'success', data: await this.partnerLinks.waitingIdChecks() }; }
+
+  /** A POST, because each look at someone's details is recorded. */
+  @AdsRoles('super_admin', 'ads_admin')
+  @Post('id-checks/:submissionId/details')
+  @ApiOperation({ summary: 'Staff: open the details to check' })
+  async idDetails(@Req() req: Signed, @Param('submissionId', ParseUUIDPipe) submissionId: string, @Res({ passthrough: true }) res: Response) {
+    res.setHeader('Cache-Control', 'no-store');
+    return { status: 'success', data: await this.partnerLinks.idDetails(req.user.sub, submissionId) };
+  }
+
+  @AdsRoles('super_admin', 'ads_admin')
+  @Post('id-checks/:submissionId/decision')
+  @ApiOperation({ summary: 'Staff: pass or refuse an ID check' })
+  async decideIdCheck(@Req() req: Signed, @Param('submissionId', ParseUUIDPipe) submissionId: string, @Body() dto: IdDecisionDto) {
+    return { status: 'success', data: await this.partnerLinks.decideIdCheck(req.user.sub, submissionId, dto.passed, dto.reason) };
   }
 
   /** Anything added to the address is ignored: the page always comes from the approved ad. */

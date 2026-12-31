@@ -65,11 +65,14 @@ async function startDatabase() {
 const people = {
   advertiser: { id: randomUUID(), name: 'Made-up advertiser', email: 'advertiser@example.test', home: '/partner-links' },
   partner: { id: randomUUID(), name: 'Made-up partner', email: 'partner@example.test', home: '/publisher/partner-links' },
+  admin: { id: randomUUID(), name: 'Made-up CrimFig admin', email: 'admin@example.test', home: '/admin/partner-links' },
 };
 
 async function addMadeUpData(client) {
   for (const person of Object.values(people))
     await client.query("INSERT INTO users(id, email, status, is_email_verified) VALUES ($1, $2, 'ACTIVE', true)", [person.id, person.email]);
+  await client.query("INSERT INTO platform_roles(key, label, scopes) VALUES ('ads_admin', 'Ads Administrator', ARRAY['ads']) ON CONFLICT DO NOTHING");
+  await client.query("INSERT INTO platform_user_role_grants(user_id, role_key, scope, state, source) VALUES ($1, 'ads_admin', 'ads', 'active', 'try-it')", [people.admin.id]);
   for (const [title, pages] of [['Made-up running shoes', ['shoes', 'sale']], ['Made-up cooking class', ['class']]]) {
     const campaign = randomUUID(), stack = randomUUID(), approval = randomUUID();
     await client.query(`INSERT INTO ads_campaigns(id, advertiser_id, title, budget_usd_cents, remaining_budget_usd_cents, status, moderation_status,
@@ -82,7 +85,7 @@ async function addMadeUpData(client) {
   }
 }
 
-/** A pretend sign-in for the two made-up people, and the made-up shop their links open. */
+/** A pretend sign-in for the made-up people, and the made-up shop their links open. */
 function startSignIn() {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
   const token = person => {
@@ -160,7 +163,7 @@ async function requireFreePorts() {
   await startDatabase();
   if (testing) {
     const result = spawnSync(process.execPath, ['node_modules/jest/bin/jest.js', '--config', 'auth/jest.config.js', '--runInBand', '--runTestsByPath',
-      'auth/test/security/plan0217-partner-links-postgres.spec.ts'], { cwd: root, windowsHide: true, stdio: 'inherit', env: { ...plain, PLAN0217_PG_URL: databaseUrl } });
+      'auth/test/security/plan0217-partner-links-postgres.spec.ts'], { cwd: root, windowsHide: true, stdio: 'inherit', env: { ...plain, PLAN0217_PG_URL: databaseUrl, PARTNER_ID_KEY: randomBytes(32).toString('hex') } });
     return stop(result.status ?? 1);
   }
   await startSignIn();
@@ -169,7 +172,7 @@ async function requireFreePorts() {
     throw new Error('Build the server first: pnpm --filter @crimfig/ads-api build');
   console.log('Starting the server and the website. The first time takes a minute or two...');
   start('server', [main], temp, { NODE_ENV: 'development', LOCAL_PARTNER_LINKS: 'true', PORT: String(ports.api), DATABASE_URL: databaseUrl, DB_SSL: 'false', DB_POOL_MAX: '4',
-    JWT_ACCESS_SECRET: jwtSecret, ADS_IMPRESSION_SIGNING_KEY: randomBytes(32).toString('hex'), ADS_PUBLIC_URL: web });
+    PARTNER_ID_KEY: randomBytes(32).toString('hex'), JWT_ACCESS_SECRET: jwtSecret, ADS_IMPRESSION_SIGNING_KEY: randomBytes(32).toString('hex'), ADS_PUBLIC_URL: web });
   await ready(`http://127.0.0.1:${ports.api}/api/v1/health`);
   const next = createRequire(path.join(websiteFolder, 'package.json')).resolve('next/dist/bin/next');
   start('website', [next, 'dev', '-H', 'localhost', '-p', String(ports.web)], websiteFolder, { LOCAL_PARTNER_LINKS: 'true', NEXT_TELEMETRY_DISABLED: '1',
