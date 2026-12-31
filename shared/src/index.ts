@@ -141,3 +141,6 @@ export {
   applyOpenApiAuthRequirements,
 } from './http/api-surface';
 export type { ApiWelcomeOptions, OpenApiAuthOptions } from './http/api-surface';
+
+// Lock for unreleased features (PLAN-0217)
+export { isLocalDatabase, localOnlyLock } from './config/local-only';
