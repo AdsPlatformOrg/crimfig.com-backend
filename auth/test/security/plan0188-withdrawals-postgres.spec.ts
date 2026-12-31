@@ -79,7 +79,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
       await q(`CREATE TABLE "${info.name}" (${parts.join(',')})`);
     }
     await q(`CREATE TABLE platform_roles(key text PRIMARY KEY,scopes text[]);
-      CREATE TABLE platform_user_role_grants(user_id uuid,role_key text,scope text,state text DEFAULT 'active',valid_from timestamptz DEFAULT now()-interval '1 day',expires_at timestamptz,version integer DEFAULT 1)`);
+      CREATE TABLE platform_user_role_grants(user_id uuid,role_key text,scope text,state text DEFAULT 'active',valid_from timestamptz DEFAULT now()-interval '30 days',expires_at timestamptz,version integer DEFAULT 1)`);
     for (const file of ['0027_financial_auth_challenges.sql', '0070_withdrawal_requests.sql', '0081_admin_security_reads.sql']) await q(readFileSync(resolve(__dirname, '../../../database/migrations', file), 'utf8').replace(/public\./g, `${model}.`));
     for (const name of ['gateway', 'worker', 'provisioner', 'reader']) {
       await q(`DROP ROLE IF EXISTS p188_${name}; CREATE ROLE p188_${name} LOGIN`);
@@ -511,9 +511,32 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     await expect(assertLimitedRole(pools.gateway, [['financial_authority.intents', 'INSERT,UPDATE,DELETE,TRUNCATE']])).rejects.toThrow('Unexpected write'); await expect(assertLimitedRole(admin, [])).rejects.toThrow('Privileged');
   });
   test.each([['a removed role', "UPDATE platform_user_role_grants SET state='revoked'"], ['a suspended account', "UPDATE users SET status='SUSPENDED' WHERE id<>'11111111-1111-4111-8111-111111111111'"],
-    ['a new authenticator', 'UPDATE mfa_devices SET confirmed_at=now()'], ['a held identity', 'UPDATE auth_financial_identities SET active=false'], ['a password change', "UPDATE users SET password_hash='x'"]])('%s stops reviewers at the next check', async (_name, change) => {
+    ['access removed and given again', 'UPDATE platform_user_role_grants SET valid_from=now()'], ['a new authenticator', 'UPDATE mfa_devices SET confirmed_at=now()'], ['a held identity', 'UPDATE auth_financial_identities SET active=false'], ['a password change', "UPDATE users SET password_hash='x'"]])('%s stops reviewers at the next check', async (_name, change) => {
     await evidence.tick(); expect(await q('SELECT 1 FROM financial_authority.platform_admins WHERE active')).toHaveLength(2);
     await q(change); expect(await evidence.tick()).toMatchObject({ ready: false, reasons: ['no_reviewer_ready'] }); expect(await q('SELECT 1 FROM financial_authority.platform_admins WHERE active')).toHaveLength(0);
+  });
+  test('PLAN-0220: the gateway refuses an early computer until both it and the access are 48 hours old', async () => {
+    const w = await ask(), access = (ago: string) => q(`UPDATE platform_user_role_grants SET state='active',valid_from=now()-interval '${ago}' WHERE user_id=$1`, [reviewer]);
+    const usable = (when: string) => q(`SET session_replication_role=replica; UPDATE financial_authority.admin_devices SET usable_from=now()${when} WHERE actor_id='${reviewer}'; RESET session_replication_role`);
+    // A real authenticator proof from when Ada could approve. Only the access or the computer changes below.
+    await evidence.tick(); const { begun, proof } = await stepUp([w]), body = () => ({ covered: begun.items.map((i: any) => i.digest), stepUp: proof, items: [{ reference: w.reference, proof: deviceProof(w.digest, reviewer) }] });
+    const refused = async () => {
+      await evidence.tick(); expect((await client.computers(reviewer)).canReview).toBe(false); await expect(client.approve(reviewer, body())).rejects.toThrow('unavailable'); await expect(stepUp([w])).rejects.toThrow(); await expect(client.queue(reviewer)).rejects.toThrow(); await expect(act(reviewer, 'freeze', 'global')).rejects.toThrow();
+      await worker.tick(); expect(submit).not.toHaveBeenCalled(); expect((await q('SELECT reviews FROM financial_authority.intents'))[0].reviews).toEqual([]);
+    };
+    const setupOf = async () => (await new AdminSecurityService(db, client).status(reviewer)).setup.find(p => p.you)!;
+    // Registered first, access later: the access decides.
+    await usable("-interval '9 days'"); await access('0 hours'); await refused(); expect(Date.parse((await setupOf()).readyAt!) - Date.now()).toBeGreaterThan(47 * 3_600_000);
+    await access('47 hours 59 minutes'); await refused();
+    await q("UPDATE platform_user_role_grants SET state='revoked' WHERE user_id=$1", [reviewer]); await refused(); expect((await setupOf())).toMatchObject({ permission: false, computer: true, readyAt: null }); await access('0 hours'); await refused();
+    // Access first, registered later: the computer decides.
+    await access('9 days'); await usable("+interval '1 minute'"); await evidence.tick(); expect(await client.computers(reviewer)).toMatchObject({ keyIds: [], canReview: true });
+    expect(await client.approve(reviewer, body())).toEqual({ approved: [], leftOut: [{ reference: w.reference, reason: 'computer_not_registered' }] });
+    await usable("-interval '1 minute'"); await access('48 hours 1 minute'); await evidence.tick(); expect(await approve([w])).toEqual({ approved: [w.reference], leftOut: [] }); expect(Date.parse((await setupOf()).readyAt!)).toBeLessThan(Date.now());
+  });
+  test('PLAN-0220: an approval stops counting when access is removed and given again before the money is sent', async () => {
+    const w = await ask(); await evidence.tick(); expect((await approve([w])).approved).toHaveLength(1); await q('UPDATE platform_user_role_grants SET valid_from=now() WHERE user_id=$1', [reviewer]);
+    await evidence.tick(); await worker.tick(); expect(submit).not.toHaveBeenCalled(); expect((await client.queue(second)).items[0]).toMatchObject({ approved: false, reviews: 0 });
   });
   test('too much money at Paystack holds approved payouts, and the admin sees why', async () => {
     balance = 301_000_000; const w = await ask(); await evidence.tick(); await approve([w]); await worker.tick(); expect(submit).not.toHaveBeenCalled(); expect((await client.queue(reviewer)).items[0]).toMatchObject({ approved: true, reason: 'limit_reached' });

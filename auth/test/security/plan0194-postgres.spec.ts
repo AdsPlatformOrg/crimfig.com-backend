@@ -66,7 +66,7 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
       await q(`CREATE TABLE "${info.name}" (${parts.join(',')})`);
     }
     await q(`CREATE TABLE platform_roles(key text PRIMARY KEY,scopes text[]);
-      CREATE TABLE platform_user_role_grants(user_id uuid,role_key text,scope text,state text DEFAULT 'active',valid_from timestamptz DEFAULT now()-interval '1 day',expires_at timestamptz,version integer DEFAULT 1)`);
+      CREATE TABLE platform_user_role_grants(user_id uuid,role_key text,scope text,state text DEFAULT 'active',valid_from timestamptz DEFAULT now()-interval '30 days',expires_at timestamptz,version integer DEFAULT 1)`);
     const attempts = getTableConfig(schema.mfaAttempts as any);
     for (const file of ['0027_financial_auth_challenges.sql', '0070_withdrawal_requests.sql', '0073_approval_computer_requests.sql', '0073_approval_computer_requests.sql'])
       await q(readFileSync(resolve(__dirname, '../../../database/migrations', file), 'utf8').replace(/public\./g, `${model}.`));
@@ -133,8 +133,19 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
     expect(await state(id)).toBe('waiting'); await nothingRegistered();
   });
   test('only the right admins can ask, see, or approve', async () => {
-    await expect(ask(ben)).rejects.toThrow('Withdrawal approvals'); await expect(ask(dan)).rejects.toThrow('Withdrawal approvals');
-    const id = await ask(); await expect(approve(id, dan)).rejects.toThrow('Platform Admin'); await expect(computers.list(dan)).rejects.toThrow('Platform Admin'); await nothingRegistered();
+    const eve = '55555555-5555-4555-8555-555555555555'; await q("INSERT INTO users(id,email,status,is_email_verified,mfa_enabled) VALUES($1,'5@example.test','ACTIVE',true,false)", [eve]);
+    const outsider = async () => { await expect(ask(eve)).rejects.toThrow('Only a Platform Admin'); await expect(computers.list(eve)).rejects.toThrow('Platform Admin required'); };
+    await outsider(); await q("INSERT INTO platform_user_role_grants(user_id,role_key,scope) VALUES($1,'billing_support','billing')", [eve]); await outsider();
+    await q("INSERT INTO platform_user_role_grants(user_id,role_key,scope,state) VALUES($1,'super_admin','billing','revoked')", [eve]); await outsider();
+    await q("UPDATE platform_user_role_grants SET state='active',expires_at=now()-interval '1 minute' WHERE user_id=$1 AND role_key='super_admin'", [eve]); await outsider();
+    await q("UPDATE platform_user_role_grants SET expires_at=NULL WHERE user_id=$1", [eve]); await q("UPDATE users SET status='SUSPENDED' WHERE id=$1", [eve]); await outsider();
+    const id = await ask(); await expect(approve(id, dan)).rejects.toThrow('Platform Admin'); await expect(computers.decide(dan, id, { decision: 'refuse' })).rejects.toThrow('Platform Admin');
+    // PLAN-0220: Dan is only a Billing admin. He can register his own computer, and sees nobody else's.
+    expect(await computers.list(dan)).toMatchObject({ canRequest: true, withdrawalAccess: { given: false, readyFrom: null }, own: [], waiting: [], registered: [] }); await nothingRegistered();
+    // The response the Billing screen reads. A confirming admin gets the same fields, with other people's computers but never their key IDs.
+    const fields = ['actorId', 'authenticator', 'authenticatorReadyFrom', 'canRequest', 'otherApprovers', 'own', 'registered', 'registrationRunning', 'waiting', 'withdrawalAccess'];
+    const forDan = await computers.list(dan), forBen = await computers.list(ben); for (const shape of [forDan, forBen]) expect(Object.keys(shape).sort()).toEqual(fields);
+    expect(forDan.otherApprovers).toBe(1); expect(Object.keys(forBen.waiting[0]).sort()).toEqual(['email', 'expiresAt', 'id', 'name', 'requestedAt', 'samePerson']); expect(JSON.stringify([forDan, forBen])).not.toContain(laptop.id);
     await q('INSERT INTO auth_financial_identities VALUES($1,$2,false,now())', [cat, 'cat']); await expect(ask(cat, pair())).rejects.toThrow('stopped');
   });
   test('a wrong, reused or too new code approves nothing', async () => {
@@ -181,7 +192,24 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
     const lose = async (change: () => Promise<unknown>) => { laptop = pair(); const id = await ask(); await approve(id); await change(); await registrar.tick(); expect(await state(id)).toBe('failed'); expect(await device(laptop.id)).toBeUndefined(); };
     await lose(() => q("UPDATE platform_user_role_grants SET state='revoked' WHERE user_id=$1", [ben])); await q("UPDATE platform_user_role_grants SET state='active'");
     await lose(() => q("UPDATE platform_user_role_grants SET state='revoked' WHERE user_id=$1", [ada])); await q("UPDATE platform_user_role_grants SET state='active'");
-    await lose(() => q('UPDATE auth_financial_identities SET active=false WHERE user_id=$1', [ada]));
+    await lose(() => q('UPDATE auth_financial_identities SET active=false WHERE user_id=$1', [ada])); await q('UPDATE auth_financial_identities SET active=true');
+    await lose(() => q("UPDATE users SET status='SUSPENDED' WHERE id=$1", [ada])); await q("UPDATE users SET status='ACTIVE'");
+    // Losing only Withdrawal approvals does not: Ada is still a Platform Admin, and the computer gives her no power.
+    laptop = pair(); const id = await ask(); await approve(id); await q("UPDATE platform_user_role_grants SET state='revoked' WHERE user_id=$1 AND scope='auth_finance'", [ada]); await registrar.tick(); expect(await state(id)).toBe('registered');
+  });
+  test('PLAN-0220: any Platform Admin can register early, and access given later still waits 48 hours', async () => {
+    const early = async (user: string) => { laptop = pair(); const id = await ask(user); expect(await approve(id, user === ben ? cat : ben)).toMatchObject({ state: 'approved' }); await registrar.tick(); expect(await state(id)).toBe('registered'); return id; };
+    const source = new PostgresEvidenceSource(admin as any), accepted = async () => (await source.platformAdmins()).map(a => a.actorId), access = async () => (await computers.list(dan)).withdrawalAccess;
+    await early(ben); await early(dan); await force("UPDATE financial_authority.admin_devices SET usable_from=now()-interval '9 days'; UPDATE auth_financial_identities SET recovery_cleared_at=now()-interval '9 days'");
+    expect((await computers.list(ben)).withdrawalAccess).toEqual({ given: false, readyFrom: null }); expect(await accepted()).toEqual([]);
+    const give = (ago: string) => q(`INSERT INTO platform_user_role_grants(user_id,role_key,scope,valid_from) VALUES($1,'super_admin','auth_finance',now()-interval '${ago}')`, [dan]), at = (ago: string) => q(`UPDATE platform_user_role_grants SET state='active',valid_from=now()-interval '${ago}' WHERE user_id=$1 AND scope='auth_finance'`, [dan]);
+    await give('0 hours'); expect(await accepted()).toEqual([]); const shown = await access(); expect(shown.given).toBe(true); expect(Math.abs(Date.parse(shown.readyFrom!) - Date.now() - policy.recoveryCooldownMs)).toBeLessThan(60_000);
+    await at('47 hours 59 minutes'); expect(await accepted()).toEqual([]); await at('48 hours 1 minute'); expect(await accepted()).toEqual([dan]); expect(Date.parse((await access()).readyFrom!)).toBeLessThan(Date.now());
+    // Removed and given again: the wait starts again.
+    await q("UPDATE platform_user_role_grants SET state='revoked' WHERE user_id=$1 AND scope='auth_finance'", [dan]); expect(await accepted()).toEqual([]); expect(await access()).toEqual({ given: false, readyFrom: null }); await at('1 hour'); expect(await accepted()).toEqual([]);
+    // The latest of the other waits is shown, and a missing step gives no date.
+    await at('9 days'); await q("UPDATE mfa_devices SET confirmed_at=now()-interval '1 hour' WHERE user_id=$1", [dan]); expect(Date.parse((await access()).readyFrom!) - Date.now()).toBeGreaterThan(46 * 3_600_000);
+    await q('DELETE FROM mfa_devices WHERE user_id=$1', [dan]); expect(await access()).toEqual({ given: true, readyFrom: null });
   });
   test('two admins deciding at once make one decision', async () => {
     const id = await ask(), shared = await code();

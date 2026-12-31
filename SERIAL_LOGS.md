@@ -2,6 +2,13 @@
 
 Prior historical entries up to 2026-11-03 are archived in `backend/SERIAL_LOGS_ARCHIVE_20261103.md`.
 
+## 2026-12-31 - PLAN-0220 Any Platform Admin can register a computer
+
+- Asking to register a computer now needs an active Platform Admin role in any area, not Withdrawal approvals access. Who can confirm or remove one is unchanged.
+- The approver list that the payout gateway trusts now needs Withdrawal approvals access that is at least 48 hours old. A computer registered early gives nobody a head start. Removing and giving access again restarts the wait; extending active access does not.
+- `GET /auth/platform-access/approval-computers` also returns `withdrawalAccess` (`given`, `readyFrom`). Emails point to the Security page.
+- No migration or setting. PostgreSQL 17 tests: plan0194 (24 of 24), plan0188-withdrawals (60 of 60), plan0156 (18 of 18).
+
 ## 2026-12-30 - PLAN-0216 Ad slots confirm themselves
 
 - Every 5 minutes, `InstalledSlotsSchedule` confirms up to 100 slots that showed an ad in the last 24 hours, so an owner no longer has to press Check installation. Confirming a slot on an approved website lets it earn from its next paid ad. Earlier views stay free.
