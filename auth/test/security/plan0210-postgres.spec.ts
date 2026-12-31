@@ -17,6 +17,7 @@ import { SecurityEmailWorker } from '../../src/modules/email/security-email.work
 import { AuthStaffGrants } from '../../src/security/auth-staff-grants';
 jest.setTimeout(30_000);
 
+import { fixedRate, fixedRates } from './crimfig-rate.fixture';
 // Opt-in only: scripts/plan0190-postgres-test.cjs --plan0210. Real migrations, routes and services on a disposable local database. Only the email and payment providers are fake.
 (process.env.PLAN0210_PG_URL ? describe : describe.skip)('PLAN-0210 email confirmation on real PostgreSQL', () => {
   let pool: Pool, db: any, app: any, base: string, worker: SecurityEmailWorker, mailWorks = true;
@@ -110,7 +111,7 @@ jest.setTimeout(30_000);
   test('money can be added only after confirming, and a refusal saves and charges nothing', async () => {
     const who = await person(), pay = jest.fn(async (input: any) => ({ reference: input.reference, authorization_url: 'https://checkout.paystack.com/fixture', access_code: 'fixture' }));
     const [rate] = await sql("INSERT INTO billing_exchange_rates(usd_to_ngn,source) VALUES(100,'exchangerate_api') RETURNING id");
-    const wallet = new WalletService(db, { getUsdToNgnRate: async () => ({ rateId: rate.id, rate: 100 }), convertUsdCentsToNgn: async (cents: number) => ({ ngnKobo: cents * 100 }) } as any,
+    const wallet = new WalletService(db, fixedRates(fixedRate(100, 100, rate.id)),
       { paymentDomain: () => 'test', assertFundingConfiguration: () => {}, initializeTransaction: pay } as any);
     const add = () => wallet.initializeFunding({ userId: who.id, userEmail: who.email, requestId: randomUUID(), amountUsd: 5 });
     await expect(add()).rejects.toMatchObject({ status: 403, response: { code: 'EMAIL_NOT_CONFIRMED', fundingOutcome: 'not_started' } });

@@ -1,6 +1,6 @@
 /** Reviewed in source control. Environment variables cannot override monetary policy. */
 export const FINANCIAL_SECURITY_POLICY = Object.freeze({
-  version: 'withdrawal-requests-2026-12-28-v1',
+  version: 'withdrawal-requests-2026-12-31-v2',
   // Master switch. When true, every eligible account in the released environments can ask; an admin approves each payout.
   executionEnabled: true as boolean,
   releasedEnvironments: Object.freeze(['test', 'live']) as readonly string[],

@@ -2,6 +2,16 @@
 
 Prior historical entries up to 2026-11-03 are archived in `backend/SERIAL_LOGS_ARCHIVE_20261103.md`.
 
+## 2026-12-31 - PLAN-0200 CrimFig rate and withdrawal protection (built, not released)
+
+- One CrimFig rate from Monierate's parallel rate: +1.5% for payments to us, -1.5% for withdrawals. It is asked for on a wallet visit when the last request is 30 minutes old, and every 3 hours without visitors. Many visits make one request.
+- A missing, old, reversed, out-of-range or suddenly changed rate pauses withdrawals only. Payments continue at the last good rate (JED, 2026-12-31). An administrator can accept a sudden change.
+- Checkouts last 30 minutes; a late payment is credited once and never gains. Limits: $1,000 a deposit, $2,000 in 24 hours.
+- Withdrawals are worked out by replaying the wallet's own rows (`wallet-sources.ts`), used by Billing and by the payout gateway: deposits wait 7 days, earnings are paid first, and an unspent deposit is paid at the lower of its own rate and today's.
+- Unspent international card deposits go back to the same card after an administrator approves. A dispute stops the account's withdrawals until an administrator lifts it.
+- Migration 0083, authority schema 005 and read access for the gateway logins must be in place first: `node scripts/approval-computers-setup.cjs <environment>` checks them and `--apply` adds them. The gateway does not start without them. `MONIERATE_API_KEY` is needed on BILLING-API.
+- Old requests without the new pricing are asked to confirm again.
+
 ## 2026-12-30 - PLAN-0216 Ad slots confirm themselves
 
 - Every 5 minutes, `InstalledSlotsSchedule` confirms up to 100 slots that showed an ad in the last 24 hours, so an owner no longer has to press Check installation. Confirming a slot on an approved website lets it earn from its next paid ad. Earlier views stay free.

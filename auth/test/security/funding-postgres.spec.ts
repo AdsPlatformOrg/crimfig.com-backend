@@ -60,6 +60,8 @@ import { APP_PLANS } from '../../../api/billing-api/src/modules/subscriptions/su
 import { SubscriptionRenewalWorker } from '../../../api/billing-api/src/modules/subscriptions/subscription-renewal.worker';
 import { WebhooksService } from '../../../api/billing-api/src/modules/webhooks/webhooks.service';
 import { WithdrawalDispatchService } from '../../../api/billing-api/src/modules/withdrawals/withdrawal-dispatch.service';
+import { CrimfigRateService } from '../../../api/billing-api/src/modules/exchange-rate/crimfig-rate.service';
+import { fixedRate, fixedRates, providerRow } from './crimfig-rate.fixture';
 import { ExchangeRateService } from '../../../api/billing-api/src/modules/exchange-rate/exchange-rate.service';
 import { WithdrawalLedgerService } from '../../../api/billing-api/src/modules/withdrawals/withdrawal-ledger.service';
 import { TokensService } from '../../src/modules/tokens/tokens.service';
@@ -112,7 +114,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await pool.query('create table apps(id uuid primary key)');
     // Actual Drizzle columns/defaults/enums/unique constraints/FKs, not the serialized mock adapter.
     // User identity is a minimal FK fixture; no production migrations or existing records are used.
-    const tables = [schema.billingExchangeRates, schema.billingWallets, schema.billingTransactions, schema.billingSavedCards, schema.billingProviderEvents, schema.refreshTokens, schema.adsCampaigns, schema.adsCampaignEscrows, schema.billingBankAccounts, schema.billingWithdrawalRequests, schema.securityEmails, schema.billingSubscriptions, schema.adsCreativeStacks, schema.adsCreatives, schema.adsCampaignSubmissions, schema.adsCampaignMutations, schema.adsCampaignChanges, schema.adsPromoters, schema.adsReelsConsents, schema.adsPromoterWebsites, schema.adsPromoterApps, schema.adstationSlots, schema.adstationDirectCampaigns, schema.adsSupplyStateHistory, schema.adsTrafficControls, schema.adsEvidenceRecords, schema.adsPlacements, schema.adsServes, schema.adsInteractions, schema.adsPublisherTrafficAssessments, schema.adsClickQuarantineCohorts, schema.adsClickHoldEvents, schema.adsClicks, schema.adsAuctionDecisions, schema.adsOpportunityReservations, schema.adsEventAssessments, schema.adsSettlementBatches, schema.adsPromoterSettlementItems, schema.adsSettlementClaims, schema.adsSettlementCarries, schema.adsDeepAuditRuns, schema.adsSettlementRebates, schema.adsPromoterPenalties, schema.oauthClients, schema.bonusPromoImpressions];
+    const tables = [schema.billingExchangeRates, schema.billingRateChecks, schema.billingWallets, schema.billingTransactions, schema.billingWithdrawalHolds, schema.billingSavedCards, schema.billingProviderEvents, schema.refreshTokens, schema.adsCampaigns, schema.adsCampaignEscrows, schema.billingBankAccounts, schema.billingWithdrawalRequests, schema.securityEmails, schema.billingSubscriptions, schema.adsCreativeStacks, schema.adsCreatives, schema.adsCampaignSubmissions, schema.adsCampaignMutations, schema.adsCampaignChanges, schema.adsPromoters, schema.adsReelsConsents, schema.adsPromoterWebsites, schema.adsPromoterApps, schema.adstationSlots, schema.adstationDirectCampaigns, schema.adsSupplyStateHistory, schema.adsTrafficControls, schema.adsEvidenceRecords, schema.adsPlacements, schema.adsServes, schema.adsInteractions, schema.adsPublisherTrafficAssessments, schema.adsClickQuarantineCohorts, schema.adsClickHoldEvents, schema.adsClicks, schema.adsAuctionDecisions, schema.adsOpportunityReservations, schema.adsEventAssessments, schema.adsSettlementBatches, schema.adsPromoterSettlementItems, schema.adsSettlementClaims, schema.adsSettlementCarries, schema.adsDeepAuditRuns, schema.adsSettlementRebates, schema.adsPromoterPenalties, schema.oauthClients, schema.bonusPromoImpressions];
     const enums = new Set<string>();
     tables.splice(tables.indexOf(schema.adstationDirectCampaigns) + 1, 0, schema.adstationAdEvents as any);
     tables.splice(tables.indexOf(schema.adsCreatives), 0, schema.adsMediaAssets as any, schema.crimfigGeoTargets as any, schema.adsHouseCreatives as any);
@@ -1342,7 +1344,12 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await new PromotersService(db).getOrCreatePromoter(owner);
     expect((await pool.query('select count(*)::int count from ads_reels_consents')).rows[0].count).toBe(1);
   });
-  const fx = () => ({getUsdToNgnRate:async()=>({rateId,rate:100}),convertUsdCentsToNgn:async(cents:number)=>({ngnKobo:cents*100})});
+  const fx = () => fixedRates(fixedRate(100, 100, rateId));
+  const realRates = () => new CrimfigRateService(db, new ExchangeRateService(db));
+  /** A saved CrimFig rate whose sell side is exactly 100. */
+  const sellAt100 = () => db.insert(schema.billingExchangeRates).values({source:'monierate',...providerRow('101.522843'),fetchedAt:new Date()});
+  /** Earnings can be withdrawn at once, so these tests need no 7-day-old deposit. */
+  const earned = (cents:number) => db.insert(schema.billingTransactions).values({userId:owner,type:'ads_earning',status:'completed',provider:'internal',reference:'earned-'+randomUUID(),amountUsdCents:cents});
   const provider = () => ({paymentDomain:()=> 'test',assertFundingConfiguration:jest.fn(),initializeTransaction:jest.fn(async (input:any)=>({reference:input.reference,authorization_url:'https://checkout.paystack.com/fixture',access_code:'fixture'}))});
   const service = (psp:any=provider()) => new WalletService(db,fx() as any,psp);
   async function intent(cents=500) {
@@ -1499,9 +1506,10 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       expect(recipient.recipient_code).toMatch(/^RCP_/);
       const [bank] = await db.insert(schema.billingBankAccounts).values({ userId: owner, bankName: 'Paystack TEST Zenith', bankCode: '057',
         accountNumber: resolved.account_number, accountName: resolved.account_name, isVerified: true, recipientCode: recipient.recipient_code }).returning();
-      await pool.query('update billing_exchange_rates set raw_main_response=$1,fetched_at=now()', [JSON.stringify({ result: 'success', base_code: 'USD', rates: { NGN: 100 }, time_last_update_unix: Math.floor(Date.now() / 1000) })]);
+      await sellAt100();
       await db.insert(schema.billingWallets).values({ userId: owner, balanceUsdCents: 1500 }); // Disposable ledger fixture, no real-money balance.
-      const ledger = new WithdrawalLedgerService(db, psp, new ExchangeRateService(db));
+      await earned(1500);
+      const ledger = new WithdrawalLedgerService(db, psp, realRates());
       const requestId = randomUUID(), quote = await ledger.quote(owner, requestId, bank.id, 500);
       const reserved = await ledger.reserve(owner, requestId, bank.id, 500, quote.quoteId);
       const sends = jest.spyOn(psp, 'initiateTransfer');
@@ -2842,7 +2850,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     finally {await pool.query('drop trigger reject_campaign on ads_campaigns');await pool.query('drop function reject_campaign_status()');}
   });
 
-  const withdrawalLedger = () => new WithdrawalLedgerService(db, { paymentDomain: () => 'test' } as any, new ExchangeRateService(db));
+  const withdrawalLedger = () => new WithdrawalLedgerService(db, { paymentDomain: () => 'test' } as any, realRates());
   async function withdrawalFixture() {
     const reference = 'withdrawal_' + randomUUID().replace(/-/g, '');
     const [bank] = await db.insert(schema.billingBankAccounts).values({userId:owner,bankName:'Test Bank',bankCode:'000',accountNumber:'0000000000',accountName:'Synthetic Test',isVerified:true,recipientCode:'RCP_fixture'}).returning();
@@ -2885,10 +2893,14 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     await withdrawalLedger().complete(reference,proof);expect(await withdrawalWallet()).toEqual({available:100,locked:700});
   });
 
+  /** Asks as an owner does: confirms the quote and then sets the money aside. */
+  async function reserveNow(request:string,bank:string,cents=500) {const quote=await withdrawalLedger().quote(owner,request,bank,cents);return withdrawalLedger().reserve(owner,request,bank,cents,quote.quoteId);}
+  const requests = "type='wallet_withdraw'";
   async function reservableWithdrawal(balance=1500) {
     const [bank] = await db.insert(schema.billingBankAccounts).values({userId:owner,bankName:'Fixture',bankCode:'000',accountNumber:'0000000000',accountName:'Synthetic',isVerified:true,recipientCode:'RCP_fixture'}).returning();
-    await pool.query('update billing_exchange_rates set raw_main_response=$1,fetched_at=now()',[JSON.stringify({result:'success',base_code:'USD',rates:{NGN:100},time_last_update_unix:Math.floor(Date.now()/1000)})]);
+    await sellAt100();
     await db.insert(schema.billingWallets).values({userId:owner,balanceUsdCents:balance});
+    await earned(balance);
     return bank.id;
   }
   /** The only way a real request is made: from a quote its owner confirmed. */
@@ -2905,7 +2917,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect(await withdrawalWallet()).toEqual({ available: 1500, locked: 0 });
     await Promise.all(Array.from({ length: 4 }, () => withdrawalLedger().reserve(owner, request, bank, 500, q.quoteId)));
     expect(await withdrawalWallet()).toEqual({ available: 1000, locked: 500 });
-    const rows = (await pool.query('select amount_ngn_kobo,metadata from billing_transactions')).rows;
+    const rows = (await pool.query('select amount_ngn_kobo,metadata from billing_transactions where '+requests)).rows;
     expect(rows).toHaveLength(1); expect(rows[0].amount_ngn_kobo).toBe(49000);
     expect(JSON.parse(rows[0].metadata).payoutQuote.quoteId).toBe(q.quoteId);
   });
@@ -2921,7 +2933,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect(await withdrawalWallet()).toEqual(before);
     await Promise.all(Array.from({length:4},()=>ledger.complete(reserved.reference,proof)));
     expect(await withdrawalWallet()).toEqual({available:1500,locked:0});
-    const receipt=(await pool.query('select metadata from billing_transactions')).rows[0];
+    const receipt=(await pool.query('select metadata from billing_transactions where '+requests)).rows[0];
     expect(JSON.parse(receipt.metadata).refundReconciliation).toMatchObject({retainedKobo:0,retainedUsdCents:0,refundUsdCents:500});
   });
 
@@ -2951,31 +2963,32 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
 
   test('concurrent duplicate withdrawal requests reserve once and bind immutable details',async()=>{
     const bank=await reservableWithdrawal(),request=randomUUID();
-    const results=await Promise.all(Array.from({length:5},()=>withdrawalLedger().reserve(owner,request,bank,500)));
+    const quote=await withdrawalLedger().quote(owner,request,bank,500);
+    const results=await Promise.all(Array.from({length:5},()=>withdrawalLedger().reserve(owner,request,bank,500,quote.quoteId)));
     expect(new Set(results.map(result=>result.withdrawalId)).size).toBe(1);
     expect(await withdrawalWallet()).toEqual({available:1000,locked:500});
-    expect((await pool.query('select count(*)::int n from billing_transactions')).rows[0].n).toBe(1);
-    await expect(withdrawalLedger().reserve(owner,request,bank,600)).rejects.toThrow();
+    expect((await pool.query('select count(*)::int n from billing_transactions where '+requests)).rows[0].n).toBe(1);
+    await expect(withdrawalLedger().reserve(owner,request,bank,600,quote.quoteId)).rejects.toThrow();
     expect(await withdrawalWallet()).toEqual({available:1000,locked:500});
   });
   test('competing withdrawals cannot overdraw one wallet',async()=>{
     const bank=await reservableWithdrawal(700);
-    const results=await Promise.allSettled([withdrawalLedger().reserve(owner,randomUUID(),bank,500),withdrawalLedger().reserve(owner,randomUUID(),bank,500)]);
+    const results=await Promise.allSettled([reserveNow(randomUUID(),bank),reserveNow(randomUUID(),bank)]);
     expect(results.filter(result=>result.status==='fulfilled')).toHaveLength(1);
     expect(await withdrawalWallet()).toEqual({available:200,locked:500});
   });
   test('stale FX or foreign bank cannot reserve funds',async()=>{
     const bank=await reservableWithdrawal();
-    await expect(withdrawalLedger().reserve(owner,randomUUID(),randomUUID(),500)).rejects.toThrow();
-    await pool.query("update billing_exchange_rates set fetched_at=now()-interval '25 hours'");
-    await expect(withdrawalLedger().reserve(owner,randomUUID(),bank,500)).rejects.toThrow();
+    await expect(reserveNow(randomUUID(),randomUUID())).rejects.toThrow();
+    await pool.query("update billing_exchange_rates set provider_updated_at=now()-interval '25 hours'");
+    await expect(reserveNow(randomUUID(),bank)).rejects.toThrow();
     expect(await withdrawalWallet()).toEqual({available:1500,locked:0});
-    expect((await pool.query('select count(*)::int n from billing_transactions')).rows[0].n).toBe(0);
+    expect((await pool.query('select count(*)::int n from billing_transactions where '+requests)).rows[0].n).toBe(0);
   });
 
   test('suspended account cannot create a withdrawal reservation',async()=>{
     const bank=await reservableWithdrawal();await pool.query("update users set status='SUSPENDED' where id=$1",[owner]);
-    await expect(withdrawalLedger().reserve(owner,randomUUID(),bank,500)).rejects.toThrow();
+    await expect(reserveNow(randomUUID(),bank)).rejects.toThrow();
     expect(await withdrawalWallet()).toEqual({available:1500,locked:0});
   });
 
@@ -3012,7 +3025,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
   });
 
   test('duplicate cancellation refunds only an undispatched owned withdrawal once',async()=>{
-    const bank=await reservableWithdrawal(),reserved=await withdrawalLedger().reserve(owner,randomUUID(),bank,500);
+    const bank=await reservableWithdrawal(),reserved=await reserveNow(randomUUID(),bank);
     await expect(withdrawalLedger().cancel(randomUUID(),reserved.reference)).rejects.toThrow();
     await Promise.all(Array.from({length:5},()=>withdrawalLedger().cancel(owner,reserved.reference)));
     expect(await withdrawalWallet()).toEqual({available:1500,locked:0});
@@ -3020,7 +3033,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     expect(claim.status).toBe('cancelled');
   });
   test('cancellation and dispatch ownership race cannot both refund and send',async()=>{
-    const bank=await reservableWithdrawal(),reserved=await withdrawalLedger().reserve(owner,randomUUID(),bank,500);
+    const bank=await reservableWithdrawal(),reserved=await reserveNow(randomUUID(),bank);
     const results=await Promise.allSettled([withdrawalLedger().cancel(owner,reserved.reference),withdrawalLedger().dispatchIntent(owner,reserved.reference,true)]);
     const dispatch=results[1];expect(dispatch.status).toBe('fulfilled');
     if(dispatch.status==='fulfilled' && dispatch.value.claimed){
@@ -3066,7 +3079,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
   });
 
   test('recipient verification revoked after reservation cannot acquire dispatch ownership',async()=>{
-    const bank=await reservableWithdrawal(),reserved=await withdrawalLedger().reserve(owner,randomUUID(),bank,500);
+    const bank=await reservableWithdrawal(),reserved=await reserveNow(randomUUID(),bank);
     await pool.query('update billing_bank_accounts set is_verified=false where id=$1',[bank]);
     await expect(withdrawalLedger().dispatchIntent(owner,reserved.reference,true)).rejects.toThrow();
     expect((await withdrawalLedger().dispatchIntent(owner,reserved.reference,false)).dispatchStarted).toBe(false);

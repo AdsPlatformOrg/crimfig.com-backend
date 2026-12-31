@@ -9,7 +9,7 @@ import * as schema from '@crimfig/database/schema';
 import { billingWithdrawalRequests, billingBankAccounts, billingTransactions } from '@crimfig/database/schema';
 import { eq, desc } from 'drizzle-orm';
 import { WalletService } from '../wallet/wallet.service';
-import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
+import { CrimfigRateService } from '../exchange-rate/crimfig-rate.service';
 import { PaystackService } from '../providers/paystack.service';
 
 @Injectable()
@@ -20,7 +20,7 @@ export class WithdrawalsService {
     @Inject(DATABASE_TOKEN)
     private readonly db: NodePgDatabase<typeof schema>,
     private readonly walletService: WalletService,
-    private readonly fxService: ExchangeRateService,
+    private readonly rates: CrimfigRateService,
     private readonly paystackService: PaystackService,
     @Optional() private readonly ledger?: WithdrawalLedgerService,
     @Optional() private readonly dispatch?: WithdrawalDispatchService,
@@ -28,7 +28,7 @@ export class WithdrawalsService {
   ) {}
   async availability(userId: string) {
     const answer = this.authority ? await this.authority.availability(userId, this.paystackService.paymentDomain())
-      : { available: false, reason: 'temporarily_unavailable', availableUsdCents: null, readyAt: null };
+      : { available: false, reason: 'temporarily_unavailable', availableUsdCents: null, readyAt: null, waiting: [], cardDeposits: [] };
     return { ...answer, minimumUsdCents: policy.minimumWithdrawalUsdCents, maximumUsdCents: policy.withdrawalUsdCents };
   }
   async prepareAuthorization(params: { userId: string; requestId: string; quoteId: string; bankAccountId: string; amountUsd: number }) {
@@ -70,11 +70,12 @@ export class WithdrawalsService {
     if (!Number.isFinite(params.amountUsd) || !Number.isSafeInteger(cents) || cents < 500 || cents > 2147483647 ||
         Math.abs(params.amountUsd * 100 - cents) > 0.0000001) throw new BadRequestException('Invalid withdrawal amount');
     if (this.authority) {
+      // First, because an old rate also makes withdrawals unavailable, and this can bring a new one.
+      if (!await this.rates.forVisitor()) throw new ServiceUnavailableException('Withdrawals are paused because the CrimFig rate is not available. Try again later.');
       const { available, availableUsdCents } = await this.authority.availability(params.userId, this.paystackService.paymentDomain());
       if (!available) throw new BadRequestException('You cannot withdraw right now. Refresh the page to see why.');
       if (cents > policy.withdrawalUsdCents) throw new BadRequestException(`You can withdraw up to $${policy.withdrawalUsdCents / 100} at a time`);
       if (cents > availableUsdCents!) throw new BadRequestException(`You can withdraw up to $${(availableUsdCents! / 100).toFixed(2)}`);
-      await this.fxService.getUsdToNgnRate();
     }
     return this.ledger!.quote(params.userId, params.requestId, params.bankAccountId, cents);
   }

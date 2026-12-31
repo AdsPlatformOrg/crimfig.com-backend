@@ -1,5 +1,7 @@
 import { SubscriptionPaymentsService } from '../subscriptions/subscription-payments.service';
 import { WithdrawalLedgerService } from '../withdrawals/withdrawal-ledger.service';
+import { CardReturnsService } from '../withdrawals/card-returns.service';
+import { DISPUTE_EVENTS, WithdrawalHoldsService } from '../withdrawals/withdrawal-holds.service';
 import { Injectable, Inject, Logger, Optional, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -23,6 +25,8 @@ export class WebhooksService {
     private readonly walletService: WalletService,
     @Optional() private readonly withdrawalLedger?: WithdrawalLedgerService,
     @Optional() private readonly subscriptionPayments?: SubscriptionPaymentsService,
+    @Optional() private readonly holds?: WithdrawalHoldsService,
+    @Optional() private readonly cardReturns?: CardReturnsService,
   ) {}
 
   /**
@@ -47,6 +51,15 @@ export class WebhooksService {
 
     if (['transfer.success', 'transfer.failed', 'transfer.reversed'].includes(event.event)) {
       return this.handleTransfer(event);
+    }
+    if (DISPUTE_EVENTS.includes(event.event)) {
+      if (!this.holds) throw new ServiceUnavailableException('Dispute handling unavailable; the notice must be sent again');
+      await this.holds.dispute(event);
+      return { status: 'success' };
+    }
+    if (['refund.processed', 'refund.failed'].includes(event.event) && typeof event.data?.transaction_reference === 'string' && this.cardReturns) {
+      await this.cardReturns.noticed(event.data.transaction_reference);
+      return { status: 'success' };
     }
     return { status: 'ignored' };
   }

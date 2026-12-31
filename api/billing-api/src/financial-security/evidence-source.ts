@@ -19,8 +19,10 @@ export class PostgresEvidenceSource implements EvidenceFactSource {
         AND d.confirmed_at<=clock_timestamp()-$1::bigint*interval '1 millisecond')`, [policy.recoveryCooldownMs]);
     return rows.map(r => ({ actorId: r.actor_id as string, personId: r.person_id as string }));
   }
+  /** Only turns the Paystack balance into dollars for the exposure limits. It never prices a payment. */
   async nairaPerUsd() {
-    const { rows } = await this.pool.query("SELECT usd_to_ngn FROM billing_exchange_rates WHERE fetched_at>clock_timestamp()-interval '24 hours' ORDER BY fetched_at DESC LIMIT 1");
+    const { rows } = await this.pool.query(`SELECT usd_to_ngn FROM billing_exchange_rates WHERE fetched_at>clock_timestamp()-interval '24 hours' AND refused_reason IS NULL
+      AND source::text IN ('monierate','exchangerate_api') ORDER BY (source::text='monierate') DESC,fetched_at DESC LIMIT 1`);
     const rate = Number(rows[0]?.usd_to_ngn);
     if (!Number.isFinite(rate) || rate <= 0) throw new Error('Current exchange rate unavailable');
     // Balance is in kobo and limits are in cents, so naira per dollar equals kobo per cent.
@@ -43,7 +45,7 @@ export class PostgresEvidenceSource implements EvidenceFactSource {
       await db.query('COMMIT');
       if (!money || money.thisPendingUsdCents !== binding.amountUsdCents || money.metadata.authorityDigest !== withdrawalDigest(binding)) throw new Error('Reservation does not match the approved withdrawal');
       const recovery = new Date(facts.recovery_cleared_at).getTime() - policy.recoveryCooldownMs, bankAdded = new Date(facts.bank_version).getTime(), now = this.clock();
-      return { clearedUsdCents: money.clearedUsdCents, reservedUsdCents: Math.min(money.lockedUsdCents, money.thisPendingUsdCents), destinationVerifiedAt: bankAdded,
+      return { clearedUsdCents: money.held ? 0 : money.clearedUsdCents, reservedUsdCents: Math.min(money.lockedUsdCents, money.thisPendingUsdCents), destinationVerifiedAt: bankAdded,
         lastAccountRecoveryAt: recovery, identityMatches: facts.active === true && facts.person_id === binding.ownerPersonId,
         elevatedRisk: now - Math.max(recovery, bankAdded, new Date(facts.account_created).getTime()) < RECENT_CHANGE_MS };
     } catch (error) { await db.query('ROLLBACK'); throw error; } finally { db.release(); }

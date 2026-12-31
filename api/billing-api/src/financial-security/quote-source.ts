@@ -1,14 +1,16 @@
 import { createHash } from 'crypto';
 import { Pool, PoolClient } from 'pg';
-import { IndependentQuoteSource, OwnerAvailability, PayoutTerms, payoutWithinBinding, payoutRange, WithdrawalBinding, WithdrawalRequestInput, FINANCIAL_SECURITY_POLICY as policy, withdrawalDigest } from '@crimfig/shared';
-import { netWithdrawalQuote } from '../modules/withdrawals/withdrawal-fees';
-import { ownerMoney, WAITING_WITHDRAWALS } from './money-facts';
+import { CardReturnTerms, IndependentQuoteSource, OwnerAvailability, PayoutTerms, payoutWithinBinding, payoutRange, WithdrawalBinding, WithdrawalRequestInput, FINANCIAL_SECURITY_POLICY as policy, withdrawalDigest } from '@crimfig/shared';
+import { crimfigRateFromSql } from '../modules/exchange-rate/crimfig-rate';
+import { cardReturnAmount, priceWithdrawal, PRICING_RULES, samePrice, WalletSources } from '../modules/withdrawals/wallet-sources';
+import { ledgerRows, ownerMoney, pricedAt, WAITING_WITHDRAWALS } from './money-facts';
 
 const uuid = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v);
 const time = (v: unknown) => new Date(v as string).getTime();
 const bankWaitOver = (version: unknown) => Date.now() - time(version) >= policy.destinationCooldownMs;
 const identityReady = (r: any) => r.active === true && !!r.person_id && Number.isFinite(time(r.recovery_cleared_at)) && time(r.recovery_cleared_at) <= Date.now();
 
+const RATE = 'id,source::text AS source,usd_to_ngn::text AS usd_to_ngn,buy_rate::text AS buy_rate,sell_rate::text AS sell_rate,refused_reason,provider_updated_at,raw_main_response,fetched_at';
 /** Separate read-only credentials. It decides who may ask and what may be sent, without trusting Billing's answers. */
 export class PostgresQuoteSource implements IndependentQuoteSource {
   constructor(private readonly pool: Pool) {}
@@ -18,6 +20,13 @@ export class PostgresQuoteSource implements IndependentQuoteSource {
       await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); await db.query("SET LOCAL statement_timeout='3s'");
       const result = await work(db); await db.query('COMMIT'); return result;
     } catch (error) { await db.query('ROLLBACK'); throw error; } finally { db.release(); }
+  }
+  /** The newest rate, or null while it is refused or too old. Then nothing is confirmed or sent. */
+  private async currentRate(db: PoolClient) {
+    return crimfigRateFromSql((await db.query(`SELECT ${RATE} FROM billing_exchange_rates WHERE source='monierate' ORDER BY fetched_at DESC LIMIT 1`)).rows[0], Date.now());
+  }
+  private async rate(db: PoolClient, id: unknown) {
+    return uuid(id) ? crimfigRateFromSql((await db.query(`SELECT ${RATE} FROM billing_exchange_rates WHERE id=$1`, [id])).rows[0], Date.now()) : null;
   }
   async binding(input: WithdrawalRequestInput): Promise<WithdrawalBinding> {
     if (![input.userId, input.requestId, input.quoteId, input.bankAccountId].every(uuid)
@@ -37,8 +46,12 @@ export class PostgresQuoteSource implements IndependentQuoteSource {
         || q.requestId !== input.requestId.toLowerCase() || q.recipientCode !== r.recipient_code || !(Date.parse(q.expiresAt) > Date.now())) throw new Error('Owned current withdrawal quote unavailable');
       const money = await ownerMoney(db, input.userId, q.domain, reference);
       // A repeated confirmation finds its own money already set aside.
-      if (!money || money.clearedUsdCents < input.amountUsdCents
+      if (!money || money.held || money.clearedUsdCents < input.amountUsdCents
         || (money.thisPendingUsdCents ? money.thisPendingUsdCents !== input.amountUsdCents : money.balanceUsdCents < input.amountUsdCents)) throw new Error('Not enough available money');
+      // Work out the split and the naira again instead of trusting the figures in the quote.
+      const rate = await this.currentRate(db) && await this.rate(db, q.rateId), at = pricedAt({ payoutQuote: q }, Date.now());
+      const priced = rate && at !== null && q.pricing === PRICING_RULES ? priceWithdrawal(money.sources, input.amountUsdCents, at, rate.sellMicros) : null;
+      if (!priced || !samePrice(priced, q)) throw new Error('Withdrawal quote does not match the wallet');
       const binding: WithdrawalBinding = { reference, requestId: q.requestId, ownerId: input.userId, ownerPersonId: r.person_id,
         destinationKey: createHash('sha256').update(JSON.stringify(['NGN', r.bank_code, r.account_number])).digest('hex'),
         destinationVersion: `${input.bankAccountId}:${new Date(r.bank_version).toISOString()}`, recipientCode: r.recipient_code,
@@ -54,15 +67,35 @@ export class PostgresQuoteSource implements IndependentQuoteSource {
       const money = await ownerMoney(db, userId, environment);
       const availableUsdCents = money ? Math.min(money.balanceUsdCents, money.clearedUsdCents) : 0;
       const answer = (reason: OwnerAvailability['reason'], readyAt: number | null = null): OwnerAvailability =>
-        ({ availableUsdCents, canRequest: reason === null, reason, readyAt: readyAt === null ? null : new Date(readyAt).toISOString() });
+        ({ availableUsdCents, canRequest: reason === null, reason, readyAt: readyAt === null ? null : new Date(readyAt).toISOString(),
+          waiting: (money?.sources.waiting(Date.now()) ?? []).map(w => ({ amountUsdCents: w.amountUsdCents, readyAt: new Date(w.readyAt).toISOString() })),
+          cardDeposits: (money?.sources.cardDeposits() ?? []).map(d => ({ depositId: d.id, amountUsdCents: d.left, canReturn: !money!.held && d.acceptedTerms && cardReturnAmount(d, 0) !== null })) });
       if (user?.status !== 'ACTIVE') return answer('account_not_active');
       if (!user.is_email_verified) return answer('email_not_verified');
+      if (money?.held) return answer('contact_support');
+      if (!await this.currentRate(db)) return answer('temporarily_unavailable');
       const banks = (await db.query('SELECT updated_at FROM billing_bank_accounts WHERE user_id=$1 AND is_verified AND recipient_code IS NOT NULL', [userId])).rows;
       if (!banks.length || !user.person_id) return answer('bank_account_needed');
       if (!user.active) return answer('contact_support');
       const readyAt = Math.max(time(user.recovery_cleared_at), Math.min(...banks.map(b => time(b.updated_at))) + policy.destinationCooldownMs);
       if (readyAt > Date.now()) return answer('waiting_period', readyAt);
       return answer(availableUsdCents < policy.minimumWithdrawalUsdCents ? 'below_minimum' : null);
+    });
+  }
+  /** One approved card return, worked out again from the deposit itself. */
+  async cardReturn(returnId: string, environment: 'test' | 'live'): Promise<CardReturnTerms | null> {
+    if (!uuid(returnId)) return null;
+    return this.read(async db => {
+      const r = (await db.query(`SELECT c.*,t.status::text AS entry_status,t.type::text AS entry_type,t.amount_usd_cents AS entry_cents,t.metadata,u.status AS user_status,
+        EXISTS(SELECT 1 FROM auth_financial_identities a JOIN auth_financial_identities o ON o.person_id=a.person_id WHERE a.user_id=c.decided_by AND o.user_id=c.user_id) AS same_person,
+        (SELECT coalesce(sum(p.fee_ngn_kobo),0) FROM billing_card_returns p WHERE p.deposit_id=c.deposit_id AND p.status='completed')::text AS fee_taken
+        FROM billing_card_returns c JOIN billing_transactions t ON t.id=c.transaction_id AND t.user_id=c.user_id JOIN users u ON u.id=c.user_id WHERE c.id=$1`, [returnId])).rows[0];
+      if (!r || r.status !== 'sending' || !r.decided_by || r.decided_by === r.user_id || r.same_person || r.user_status !== 'ACTIVE' || r.entry_status !== 'pending' || r.entry_type !== 'reversal' || r.entry_cents !== r.amount_usd_cents) return null;
+      const now = await ownerMoney(db, r.user_id, environment), deposit = new WalletSources(await ledgerRows(db, r.user_id, environment), r.transaction_id).deposits.find(d => d.id === r.deposit_id);
+      if (!now || now.held || now.lockedUsdCents < r.amount_usd_cents || !deposit?.acceptedTerms || deposit.reference !== r.deposit_reference) return null;
+      const amount = cardReturnAmount(deposit, Number(r.fee_taken));
+      if (amount?.amountUsdCents !== r.amount_usd_cents || amount?.returnKobo !== r.amount_ngn_kobo || amount?.feeKobo !== r.fee_ngn_kobo) return null;
+      return { returnId, ownerId: r.user_id, approvedBy: r.decided_by, depositReference: deposit.reference, amountKobo: amount!.returnKobo };
     });
   }
   async waiting(): Promise<string[]> {
@@ -81,7 +114,7 @@ export class PostgresQuoteSource implements IndependentQuoteSource {
       const money = await ownerMoney(db, binding.ownerId, binding.environment, binding.reference);
       return { ownerEmail: r.email as string, ownerName: (r.display_name || null) as string | null, bankName: r.bank_name as string,
         accountEnding: String(r.account_number).slice(-4), accountName: r.account_name as string,
-        availableUsdCents: money ? Math.min(money.clearedUsdCents, money.balanceUsdCents + money.thisPendingUsdCents) : 0 };
+        availableUsdCents: money && !money.held ? Math.min(money.clearedUsdCents, money.balanceUsdCents + money.thisPendingUsdCents) : 0 };
     });
   }
   async linkedPeople(binding: WithdrawalBinding, personIds: string[]): Promise<string[]> {
@@ -93,16 +126,16 @@ export class PostgresQuoteSource implements IndependentQuoteSource {
   }
   async payout(binding: WithdrawalBinding, attempt: number): Promise<PayoutTerms | null> {
     if (!Number.isSafeInteger(attempt) || attempt < 1) return null;
-    const { rows } = await this.pool.query(`SELECT t.metadata,t.amount_usd_cents,t.amount_ngn_kobo,t.user_id,t.status,
+    return this.read(async db => {
+    const { rows } = await db.query(`SELECT t.metadata,t.amount_usd_cents,t.amount_ngn_kobo,t.user_id,t.status,
       w.status AS withdrawal_status,w.user_id AS withdrawal_owner,w.amount_usd_cents AS withdrawal_usd,
       w.amount_ngn_kobo AS withdrawal_kobo,w.paystack_transfer_reference AS withdrawal_reference,
       wallet.locked_usd_cents,b.recipient_code,b.is_verified,b.updated_at AS bank_version,b.id AS bank_id,
-      i.person_id,i.active,i.recovery_cleared_at,u.status AS user_status,u.is_email_verified,x.id AS rate_id,x.usd_to_ngn,x.source AS rate_source,x.fetched_at
+      i.person_id,i.active,i.recovery_cleared_at,u.status AS user_status,u.is_email_verified,t.exchange_rate_id AS rate_id
       FROM billing_transactions t JOIN billing_withdrawal_requests w ON w.transaction_id=t.id
       JOIN billing_bank_accounts b ON b.id=w.bank_account_id AND b.user_id=t.user_id
       JOIN users u ON u.id=t.user_id JOIN auth_financial_identities i ON i.user_id=u.id
       JOIN billing_wallets wallet ON wallet.user_id=t.user_id
-      JOIN billing_exchange_rates x ON x.id=t.exchange_rate_id
       WHERE t.reference=$1 AND t.type='wallet_withdraw' AND t.provider='paystack'`, [binding.reference]);
     const r = rows[0]; if (!r) return null;
     let meta: any; try { meta = JSON.parse(r.metadata || '{}'); } catch { return null; }
@@ -115,13 +148,15 @@ export class PostgresQuoteSource implements IndependentQuoteSource {
       && r.status === 'pending' && r.withdrawal_status === 'processing' && meta.dispatch === 'started' && meta.attempt === attempt
       && meta.authorityDigest === withdrawalDigest(binding) && meta.payoutQuote?.quoteId === binding.quoteId && meta.payoutQuote.rateId === r.rate_id;
     if (!reserved) return null;
-    // Work out the naira amount again from the saved rate instead of trusting the figure in the ledger.
-    const age = Date.now() - time(r.fetched_at), rate = Number(r.usd_to_ngn);
-    if (r.rate_source !== 'exchangerate_api' || !(age >= 0 && age < 24 * 60 * 60 * 1000) || !Number.isFinite(rate) || rate <= 0) return null;
+    // Work out the sources, the rate and the naira again instead of trusting the figures in the ledger.
+    const rate = await this.currentRate(db) && await this.rate(db, r.rate_id), money = await ownerMoney(db, binding.ownerId, binding.environment, binding.reference), at = pricedAt(meta, Date.now());
+    if (!rate || !money || money.held || at === null || meta.payoutQuote.pricing !== PRICING_RULES) return null;
     try {
-      const scaled = BigInt(rate.toFixed(6).replace('.', '')), grossKobo = Number((BigInt(binding.amountUsdCents) * scaled + 500000n) / 1000000n);
-      const { netKobo, totalFeeKobo } = netWithdrawalQuote(grossKobo), payout = { amountKobo: netKobo, feeKobo: totalFeeKobo, exchangeRateId: r.rate_id as string };
-      return netKobo === r.amount_ngn_kobo && netKobo === meta.payoutQuote.netKobo && totalFeeKobo === meta.payoutQuote.totalFeeKobo && payoutWithinBinding(binding, payout) ? payout : null;
+      const priced = priceWithdrawal(money.sources, binding.amountUsdCents, at, rate.sellMicros);
+      if (!priced || !samePrice(priced, meta.payoutQuote) || priced.netKobo !== r.amount_ngn_kobo) return null;
+      const payout = { amountKobo: priced.netKobo, feeKobo: priced.totalFeeKobo, exchangeRateId: r.rate_id as string };
+      return payoutWithinBinding(binding, payout) ? payout : null;
     } catch { return null; }
+    });
   }
 }

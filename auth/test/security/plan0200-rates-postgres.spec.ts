@@ -1,0 +1,103 @@
+import { randomUUID } from 'crypto';
+import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core';
+import { getTableColumns, getTableName } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
+import { Logger } from '@nestjs/common';
+import * as schema from '@crimfig/database/schema';
+import { CrimfigRateService } from '../../../api/billing-api/src/modules/exchange-rate/crimfig-rate.service';
+import { ExchangeRateService } from '../../../api/billing-api/src/modules/exchange-rate/exchange-rate.service';
+import { WalletService } from '../../../api/billing-api/src/modules/wallet/wallet.service';
+import { providerRow } from './crimfig-rate.fixture';
+
+const run = process.env.PLAN0009_PG_URL ? describe : describe.skip;
+run('PLAN-0200 rates, limits and late payments on real PostgreSQL', () => {
+  const model = 'plan0200_model', KEY = 'fixture-provider-key', owner = randomUUID(), admin = randomUUID();
+  let pool: Pool, db: any, fetcher: jest.SpyInstance, rates: CrimfigRateService, wallet: WalletService, checkouts: jest.Mock;
+  const logs: string[] = [], q = async (text: string, values: unknown[] = []) => (await pool.query(text, values)).rows;
+  const copy = () => new CrimfigRateService(db, new ExchangeRateService(db));
+  const answer = (mid: number, updatedAt = Date.now() - 1000) => Response.json(providerRow(mid, updatedAt).rawMainResponse);
+  const saved = () => q("SELECT usd_to_ngn::float8 AS mid,refused_reason FROM billing_exchange_rates WHERE source='monierate' ORDER BY fetched_at");
+  /** Lets the next request go without waiting real minutes. */
+  const later = (minutes: number) => q("UPDATE billing_rate_checks SET attempted_at=attempted_at-$1*interval '1 minute'", [minutes]);
+  const rate = (mid: number, change: object = {}) => db.insert(schema.billingExchangeRates).values({ source: 'monierate', ...providerRow(mid), fetchedAt: new Date(), ...change });
+  const BUY = (mid: number) => mid * 1.015, HOUR = 3_600_000;
+  beforeAll(async () => {
+    const url = new URL(process.env.PLAN0009_PG_URL!);
+    if (url.hostname !== '127.0.0.1' || !['25432', '25444', '25452'].includes(url.port) || url.pathname !== '/plan0009_test' || url.username !== 'plan0009test') throw Error('Refusing non-disposable database');
+    pool = new Pool({ connectionString: url.href, max: 10, options: `-c search_path=${model}` }); db = drizzle(pool, { schema }); await q(`CREATE SCHEMA ${model}`);
+    const tables = [schema.users, schema.billingExchangeRates, schema.billingRateChecks, schema.billingWallets, schema.billingTransactions, schema.billingProviderEvents, schema.billingSavedCards, schema.securityEmails] as any[], known = tables.map(getTableName);
+    const literal = (value: any) => value?.queryChunks ? new PgDialect().sqlToQuery(value).sql : typeof value === 'object' ? `'${JSON.stringify(value)}'` : typeof value === 'string' ? `'${value}'` : String(value);
+    for (const [name, values] of new Map(tables.flatMap(t => Object.values(getTableColumns(t)) as any[]).filter(c => c.enum).map(c => [c.enum.enumName, c.enum.enumValues]))) await q(`CREATE TYPE "${name}" AS ENUM (${values.map((v: string) => `'${v}'`).join(',')})`);
+    for (const table of tables) {
+      const info = getTableConfig(table), parts = info.columns.map((c: any) => `"${c.name}" ${c.getSQLType()}${c.primary ? ' PRIMARY KEY' : ''}${c.notNull ? ' NOT NULL' : ''}${c.isUnique ? ' UNIQUE' : ''}${c.default === undefined ? '' : ` DEFAULT ${literal(c.default)}`}`);
+      for (const u of info.uniqueConstraints) parts.push(`UNIQUE(${u.columns.map(c => `"${c.name}"`).join(',')})`);
+      for (const fk of info.foreignKeys) { const r = fk.reference(); if (known.includes(getTableName(r.foreignTable))) parts.push(`FOREIGN KEY ("${r.columns[0].name}") REFERENCES "${getTableName(r.foreignTable)}"("${r.foreignColumns[0].name}")`); }
+      await q(`CREATE TABLE "${info.name}" (${parts.join(',')})`);
+    }
+    for (const level of ['log', 'warn', 'error'] as const) jest.spyOn(Logger.prototype, level).mockImplementation((...parts: unknown[]) => { logs.push(parts.join(' ')); });
+  }, 30_000);
+  beforeEach(async () => {
+    process.env.MONIERATE_API_KEY = KEY; logs.length = 0;
+    await q('TRUNCATE users,billing_exchange_rates,billing_rate_checks,billing_provider_events,security_email_outbox CASCADE');
+    for (const [id, name] of [[owner, 'owner'], [admin, 'admin']]) await q("INSERT INTO users(id,email,status,is_email_verified) VALUES($1,$2,'ACTIVE',true)", [id, `${name}@example.test`]);
+    await q("INSERT INTO billing_exchange_rates(usd_to_ngn,source,raw_main_response,fetched_at) VALUES(1400,'exchangerate_api',$1,now())", [{ result: 'success', base_code: 'USD', rates: { NGN: 1400 }, time_last_update_unix: Math.floor(Date.now() / 1000) - 60 }]);
+    fetcher = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => answer(1480));
+    rates = copy(); checkouts = jest.fn(async (input: any) => ({ reference: input.reference, authorization_url: 'https://checkout.paystack.com/x', access_code: 'x' }));
+    wallet = new WalletService(db, rates, { paymentDomain: () => 'test', assertFundingConfiguration: () => undefined, initializeTransaction: checkouts } as any);
+  });
+  afterEach(() => { fetcher.mockRestore(); delete process.env.MONIERATE_API_KEY; });
+  afterAll(async () => { jest.restoreAllMocks(); await pool?.query(`DROP SCHEMA IF EXISTS ${model} CASCADE`); await pool?.end(); });
+  const fund = (amountUsd: number, requestId: string = randomUUID()) => wallet.initializeFunding({ userId: owner, userEmail: 'owner@example.test', amountUsd, requestId });
+  const pay = async (reference: string, paidMsAgo = 0) => { const [t] = await q('SELECT id,amount_ngn_kobo FROM billing_transactions WHERE reference=$1', [reference]);
+    return { id: t.id as string, proof: { reference, status: 'success', currency: 'NGN', domain: 'test', amount: t.amount_ngn_kobo, paid_at: new Date(Date.now() - paidMsAgo).toISOString(), metadata: { transactionId: t.id, userId: owner }, customer: { email: 'owner@example.test' } } }; };
+  const cents = async () => (await q('SELECT balance_usd_cents AS c FROM billing_wallets WHERE user_id=$1', [owner]))[0]?.c ?? 0;
+
+  test('many visits at once make one paid request, and a new one only after 30 minutes', async () => {
+    await Promise.all(Array.from({ length: 12 }, () => copy().visit())); expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0]; expect(url).toBe('https://api.monierate.com/core/rates/latest.json?base=USD&quote=NGN&market=parallel'); expect(init.headers.api_key).toBe(KEY);
+    await later(29); await copy().visit(); expect(fetcher).toHaveBeenCalledTimes(1); await later(1.1); await Promise.all([copy().visit(), copy().visit()]); expect(fetcher).toHaveBeenCalledTimes(2);
+    await rates.refresh(3 * HOUR); await later(179); await rates.refresh(3 * HOUR); expect(fetcher).toHaveBeenCalledTimes(2); await later(1.1); await rates.refresh(3 * HOUR); expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+  test('no key, or no official rate to check against, makes no paid request', async () => {
+    delete process.env.MONIERATE_API_KEY; await rates.visit(); process.env.MONIERATE_API_KEY = KEY; await q("DELETE FROM billing_exchange_rates"); fetcher.mockImplementation(async () => new Response(null, { status: 503 }));
+    await rates.visit(); expect(fetcher.mock.calls.filter(([url]) => String(url).includes('monierate'))).toHaveLength(0);
+  });
+  test('a failed answer keeps the last good rate, saves nothing and never logs the key', async () => {
+    await rates.refresh(0); await later(31);
+    for (const bad of [async () => { throw new Error(KEY); }, async () => new Response('', { status: 500 }), async () => new Response('x'), async () => Response.json({ status: 'success', data: {} })]) { fetcher.mockImplementation(bad as any); await copy().visit(); await later(31); }
+    expect(fetcher).toHaveBeenCalledTimes(5); expect(await saved()).toHaveLength(1); expect((await rates.currentOrNull())!.buy).toBeCloseTo(BUY(1480), 6); expect(logs.join()).not.toContain(KEY);
+  });
+  test.each([['sudden_change', 1580], ['below_official_rate', 1399], ['too_far_above_official_rate', 1611]])('%s pauses withdrawals and alerts once a day, while payments keep the last good rate', async (reason, mid) => {
+    await rate(reason === 'too_far_above_official_rate' ? 1600 : reason === 'below_official_rate' ? 1410 : 1480); const before = (await rates.payment())!.buy; fetcher.mockImplementation(async () => answer(mid)); expect(await rates.refresh(0)).toBe(false);
+    expect((await saved()).at(-1)).toEqual({ mid, refused_reason: reason }); expect(await rates.currentOrNull()).toBeNull(); await expect(rates.current()).rejects.toMatchObject({ status: 503 });
+    expect((await rates.payment())!.buy).toBe(before); await Promise.all([rates.alertIfPaused(), copy().alertIfPaused()]); expect(await q("SELECT kind,user_id,detail FROM security_email_outbox")).toEqual([{ kind: 'rate_paused', user_id: null, detail: { reason } }]);
+    const checkout = await fund(10); expect(checkout.rate).toBeCloseTo(before, 6); expect(checkout.checkoutReady).toBe(true);
+    const view = await wallet.getBalance(owner); expect(view).toMatchObject({ withdrawalsPaused: true, ngnEquivalent: null }); expect(view.buyRate).toBeCloseTo(before, 6); expect(view.usd).toBeDefined();
+  });
+  test('payments go on at the last good rate however old it is; without any rate ever, they do not start', async () => {
+    fetcher.mockImplementation(async () => new Response(null, { status: 500 })); await expect(fund(10)).rejects.toMatchObject({ status: 503 }); expect(checkouts).not.toHaveBeenCalled(); expect((await wallet.getBalance(owner)).buyRate).toBeNull();
+    const old = Date.now() - 9 * 24 * HOUR; await rate(1450, { ...providerRow(1450, old), fetchedAt: new Date(old) }); expect((await fund(10)).amountNgn).toBeCloseTo(BUY(1450) * 10, 2); expect(await rates.alertIfPaused()).toBe('rate_too_old');
+  });
+  test('an administrator can accept a sudden change once, and nothing else', async () => {
+    await rate(1480); fetcher.mockImplementation(async () => answer(1580)); await rates.refresh(0); const { waiting } = await rates.adminStatus(); expect(waiting).toMatchObject({ buyRate: 1603.7, sellRate: 1556.3 });
+    const both = await Promise.allSettled([rates.accept(admin, waiting!.rateId, 'Checked'), copy().accept(admin, waiting!.rateId, 'Checked')]); expect(both.filter(b => b.status === 'fulfilled')).toHaveLength(1); expect((await rates.current()).sell).toBe(1556.3);
+    await rate(1300, { refusedReason: 'below_official_rate' }); const [row] = await q("SELECT id FROM billing_exchange_rates WHERE refused_reason='below_official_rate'"); await expect(rates.accept(admin, row.id, 'No')).rejects.toMatchObject({ status: 409 });
+  });
+  test('limits hold when deposits arrive together, counting unpaid checkouts', async () => {
+    await rate(1480); await expect(fund(1000.01)).rejects.toMatchObject({ response: { code: 'FUNDING_LIMIT' } });
+    const all = await Promise.allSettled(Array.from({ length: 5 }, () => fund(700))); expect(all.filter(a => a.status === 'fulfilled')).toHaveLength(2); expect(checkouts).toHaveBeenCalledTimes(2);
+    await expect(fund(600.01)).rejects.toThrow('$600.00 more'); await fund(600); await q("UPDATE billing_transactions SET created_at=now()-interval '25 hours',updated_at=now()-interval '25 hours'"); await fund(1000);
+  });
+  test('a checkout ends after 30 minutes, and paying in time keeps its quote', async () => {
+    await rate(1480); const c = await fund(100), id = c.requestId; expect(Date.parse(c.quoteExpiresAt) - Date.now()).toBeGreaterThan(29 * 60_000); expect(c.expired).toBe(false);
+    const old = new Date(Date.now() - 60_000).toISOString(); await q("UPDATE billing_transactions SET metadata=jsonb_set(metadata::jsonb,'{quoteExpiresAt}',to_jsonb($1::text))::text", [old]);
+    expect(await wallet.recoverFundingRequest(owner, id)).toMatchObject({ expired: true, checkoutReady: false }); await rate(1540);
+    const p = await pay(c.reference!, 120_000); await wallet.completeSuccessfulFunding(p.id, p.proof); expect(await cents()).toBe(10_000);
+  });
+  test.each([[1540, Math.floor(10_000 * 1480 / 1540)], [1450, 10_000]])('a late payment at a middle rate of %s is credited once and never gains', async (mid, expected) => {
+    await rate(1480); const c = await fund(100); await q("UPDATE billing_transactions SET metadata=jsonb_set(metadata::jsonb,'{quoteExpiresAt}',to_jsonb($1::text))::text", [new Date(Date.now() - 60_000).toISOString()]); await rate(mid);
+    const p = await pay(c.reference!); await Promise.all(Array.from({ length: 4 }, () => wallet.completeSuccessfulFunding(p.id, p.proof))); expect(await cents()).toBe(expected); expect((await wallet.recoverFundingRequest(owner, c.requestId)).status).toBe('completed');
+    const [t] = await q('SELECT amount_usd_cents,exchange_rate_numeric::float8 AS r FROM billing_transactions'); expect(t).toEqual({ amount_usd_cents: expected, r: mid === 1540 ? 1563.1 : 1502.2 });
+  });
+});

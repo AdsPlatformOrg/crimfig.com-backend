@@ -1,5 +1,5 @@
 /* global require, process, console, __dirname, fetch, URL, AbortSignal, Buffer, module, setTimeout */
-// PLAN-0194 and PLAN-0196: prepares one environment for approval computers and safe sending, before the new version is released. Run by a person, never by a deployment.
+// PLAN-0194, PLAN-0196 and PLAN-0200: prepares one environment for approval computers, safe sending and card returns, before the new version is released. Run by a person, never by a deployment.
 //   node scripts/approval-computers-setup.cjs staging            checks and changes nothing in the databases or settings
 //   node scripts/approval-computers-setup.cjs staging --apply    makes what is missing; safe to run again
 // Both open a temporary connection to each database and close it at the end. No value is printed.
@@ -37,6 +37,22 @@ async function addSafeSending(db) {
   if (!(await inspectSafeSending(db)).schema) await db.query(authoritySql('authority-schema-004-safe-sending.sql'));
   await db.query(authoritySql('authority-grants.sql'));
 }
+/** PLAN-0200: the record of card returns in the authority database, then the matching permissions. */
+async function inspectCardReturns(db) {
+  const { schema } = await one(db, "SELECT to_regclass('financial_authority.card_returns') IS NOT NULL AS schema");
+  return { schema, grants: schema && (await one(db, "SELECT has_table_privilege('crimfig_gateway','financial_authority.card_returns','INSERT') AND has_column_privilege('crimfig_gateway','financial_authority.card_returns','state','UPDATE') AS ok")).ok };
+}
+async function addCardReturns(db) {
+  if (!(await inspectCardReturns(db)).schema) await db.query(authoritySql('authority-schema-005-card-returns.sql'));
+  await db.query(authoritySql('authority-grants.sql'));
+}
+/** PLAN-0200: read-only logins that already read withdrawals in the main database but cannot read the two new tables. */
+async function readersWithoutNewTables(db) {
+  const { rows } = await db.query(`SELECT quote_ident(rolname) AS name FROM pg_roles r WHERE rolcanlogin AND NOT rolsuper AND has_table_privilege(r.oid,'billing_withdrawal_requests','SELECT')
+    AND NOT has_table_privilege(r.oid,'billing_withdrawal_requests','INSERT,UPDATE,DELETE') AND NOT (has_table_privilege(r.oid,'billing_withdrawal_holds','SELECT') AND has_table_privilege(r.oid,'billing_card_returns','SELECT')) ORDER BY 1`);
+  return rows.map(row => row.name);
+}
+async function letReadersSeeNewTables(db) { for (const name of await readersWithoutNewTables(db)) await db.query(`GRANT SELECT ON billing_withdrawal_holds,billing_card_returns TO ${name}`); }
 /** PLAN-0196: accounts named in the old Billing settings that would lose access, because they do not have the Withdrawal approvals permission. */
 async function withoutPermission(db, ids) {
   const { rows } = await db.query(`SELECT w.id FROM unnest($1::text[]) w(id) WHERE NOT EXISTS(SELECT 1 FROM platform_user_role_grants g JOIN users u ON u.id=g.user_id
@@ -122,6 +138,9 @@ async function main([environment, flag], token) {
     if ((await inspectSafeSending(authority.db)).grants) say('Authority database: the safe sending rules are there');
     else if (apply) { await addSafeSending(authority.db); if (!(await inspectSafeSending(authority.db)).grants) throw Error('The safe sending rules were not saved'); say('Authority database: added the safe sending rules'); }
     else need('the safe sending rules in the authority database');
+    if ((await inspectCardReturns(authority.db)).grants) say('Authority database: the card return record is there');
+    else if (apply) { await addCardReturns(authority.db); if (!(await inspectCardReturns(authority.db)).grants) throw Error('The card return record was not saved'); say('Authority database: added the card return record'); }
+    else need('the card return record in the authority database');
 
     // 2. The main database, with the existing release command. It checks every earlier migration first.
     const main = await open(idOf('crimfig_core'), core.POSTGRES_USER, core.POSTGRES_PASSWORD, core.POSTGRES_DB || core.PGDATABASE, true);
@@ -136,6 +155,10 @@ async function main([environment, flag], token) {
       if (run.status !== 0) throw Error('The migration failed. Nothing after it was done.');
       say(`Main database: applied ${pending.join(', ')}`);
     }
+    if (pending.length && !apply) need('read access to the dispute and card return tables, after the migrations');
+    else if (!(await readersWithoutNewTables(main.db)).length) say('Main database: the read-only logins can see disputes and card returns');
+    else if (apply) { await letReadersSeeNewTables(main.db); if ((await readersWithoutNewTables(main.db)).length) throw Error('The read access was not saved'); say('Main database: gave the read-only logins access to disputes and card returns'); }
+    else need('read access to the dispute and card return tables for the read-only logins');
 
     // Only a person can give a permission, so this is reported and never changed here.
     const billing = await read(idOf('BILLING-API')), listed = name => (billing[name] || '').split(',').map(id => id.trim().toLowerCase()).filter(Boolean);
@@ -170,5 +193,5 @@ async function main([environment, flag], token) {
   if (left) { say(`NOT READY: ${left} thing(s) needed.${apply ? ' Give the permissions listed above, then run this again.' : ' Nothing was changed. Add --apply to make them. Permissions are given in Platform access.'}`); process.exitCode = 2; }
   else say('READY: release the backend, then the frontend. Saved settings are used from the next deployment.');
 }
-module.exports = { storedPassword, inspectAuthority, addWait, inspectSafeSending, addSafeSending, withoutPermission, saveLogin, checkLogin };
+module.exports = { storedPassword, inspectAuthority, addWait, inspectSafeSending, addSafeSending, inspectCardReturns, addCardReturns, readersWithoutNewTables, letReadersSeeNewTables, withoutPermission, saveLogin, checkLogin };
 if (require.main === module) main(process.argv.slice(2), process.env.RAILWAY_API_TOKEN).catch(error => { console.error(`Stopped: ${error.message}`); process.exitCode = 1; });
