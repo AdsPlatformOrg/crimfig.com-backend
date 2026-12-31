@@ -132,8 +132,8 @@ describe('Billing default-deny authentication over HTTP', () => {
     expect(await get('convert?usdCents=1000&for=payment')).toMatchObject({ data: { ngnKobo: 1_520_000, rate: 1520 } }); expect(await get('convert?usdCents=1000&for=withdrawal')).toMatchObject({ data: { ngnKobo: 1_475_000, rate: 1475 } });
     expect(await get('convert?ngnKobo=1520000')).toMatchObject({ data: { usdCents: 1000 } });
     expect(await get('current')).toMatchObject({ status: 200, data: { buyRate: 1520, sellRate: 1475 } });
-    // While withdrawals are paused, payments keep the last good rate and no sell rate is shown.
-    fx.currentOrNull.mockResolvedValueOnce(null); const paused = await get('current'); expect(paused).toMatchObject({ status: 200, data: { buyRate: 1520, sellRate: null } }); expect(JSON.stringify(paused)).not.toMatch(/monierate|usdToNgn/i);
+    // Before the first good rate there is nothing to show.
+    fx.currentOrNull.mockResolvedValueOnce(null); const paused = await get('current'); expect(paused).toMatchObject({ status: 503 }); expect(JSON.stringify(paused)).not.toMatch(/monierate|usdToNgn/i);
     fx.payment.mockResolvedValueOnce(null); expect((await get('current')).status).toBe(503);
   });
   it('FX history bounds rows and excludes raw provider responses', async () => {

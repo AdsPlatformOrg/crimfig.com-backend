@@ -41,7 +41,8 @@ export const billingExchangeRates = pgTable(
     refusedReason: text('refused_reason'),
     // An administrator accepted a sudden change. The refused row itself stays as it was.
     acceptedBy: uuid('accepted_by').references(() => users.id),
-    acceptedNote: text('accepted_note'),
+    // The administrator who asked for this rate by hand. Null for an automatic check.
+    requestedBy: uuid('requested_by').references(() => users.id),
 
     // Raw API responses stored for full audit trail
     rawMainResponse: jsonb('raw_main_response'),

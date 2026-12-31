@@ -7,6 +7,7 @@ jest.mock('../../../shared/src/financial-security/policy.config', () => {
 jest.mock('../../src/config/config', () => ({ config: { NODE_ENV: 'test', ENCRYPTION: { KEY: 'ab'.repeat(32) }, JWT: {}, EMAIL: {}, APP: {}, FINANCIAL_AUTH: {} } }));
 // The real library, loaded by Node because Jest cannot parse its ESM dependency.
 jest.mock('otplib', () => jest.requireActual('node:module').Module._load(require.resolve('otplib'), module, false));
+import { providerRow } from './crimfig-rate.fixture';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'crypto';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
@@ -592,11 +593,16 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     await q("INSERT INTO billing_transactions(user_id,type,status,provider,reference,amount_usd_cents) VALUES($1,'ads_earning','completed','internal','earn',2000)", [owner]);
     expect((await prepare(50)).quote.split).toEqual([{ depositId: null, amountUsdCents: 2000, rate: expect.stringMatching(/^1443\.0|^1442\.99/) }, { depositId: expect.any(String), amountUsdCents: 3000, rate: '1396.690000' }]);
   });
-  test('a paused rate stops new withdrawals and approved payouts, and both go on when it returns', async () => {
+  const waiting = async (mid: number, reason = 'sudden_change') => { const p = providerRow(mid.toFixed(6)); await q('INSERT INTO billing_exchange_rates(usd_to_ngn,buy_rate,sell_rate,source,provider_updated_at,raw_main_response,refused_reason,fetched_at) VALUES($1,$2,$3,\'monierate\',$4,$5,$6,clock_timestamp())', [p.usdToNgn, p.buyRate, p.sellRate, p.providerUpdatedAt, p.rawMainResponse, reason]); };
+  test('a rate problem never stops withdrawals, and Billing and the gateway use the lower rate while a sudden change waits', async () => {
     const w = await ask(); await evidence.tick(); await approve([w]);
-    await q("INSERT INTO billing_exchange_rates(usd_to_ngn,buy_rate,sell_rate,official_rate,source,provider_updated_at,raw_main_response,refused_reason,fetched_at) SELECT usd_to_ngn,buy_rate,sell_rate,official_rate,source,provider_updated_at,raw_main_response,'sudden_change',clock_timestamp() FROM billing_exchange_rates");
-    await expect(prepare(20)).rejects.toMatchObject({ status: 503 }); await worker.tick(); expect(submit).not.toHaveBeenCalled(); expect(await status(w.reference)).toBe('pending');
-    await rate(1000); await payouts.dispatch(owner, w.reference); expect(submit).toHaveBeenCalledTimes(1);
+    const sell = async () => Number((await prepare(20)).quote.rate), good = await sell();
+    // Old, missing or refused answers leave the last good rate in use, and the approved payout is sent.
+    await q("UPDATE billing_exchange_rates SET fetched_at=fetched_at-interval '9 days'"); await waiting(good * 1.2); await waiting(good * 0.5, 'below_official_rate'); expect(await sell()).toBe(good);
+    await worker.tick(); expect(submit).toHaveBeenCalledTimes(1); expect(await status(w.reference)).toBe('processing');
+    // A sudden fall is used at once for withdrawals, before anyone accepts it.
+    await waiting(good * 0.9); expect(await sell()).toBeLessThan(good * 0.9);
+    const low = await ask(20); await evidence.tick(); await approve([low]); await worker.tick(); expect(submit).toHaveBeenCalledTimes(2);
   });
   test('requests that arrive together never take more than the money that finished its wait', async () => {
     await fresh(); await deposit(9000); await deposit(41000, { days: 1 });

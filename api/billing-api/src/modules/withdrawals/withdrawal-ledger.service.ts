@@ -110,11 +110,10 @@ export class WithdrawalLedgerService {
         eq(billingBankAccounts.userId, userId))).for('update');
       if (!bank?.isVerified || !/^RCP_[A-Za-z0-9]+$/.test(bank.recipientCode || '')) throw new ConflictException('A verified owned recipient is required');
       if (confirmedQuote.recipientCode !== bank.recipientCode) throw new ConflictException('Recipient changed; review a new payout quote');
-      // Only saved rates are read; nothing calls a provider inside this transaction. A pause stops new requests.
-      await this.rates.current(tx);
+      // Only saved rates are read; nothing calls a provider inside this transaction.
       const [row] = await tx.select().from(schema.billingExchangeRates).where(eq(schema.billingExchangeRates.id, confirmedQuote.rateId)).limit(1);
-      // The quote was made from a current rate minutes ago. Sending always uses a current rate.
-      const rate = crimfigRate(row, null);
+      // The quote was made minutes ago. Sending works out the naira again at the rate of that moment.
+      const rate = crimfigRate(row, true);
       if (!rate) throw new ConflictException('Payout quote requires reconciliation');
       const [wallet] = await tx.select().from(billingWallets).where(eq(billingWallets.userId, userId)).for('update');
       if (!wallet || wallet.balanceUsdCents < cents) throw new ConflictException('Insufficient available balance');

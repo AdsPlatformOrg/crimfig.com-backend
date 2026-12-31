@@ -4,8 +4,8 @@ Prior historical entries up to 2026-11-03 are archived in `backend/SERIAL_LOGS_A
 
 ## 2026-12-31 - PLAN-0200 CrimFig rate and withdrawal protection (built, not released)
 
-- One CrimFig rate from Monierate's parallel rate: +1.5% for payments to us, -1.5% for withdrawals. It is asked for on a wallet visit when the last request is 30 minutes old, and every 3 hours without visitors. Many visits make one request.
-- A missing, old, reversed, out-of-range or suddenly changed rate pauses withdrawals only. Payments continue at the last good rate (JED, 2026-12-31). An administrator can accept a sudden change.
+- One CrimFig rate from Monierate's parallel rate: +1.5% for payments to us, -1.5% for withdrawals. It is asked for about 4 times a day, and an administrator can ask by hand (`POST /admin/exchange-rate/check`, at most once a minute).
+- A rate problem pauses nothing (JED, 2026-12-31). A missing, reversed or out-of-range rate is never used, and the last good one stays, however old. A change over 5% waits for an administrator to confirm; until then withdrawals use the lower rate.
 - Checkouts last 30 minutes; a late payment is credited once and never gains. Limits: $1,000 a deposit, $2,000 in 24 hours.
 - Withdrawals are worked out by replaying the wallet's own rows (`wallet-sources.ts`), used by Billing and by the payout gateway: deposits wait 7 days, earnings are paid first, and an unspent deposit is paid at the lower of its own rate and today's.
 - Unspent international card deposits go back to the same card after an administrator approves. A dispute stops the account's withdrawals until an administrator lifts it.

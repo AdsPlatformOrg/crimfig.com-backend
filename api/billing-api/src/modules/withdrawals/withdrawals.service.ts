@@ -70,8 +70,8 @@ export class WithdrawalsService {
     if (!Number.isFinite(params.amountUsd) || !Number.isSafeInteger(cents) || cents < 500 || cents > 2147483647 ||
         Math.abs(params.amountUsd * 100 - cents) > 0.0000001) throw new BadRequestException('Invalid withdrawal amount');
     if (this.authority) {
-      // First, because an old rate also makes withdrawals unavailable, and this can bring a new one.
-      if (!await this.rates.forVisitor()) throw new ServiceUnavailableException('Withdrawals are paused because the CrimFig rate is not available. Try again later.');
+      // Only before the first CrimFig rate. After that, a rate problem never stops withdrawals.
+      if (!await this.rates.forVisitor()) throw new ServiceUnavailableException('The CrimFig rate is not available yet. Try again later.');
       const { available, availableUsdCents } = await this.authority.availability(params.userId, this.paystackService.paymentDomain());
       if (!available) throw new BadRequestException('You cannot withdraw right now. Refresh the page to see why.');
       if (cents > policy.withdrawalUsdCents) throw new BadRequestException(`You can withdraw up to $${policy.withdrawalUsdCents / 100} at a time`);

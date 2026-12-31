@@ -4,7 +4,7 @@ import { buyMicros, CrimfigRate, rateMicros, rateText, sellMicros } from '../../
 export function fixedRate(buy: number, sell = buy, rateId = 'persisted-quote'): CrimfigRate {
   return { rateId, buy, sell, buyMicros: rateMicros(buy), sellMicros: rateMicros(sell), fetchedAt: new Date(), providerUpdatedAt: new Date() };
 }
-/** Stands in for CrimfigRateService. Null means withdrawals are paused; `last` is the last good rate that payments use. */
+/** Stands in for CrimfigRateService. Null means there has never been a rate; `last` is the rate that payments use. */
 export function fixedRates(rate: CrimfigRate | null, last: CrimfigRate | null = rate) {
   return { forVisitor: async () => rate, currentOrNull: async () => rate, current: async () => { if (!rate) throw new Error('paused'); return rate; }, forPayer: async () => last, payment: async () => last, visit: async () => undefined } as any;
 }

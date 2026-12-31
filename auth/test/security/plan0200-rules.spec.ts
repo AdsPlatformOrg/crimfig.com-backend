@@ -22,9 +22,9 @@ describe('PLAN-0200 rate', () => {
     for (const raw of [null, {}, { ...good, status: 'error' }]) expect(providerRate(raw)).toBeNull();
   });
   test('a saved row is used only while every figure follows from the answer', () => {
-    const row = { id: 'r', source: 'monierate', refusedReason: null, fetchedAt: new Date(NOW), ...providerRow(1480.25, NOW - 1000) }; expect(crimfigRate(row, NOW)).toMatchObject({ buy: 1502.45375, sell: 1458.04625 });
-    for (const change of [{ sellRate: '1470.000000' }, { buyRate: '1480.000000' }, { usdToNgn: '1481.000000' }, { source: 'exchangerate_api' }, { refusedReason: 'sudden_change' }, { providerUpdatedAt: new Date(NOW) }]) expect(crimfigRate({ ...row, ...change }, NOW)).toBeNull();
-    expect(crimfigRate(row, NOW + DAY)).toBeNull(); expect(crimfigRate(row, null)).not.toBeNull();
+    const row = { id: 'r', source: 'monierate', refusedReason: null, fetchedAt: new Date(NOW), ...providerRow(1480.25, NOW - 1000) }; expect(crimfigRate(row)).toMatchObject({ buy: 1502.45375, sell: 1458.04625 });
+    for (const change of [{ sellRate: '1470.000000' }, { buyRate: '1480.000000' }, { usdToNgn: '1481.000000' }, { source: 'exchangerate_api' }, { refusedReason: 'sudden_change' }, { providerUpdatedAt: new Date(NOW) }]) expect(crimfigRate({ ...row, ...change })).toBeNull();
+    expect(crimfigRate({ ...row, refusedReason: 'sudden_change' }, true)).not.toBeNull(); expect(crimfigRate({ ...row, refusedReason: 'below_official_rate' }, true)).toBeNull();
   });
 });
 describe('PLAN-0200 late payments', () => {

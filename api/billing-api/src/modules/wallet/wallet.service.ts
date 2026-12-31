@@ -56,7 +56,7 @@ export class WalletService {
 
   /**
    * Get wallet balance overview with USD and its naira value at the withdrawal rate.
-   * While withdrawals are paused the dollars and the rate for payments still show, and the naira value is null.
+   * Before the first CrimFig rate only the dollars show, and the naira value is null.
    */
   async getBalance(userId: string) {
     const wallet = await this.getOrCreateWallet(userId);
@@ -86,7 +86,7 @@ export class WalletService {
         exchangeRate: rate.sell,
         rateSource: 'CrimFig rate',
       },
-      /** Naira per dollar for adding money. It stays the last good one while withdrawals are paused. */
+      /** Naira per dollar for adding money. Null only before the first good rate. */
       buyRate: pay?.buy ?? null,
       withdrawalsPaused: !rate,
       updatedAt: wallet.updatedAt,

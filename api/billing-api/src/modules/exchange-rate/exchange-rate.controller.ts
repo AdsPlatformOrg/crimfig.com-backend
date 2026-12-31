@@ -9,11 +9,11 @@ export class ExchangeRateController {
   constructor(private readonly rates: CrimfigRateService) {}
 
   @Get('current')
-  @ApiOperation({ summary: 'The CrimFig rate in naira per dollar: buy for payments to us, sell for withdrawals. Sell is null while withdrawals are paused' })
+  @ApiOperation({ summary: 'The CrimFig rate in naira per dollar: buy for payments to us, sell for withdrawals. Both are the last good rates' })
   async getCurrentRate() {
     const rate = await this.rates.payment(), sell = await this.rates.currentOrNull();
-    if (!rate) throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CrimFig rate is not available right now. Try again later.' });
-    return { status: 'success', data: { baseCurrency: 'USD', targetCurrency: 'NGN', buyRate: rate.buy, sellRate: sell?.sell ?? null, rateId: rate.rateId,
+    if (!rate || !sell) throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CrimFig rate is not available right now. Try again later.' });
+    return { status: 'success', data: { baseCurrency: 'USD', targetCurrency: 'NGN', buyRate: rate.buy, sellRate: sell.sell, rateId: rate.rateId,
       fetchedAt: rate.fetchedAt, providerUpdatedAt: rate.providerUpdatedAt } };
   }
 
