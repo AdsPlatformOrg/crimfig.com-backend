@@ -109,6 +109,12 @@ export async function readPlatformRoles(
  AND g.state='active' AND g.valid_from<=clock_timestamp() AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp()) ORDER BY g.role_key ${lock ? sql`FOR SHARE OF g,u,r` : sql``}`);
   return (result.rows ?? result).map((row: any) => row.role_key);
 }
+/** An active Platform Admin of any part of CrimFig: Ads, Accounts, Billing or Withdrawal approvals. */
+export async function isAnyPlatformAdmin(db: any, userId: string): Promise<boolean> {
+  for (const scope of ["auth", "auth_finance", "billing", "ads"] as const)
+    if ((await readPlatformRoles(db, userId, scope)).includes("super_admin")) return true;
+  return false;
+}
 export async function readPlatformAccounts(
   db: any,
   role: string,
