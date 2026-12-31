@@ -126,9 +126,9 @@ const { generateSync } = require('otplib');
     const fresh = await admin(false);
     expect(await auth.status(fresh.id)).toMatchObject({ authenticator: 'waiting', readyFrom: expect.any(String) });
     await expect(confirm(fresh, 'reserve_transfer', transfer())).rejects.toMatchObject({ response: { code: 'AUTHENTICATOR_WAITING' } });
-    now += 10 * 60_000; // The helpers also move the clock, so this is about 13 minutes after setup.
+    now += 47 * hour; // The helpers also move the clock by a few minutes.
     await expect(confirm(fresh, 'reserve_transfer', transfer())).rejects.toMatchObject({ response: { code: 'AUTHENTICATOR_WAITING' } });
-    now += 3 * 60_000;
+    now += hour;
     expect(await auth.status(fresh.id)).toMatchObject({ authenticator: 'ready' });
     await confirm(fresh, 'reserve_transfer', transfer());
     await pool.query("UPDATE platform_user_role_grants SET state='revoked' WHERE user_id=$1", [fresh.id]);

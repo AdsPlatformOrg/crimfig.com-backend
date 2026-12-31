@@ -152,7 +152,7 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
     const id = await ask(), good = await code(); await expect(computers.decide(ben, id, { decision: 'approve', code: good === '000000' ? '000001' : '000000', keyIdEnding: ending(laptop.id) })).rejects.toThrow('not accepted');
     const other = pair(), second = await ask(cat, other); await computers.decide(ben, second, { decision: 'approve', code: good, keyIdEnding: ending(other.id) });
     await expect(computers.decide(ben, id, { decision: 'approve', code: good, keyIdEnding: ending(laptop.id) })).rejects.toThrow('not accepted');
-    // The temporary 15-minute wait for other admin actions does not apply here.
+    // Confirming a computer always needs a 48-hour-old authenticator.
     await q("UPDATE mfa_devices SET confirmed_at=now()-interval '47 hours' WHERE user_id=$1", [ben]); await expect(approve(id)).rejects.toThrow('48 hours');
     await q('DELETE FROM mfa_devices WHERE user_id=$1', [ben]); await expect(approve(id)).rejects.toThrow('Set up an authenticator');
     expect(await state(id)).toBe('waiting'); await registrar.tick(); expect(await device(laptop.id)).toBeUndefined();
