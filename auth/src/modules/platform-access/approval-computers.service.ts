@@ -2,7 +2,7 @@ import {
   BadRequestException, ConflictException, ForbiddenException, HttpException, Inject, Injectable, NotFoundException, ServiceUnavailableException,
 } from "@nestjs/common";
 import { sql } from "drizzle-orm";
-import { queueSecurityEmail, readPlatformAccounts, readPlatformRoles } from "@crimfig/database/schema";
+import { isAnyPlatformAdmin, queueSecurityEmail, readPlatformAccounts } from "@crimfig/database/schema";
 import {
   APPROVAL_COMPUTER_POLICY as rules, FINANCIAL_SECURITY_POLICY as policy, financialKeyId, signComputerOrder, verifyComputerRequest, type ComputerOrder,
 } from "@crimfig/shared";
@@ -16,6 +16,7 @@ const NAME = sql`COALESCE(NULLIF(TRIM(p.full_name),''),NULLIF(TRIM(p.display_nam
 
 /**
  * PLAN-0194. An admin asks to register their computer and a different admin approves it with an authenticator code.
+ * PLAN-0220: any Platform Admin can register one. That gives no power to approve: the gateway also needs Withdrawal approvals access, held for 48 hours.
  * Auth only signs the decision. The Ads API schedule registers it with its own limited database login.
  */
 @Injectable()
@@ -34,10 +35,6 @@ export class ApprovalComputersService {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`approval-computer:${userId}`},0))`);
       return work(tx);
     });
-  }
-  /** Withdrawal approval access. It is separate from every other admin area. */
-  private async canApproveWithdrawals(tx: any, userId: string) {
-    return (await readPlatformRoles(tx, userId, "auth_finance")).includes("super_admin");
   }
   private async identity(tx: any, userId: string): Promise<{ person_id: string; active: boolean } | undefined> {
     return rows(await tx.execute(sql`SELECT person_id,active FROM auth_financial_identities WHERE user_id=${userId}::uuid`))[0];
@@ -66,8 +63,7 @@ export class ApprovalComputersService {
     if (!keyId) throw new BadRequestException("This computer's key could not be checked. Set it up again.");
     this.signingKey();
     return this.transaction(userId, async (tx) => {
-      if (!(await this.canApproveWithdrawals(tx, userId)))
-        throw new ForbiddenException("You need Platform Admin access for Withdrawal approvals.");
+      if (!(await isAnyPlatformAdmin(tx, userId))) throw new ForbiddenException("Only a Platform Admin can register a computer.");
       if ((await this.identity(tx, userId))?.active === false)
         throw new ForbiddenException("Withdrawal approval was stopped for your account. It cannot be restarted here.");
       await tx.execute(sql`UPDATE approval_computer_requests SET state='expired',updated_at=clock_timestamp()
@@ -98,7 +94,8 @@ export class ApprovalComputersService {
   /** Never includes another admin's key ID: the approver has to ask them for it. */
   async list(userId: string) {
     const admin = await isPlatformAdministrator(this.db, userId);
-    if (!admin && !(await this.canApproveWithdrawals(this.db, userId))) throw new ForbiddenException("Platform Admin required");
+    // Admins of Ads or Billing alone see their own computer, and nobody else's.
+    if (!admin && !(await isAnyPlatformAdmin(this.db, userId))) throw new ForbiddenException("Platform Admin required");
     const all = rows(await this.db.execute(sql`SELECT r.id,r.user_id,r.key_id,r.requested_at,r.expires_at,r.decided_at,r.usable_from,u.email,${NAME} AS name,
       CASE WHEN r.state='waiting' AND r.expires_at<=clock_timestamp() THEN 'expired' ELSE r.state END AS state
       FROM approval_computer_requests r JOIN users u ON u.id=r.user_id LEFT JOIN individual_profiles p ON p.user_id=r.user_id
@@ -113,15 +110,30 @@ export class ApprovalComputersService {
     const who = (r: any) => ({ id: r.id, name: r.name as string | null, email: r.email as string });
     return {
       actorId: userId,
-      canRequest: await this.canApproveWithdrawals(this.db, userId),
+      canRequest: true,
+      withdrawalAccess: await this.withdrawalAccess(userId),
       registrationRunning: await this.jobRunning(this.db),
-      otherApprovers: ready as number,
+      // An admin who cannot confirm computers only learns whether somebody can.
+      otherApprovers: (admin ? ready : Math.min(ready, 1)) as number,
       authenticator: !totpConfigured ? "missing" : activeFrom && Date.parse(activeFrom) <= Date.now() ? "ready" : "waiting",
       authenticatorReadyFrom: activeFrom,
       own: all.filter((r) => r.user_id === userId).slice(0, 20).map((r) => ({ id: r.id, keyId: r.key_id, state: r.state, requestedAt: iso(r.requested_at), expiresAt: iso(r.expires_at), usableFrom: iso(r.usable_from) })),
       waiting: admin ? all.filter((r) => r.state === "waiting" && r.user_id !== userId).map((r) => ({ ...who(r), requestedAt: iso(r.requested_at), expiresAt: iso(r.expires_at), samePerson: samePerson.has(r.user_id) })) : [],
       registered: admin ? all.filter((r) => ["registered", "removing"].includes(r.state)).map((r) => ({ ...who(r), own: r.user_id === userId, state: r.state, usableFrom: iso(r.usable_from) })) : [],
     };
+  }
+  /** When this account can approve, apart from its computer. The screen shows it; the gateway checks each part itself. */
+  private async withdrawalAccess(userId: string): Promise<{ given: boolean; readyFrom: string | null }> {
+    const wait = sql`${policy.recoveryCooldownMs}::bigint*interval '1 millisecond'`;
+    const [access] = rows(await this.db.execute(sql`SELECT g.valid_from+${wait} AS access_from,i.recovery_cleared_at,i.active IS NOT FALSE AS allowed,
+        (SELECT max(d.confirmed_at)+${wait} FROM mfa_devices d WHERE d.user_id=g.user_id AND d.type='TOTP' AND d.is_verified AND d.revoked_at IS NULL) AS authenticator_from
+      FROM platform_user_role_grants g JOIN users u ON u.id=g.user_id LEFT JOIN auth_financial_identities i ON i.user_id=g.user_id
+      WHERE g.user_id=${userId}::uuid AND g.role_key='super_admin' AND g.scope='auth_finance' AND g.state='active' AND u.status='ACTIVE'
+        AND g.valid_from<=clock_timestamp() AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp())`));
+    if (!access) return { given: false, readyFrom: null };
+    if (!access.allowed || !access.authenticator_from) return { given: true, readyFrom: null };
+    const times = [access.access_from, access.authenticator_from, access.recovery_cleared_at].filter(Boolean).map((at) => new Date(at).getTime());
+    return { given: true, readyFrom: new Date(Math.max(...times)).toISOString() };
   }
   private async authenticator(userId: string) {
     const [device] = rows(await this.db.execute(sql`SELECT max(confirmed_at) AS at FROM mfa_devices WHERE user_id=${userId}::uuid AND type='TOTP' AND is_verified AND revoked_at IS NULL`));
@@ -175,7 +187,7 @@ export class ApprovalComputersService {
     return this.mfa.confirmAdminAction(userId, code, policy.recoveryCooldownMs, async (tx) => {
       const { request, deciderPerson } = await this.open(tx, userId, id);
       await this.requireJob(tx);
-      if (!(await this.canApproveWithdrawals(tx, request.user_id))) throw new ConflictException("This admin no longer has Withdrawal approvals access.");
+      if (!(await isAnyPlatformAdmin(tx, request.user_id))) throw new ConflictException("This person is no longer a Platform Admin.");
       await tx.execute(sql`INSERT INTO auth_financial_identities(user_id,person_id,active,recovery_cleared_at)
         VALUES(${request.user_id}::uuid,${`account:${request.user_id}`},true,clock_timestamp()+${policy.recoveryCooldownMs}::bigint*interval '1 millisecond') ON CONFLICT(user_id) DO NOTHING`);
       const identity = await this.identity(tx, request.user_id);

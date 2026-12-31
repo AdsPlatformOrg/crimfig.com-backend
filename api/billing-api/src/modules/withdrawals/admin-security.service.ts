@@ -58,9 +58,9 @@ export class AdminSecurityService {
   private async setup(userId: string, computers: { actorId: string; usableFrom: string }[] | null) {
     const wait = sql`${policy.recoveryCooldownMs}::bigint*interval '1 millisecond'`;
     const people = rows(await this.db.execute(sql`SELECT u.id,COALESCE(NULLIF(TRIM(p.full_name),''),NULLIF(TRIM(p.display_name),''),u.email) AS name,g.user_id IS NOT NULL AS permission,
-        u.mfa_enabled AND d.confirmed_at IS NOT NULL AS two_step,${at(sql`GREATEST(d.confirmed_at+${wait},i.recovery_cleared_at)`)} AS account_ready,i.active IS NOT FALSE AS identity_ok
+        u.mfa_enabled AND d.confirmed_at IS NOT NULL AS two_step,${at(sql`GREATEST(g.valid_from+${wait},d.confirmed_at+${wait},i.recovery_cleared_at)`)} AS account_ready,i.active IS NOT FALSE AS identity_ok
       FROM users u LEFT JOIN individual_profiles p ON p.user_id=u.id LEFT JOIN auth_financial_identities i ON i.user_id=u.id
-      LEFT JOIN LATERAL (SELECT user_id FROM platform_user_role_grants g WHERE g.user_id=u.id AND g.role_key='super_admin' AND g.scope='auth_finance' AND g.state='active'
+      LEFT JOIN LATERAL (SELECT user_id,valid_from FROM platform_user_role_grants g WHERE g.user_id=u.id AND g.role_key='super_admin' AND g.scope='auth_finance' AND g.state='active'
         AND g.valid_from<=clock_timestamp() AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp()) LIMIT 1) g ON true
       LEFT JOIN LATERAL (SELECT max(confirmed_at) AS confirmed_at FROM mfa_devices m WHERE m.user_id=u.id AND m.type='TOTP' AND m.is_verified AND m.revoked_at IS NULL) d ON true
       WHERE u.status='ACTIVE' AND (u.id=${userId}::uuid OR g.user_id IS NOT NULL) ORDER BY name LIMIT 50`));
