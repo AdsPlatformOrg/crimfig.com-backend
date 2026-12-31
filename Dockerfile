@@ -29,6 +29,7 @@ COPY auth ./auth
 COPY api/ads-api ./api/ads-api
 COPY api/billing-api ./api/billing-api
 COPY scripts/compiled-runtime-smoke.cjs ./scripts/compiled-runtime-smoke.cjs
+COPY scripts/no-local-only.cjs ./scripts/no-local-only.cjs
 COPY scripts/deployment-db-preflight.cjs ./scripts/deployment-db-preflight.cjs
 COPY scripts/release-migrate.cjs ./scripts/release-migrate.cjs
 COPY scripts/validate-migration-registry.cjs ./scripts/validate-migration-registry.cjs
@@ -41,6 +42,7 @@ RUN pnpm --filter @crimfig/auth-api build
 RUN pnpm --filter @crimfig/ads-api build
 RUN pnpm --filter @crimfig/billing-api build
 RUN node scripts/compiled-runtime-smoke.cjs
+RUN node scripts/no-local-only.cjs
 
 # Runner stage
 FROM node:22-alpine AS runner
