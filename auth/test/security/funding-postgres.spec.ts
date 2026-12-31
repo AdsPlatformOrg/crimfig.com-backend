@@ -2742,6 +2742,50 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const psp=provider();psp.initializeTransaction.mockRejectedValue(Error('lost provider response'));const requestId=randomUUID();await expect(service(psp).initializeFunding({userId:owner,userEmail:'owner@example.test',requestId,amountUsd:5})).rejects.toThrow();
     expect(await service(psp).initializeFunding({userId:owner,userEmail:'owner@example.test',requestId,amountUsd:5})).toMatchObject({checkoutReady:false,status:'pending'});expect(psp.initializeTransaction).toHaveBeenCalledTimes(1);
   });
+  /** Paystack stand-in shared by several service copies. `status` is what a lookup says. */
+  function cardProvider(status = 'success') {
+    const sent = new Map<string, any>();
+    const psp: any = { ...provider(), status, verifyWebhookSignature: async () => true,
+      chargeAuthorization: jest.fn(async (input: any) => { sent.set(input.reference, input); await new Promise(done => setTimeout(done, 50)); return { reference: input.reference, status: psp.status }; }),
+      paid: (reference: string) => { const input = sent.get(reference); return { reference, status: 'success', currency: 'NGN', domain: 'test', amount: input.amountKobo, metadata: input.metadata, customer: { email: input.email } }; },
+      verifyTransaction: jest.fn(async (reference: string) => { if (psp.status === 'lost') throw Error('no answer'); return { ...psp.paid(reference), status: psp.status }; }) };
+    return psp;
+  }
+  const saveCard = async (userId = owner) => (await db.insert(schema.billingSavedCards).values({ userId, provider: 'paystack', providerToken: 'AUTH_fixture', signature: 'SIG_' + randomUUID(), last4: '4081', expMonth: '12', expYear: '2099', cardBrand: 'visa', billingEmail: 'owner@example.test' }).returning())[0].id as string;
+  const cardFunding = (savedCardId: string, requestId: string = randomUUID(), amountUsd = 5) => ({ userId: owner, userEmail: 'owner@example.test', requestId, amountUsd, savedCardId });
+  const balanceNow = async () => (await pool.query('select balance_usd_cents, version from billing_wallets where user_id=$1', [owner])).rows[0];
+  test('PLAN0219 a saved card is charged and credited once across service copies, a lookup and the notice', async () => {
+    const psp = cardProvider(), input = cardFunding(await saveCard());
+    const settled = await Promise.all(Array.from({ length: 8 }, () => service(psp).initializeFunding(input)));
+    const { reference } = settled[0], notice = JSON.stringify({ event: 'charge.success', data: psp.paid(reference) });
+    await Promise.all([service(psp).verifyFunding(reference, owner), ...[1, 2].map(() => new WebhooksService(db, psp, service(psp)).handlePaystackWebhook(notice, 'fixture'))]);
+    expect(psp.chargeAuthorization).toHaveBeenCalledTimes(1); expect(new Set(settled.map(row => row.reference)).size).toBe(1);
+    expect(await balanceNow()).toEqual({ balance_usd_cents: 500, version: 1 });
+    expect(JSON.stringify((await pool.query('select * from billing_transactions')).rows)).not.toContain('AUTH_fixture');
+  });
+  test('PLAN0219 two different requests at once on one card charge it once while the first is unclear', async () => {
+    const psp = cardProvider('lost'), card = await saveCard();
+    const settled = await Promise.allSettled([service(psp).initializeFunding(cardFunding(card)), service(psp).initializeFunding(cardFunding(card))]);
+    expect(settled.map(item => item.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect((settled.find(item => item.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ response: { code: 'SAVED_CARD_BUSY' } });
+    expect(psp.chargeAuthorization).toHaveBeenCalledTimes(1);
+    const { reference } = (settled.find(item => item.status === 'fulfilled') as PromiseFulfilledResult<any>).value;
+    psp.status = 'success'; await Promise.all([1, 2, 3].map(() => service(psp).verifyFunding(reference, owner)));
+    expect(psp.chargeAuthorization).toHaveBeenCalledTimes(1); expect(await balanceNow()).toEqual({ balance_usd_cents: 500, version: 1 });
+  });
+  test('PLAN0219 another person\'s card is refused with nothing saved or charged', async () => {
+    const other = randomUUID(); await pool.query('insert into users(id,email,status,is_email_verified) values($1,$2,$3,true)', [other, 'other@example.test', 'ACTIVE']);
+    const psp = cardProvider(); await expect(service(psp).initializeFunding(cardFunding(await saveCard(other)))).rejects.toMatchObject({ response: { code: 'SAVED_CARD_UNAVAILABLE' } });
+    expect(psp.chargeAuthorization).not.toHaveBeenCalled(); expect((await pool.query('select count(*)::int n from billing_transactions')).rows[0].n).toBe(0);
+  });
+  test('PLAN0219 a declined card is failed without a credit and does not use up the daily limit', async () => {
+    const psp = cardProvider('failed'), card = await saveCard();
+    for (let i = 0; i < 3; i++) expect(await service(psp).initializeFunding(cardFunding(card, randomUUID(), 1000))).toMatchObject({ status: 'failed' });
+    expect(await balanceNow()).toBeUndefined();
+    psp.status = 'success'; for (let i = 0; i < 2; i++) await service(psp).initializeFunding(cardFunding(card, randomUUID(), 1000));
+    await expect(service(psp).initializeFunding(cardFunding(card))).rejects.toMatchObject({ response: { code: 'FUNDING_LIMIT' } });
+    expect((await balanceNow()).balance_usd_cents).toBe(200000);
+  });
   test('held real advisory lock times out without money writes',async()=>{
     const row=await intent(),connection=await pool.connect();await connection.query('begin');await connection.query('select pg_advisory_xact_lock(hashtextextended($1,0))',['wallet-fund:'+row.id]);
     try {await expect(service().completeSuccessfulFunding(row.id,proof(row))).rejects.toThrow();expect((await pool.query('select count(*)::int count from billing_wallets')).rows[0].count).toBe(0);} finally {await connection.query('rollback');connection.release();}
