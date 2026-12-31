@@ -41,6 +41,9 @@ const locked: [string, Env][] = [
 @Controller('existing')
 class ExistingController { @Get() read() { return { ok: true }; } }
 
+/** Shares the database with every feature, as the real server's database module does. */
+class SharedDatabase {}
+
 describe('PLAN-0217 local-only lock', () => {
   beforeAll(() => { jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined); });
   afterAll(() => jest.restoreAllMocks());
@@ -79,9 +82,12 @@ describe('PLAN-0217 local-only lock', () => {
     async function start(env: Env, roles: string[] = []) {
       const database = { ...grantFixture({ [id]: roles }), query: { users: { findFirst: async () => ({ id, email: 'a@example.test', status: 'ACTIVE' }) } } };
       const module = await Test.createTestingModule({
-        imports: [DashboardAuthModule, ...localFeatureModules(env)],
+        imports: [
+          { module: SharedDatabase, global: true, providers: [{ provide: DATABASE_TOKEN, useValue: database }], exports: [DATABASE_TOKEN] },
+          DashboardAuthModule, ...localFeatureModules(env),
+        ],
         controllers: [ExistingController],
-        providers: [AdsStaffGrants, { provide: DATABASE_TOKEN, useValue: database }, { provide: ConfigService, useValue: { get: () => undefined } }, { provide: APP_GUARD, useClass: AdsAccessGuard }],
+        providers: [AdsStaffGrants, { provide: ConfigService, useValue: { get: () => undefined } }, { provide: APP_GUARD, useClass: AdsAccessGuard }],
       }).compile();
       app = module.createNestApplication({ logger: false });
       configureAdsApi(app);
@@ -90,13 +96,23 @@ describe('PLAN-0217 local-only lock', () => {
       return async (path: string, init?: RequestInit) => (await fetch(base + path, init)).status;
     }
 
+    /** Every address the feature has, read from the feature itself, so a new one is checked without being listed here. */
+    let routes: string[] = [];
+    beforeAll(async () => {
+      await start(local);
+      routes = Object.keys(SwaggerModule.createDocument(app!, new DocumentBuilder().build()).paths).filter(path => path !== '/api/v1/existing');
+      expect(routes).toContain('/api/v1/partner-links/open/{code}');
+      expect(routes.every(path => path.startsWith('/api/v1/partner-links/'))).toBe(true);
+      await app!.close(); app = undefined;
+    });
+
     it.each(locked.slice(0, 3))('answers 404 to visitors, members and admins: %s', async (_name, env) => {
       for (const roles of [[], ['ads_reviewer']]) {
         const status = await start(env, roles);
-        for (const path of ['/api/v1/partner-links/status', '/api/v1/partner-links', '/api/v1/placements']) {
+        const paths = ['/api/v1/partner-links', '/api/v1/placements', ...routes.map(path => path.replace(/\{\w+\}/g, id))];
+        for (const path of paths) {
           expect(await status(path)).toBe(404);
-          expect(await status(path, { headers: auth })).toBe(404);
-          expect(await status(path, { method: 'POST', headers: auth })).toBe(404);
+          for (const method of ['GET', 'POST', 'PUT']) expect(await status(path, { method, headers: auth })).toBe(404);
         }
         expect(await status('/api/v1/existing')).toBe(401);
         expect(await status('/api/v1/existing', { headers: auth })).toBe(200);
@@ -131,6 +147,14 @@ describe('PLAN-0217 local-only lock', () => {
         expect(readFileSync(join(root, folder, file), 'utf8')).not.toMatch(/partner_links?|local-only/i);
     expect(readFileSync(join(root, '.dockerignore'), 'utf8').split(/\r?\n/)).toContain('**/local-only');
     expect(readFileSync(join(root, 'Dockerfile'), 'utf8')).toContain('RUN node scripts/no-local-only.cjs');
+  });
+
+  it('starts no job, sends no email and moves no money', () => {
+    const folder = join(root, 'api/ads-api/src/local-only');
+    const files = readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.ts'));
+    expect(files.length).toBeGreaterThan(1);
+    for (const file of files) expect(readFileSync(join(folder, file), 'utf8'))
+      .not.toMatch(/setInterval|setTimeout|@Cron|onModuleInit|onApplicationBootstrap|sendEmail|brevo|wallet|escrow|modules\/billing\/(?!billing\.constants')|fetch\(/i);
   });
 
   it('the release image check finds hidden folders, compiled or not', () => {
