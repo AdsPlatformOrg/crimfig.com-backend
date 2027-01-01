@@ -6,7 +6,7 @@ import { WebhooksService } from '../../../api/billing-api/src/modules/webhooks/w
 test('unsupported money writes stop at service boundary without provider/DB/wallet effects',async()=>{
  const forbidden=new Proxy({},{get(){throw Error('Unexpected effect');}});
  await expect(new WithdrawalsService(forbidden as any,forbidden as any,forbidden as any,forbidden as any).requestWithdrawal({userId:'owner',bankAccountId:'bank',amountUsd:5})).rejects.toThrow('unavailable pending');
- await expect(new SubscriptionsService(forbidden as any,forbidden as any,forbidden as any).subscribe({userId:'owner',userEmail:'owner@example.test',appSlug:'chat',planId:'plan',interval:'monthly'})).rejects.toThrow('unavailable pending');
+ await expect(new SubscriptionsService(forbidden as any,forbidden as any).subscribe({userId:'owner',userEmail:'owner@example.test',appSlug:'chat',planId:'plan',interval:'monthly'})).rejects.toThrow('unavailable pending');
 });
 test.each(['transfer.success','transfer.failed','transfer.reversed'])('signed %s cannot mutate or acknowledge legacy funds',async event=>{
  const forbidden=new Proxy({},{get(){throw Error('Unexpected effect');}});const hooks=new WebhooksService(forbidden as any,{verifyWebhookSignature:()=>true}as any,forbidden as any);
@@ -25,7 +25,7 @@ describe('SubscriptionsService.cancelSubscription', () => {
         }),
       }),
     };
-    const svc = new SubscriptionsService(mockDb, {} as any, {} as any);
+    const svc = new SubscriptionsService(mockDb, {} as any);
     const res = await svc.cancelSubscription('u1', 'sub_1');
     expect(res).toEqual({ status: 'active', cancelAtPeriodEnd: true, subscription: updatedSub });
   });
@@ -48,7 +48,7 @@ describe('SubscriptionsService.cancelSubscription', () => {
         }),
       }),
     };
-    const svc = new SubscriptionsService(mockDb, {} as any, {} as any);
+    const svc = new SubscriptionsService(mockDb, {} as any);
     const res = await svc.cancelSubscription('u1', 'sub_ended');
     expect(res).toEqual({ status: 'cancelled', cancelAtPeriodEnd: true, subscription: endedSub });
   });
@@ -70,7 +70,7 @@ describe('SubscriptionsService.cancelSubscription', () => {
         }),
       }),
     };
-    const svc = new SubscriptionsService(mockDb, {} as any, {} as any);
+    const svc = new SubscriptionsService(mockDb, {} as any);
     await expect(svc.cancelSubscription('u1', 'sub_unknown')).rejects.toThrow('Subscription not found');
   });
 });
