@@ -55,7 +55,7 @@ export function diagnosticQuery(q: Record<string, string>) {
 @ApiTags("Platform Admin � Request Diagnostics")
 @ApiBearerAuth()
 @UseGuards(ThrottlerGuard, JwtAuthGuard, AuthStaffRoleGuard)
-@AuthRoles("super_admin")
+@AuthRoles("super_admin", "platform_admin")
 @Controller({ path: "admin/error-monitor/occurrences", version: "1" })
 export class ErrorDiagnosticsController {
   constructor(@Inject(DATABASE_TOKEN) private readonly db: any) {}

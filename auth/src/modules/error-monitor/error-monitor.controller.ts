@@ -156,7 +156,7 @@ class RequeueSourceDto {@IsUUID()requestId!:string;@IsString()@MinLength(10)@Max
 
 @ApiTags('Platform Admin — Error Monitor')
 @UseGuards(ThrottlerGuard, JwtAuthGuard, AuthStaffRoleGuard)
-@AuthRoles('super_admin')
+@AuthRoles('super_admin', 'platform_admin')
 @ApiBearerAuth()
 @Controller({ path: 'admin/error-monitor', version: '1' })
 export class ErrorMonitorAdminController {

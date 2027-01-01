@@ -68,7 +68,7 @@ export class AdminReportsController {
 
   @Get('contacts')
   @Header('Cache-Control', 'private, no-store')
-  @AdsRoles('ads_support','ads_admin','report_auditor')
+  @AdsRoles('super_admin','ads_support','ads_admin','report_auditor')
   async contacts(@Query('page') page?: string) {
     const offset = pageOffset(page);
     const result = await this.db.execute(sql`SELECT id,
@@ -93,7 +93,7 @@ export class AdminReportsController {
 
   @Get('access')
   @Header('Cache-Control', 'private, no-store')
-  @AdsRoles('report_auditor')
+  @AdsRoles('super_admin','report_auditor')
   async access(@Query('page') page?: string) {
     const offset = pageOffset(page);
     const result = await this.db.execute(sql`SELECT position::text,actor_id,actor_roles,action,outcome,scope,correlation_id,reason_code,created_at,previous_hash,entry_hash
@@ -103,7 +103,7 @@ export class AdminReportsController {
 
   @Get('access/integrity')
   @Header('Cache-Control', 'private, no-store')
-  @AdsRoles('report_auditor')
+  @AdsRoles('super_admin','report_auditor')
   async integrity() {
     const result = await this.db.execute(sql`WITH entries AS (SELECT *,lag(entry_hash) OVER (ORDER BY position) AS expected_previous
       FROM report_access_audit)

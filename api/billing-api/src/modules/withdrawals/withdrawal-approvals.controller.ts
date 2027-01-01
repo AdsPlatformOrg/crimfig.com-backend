@@ -45,6 +45,6 @@ export class WithdrawalApprovalsController {
   @Post(':reference/refuse')
   @ApiOperation({ summary: 'Refuse a waiting withdrawal and return its money' })
   async refuse(@Req() req: Request, @Param('reference') reference: string, @Body() dto: RefuseWithdrawalDto) {
-    return { status: 'success', data: await this.ledger.refuse(await this.reviewer(req), reference, dto.reason.trim()) };
+    return { status: 'success', data: await this.ledger.refuse(await this.grants.approver(req.user?.sub), reference, dto.reason.trim()) };
   }
 }

@@ -1,12 +1,12 @@
 import { type PlatformScope, readPlatformRoles } from '@crimfig/database/schema';
 
-/** Only platform administrators can set up an authenticator app: they need it to approve withdrawals. Everyone else confirms
- * with an emailed code. People who already use an authenticator can always sign in with it. */
+/** Someone who can manage admin access or approve withdrawals. Decides who may confirm computers. Never widen this to every Platform Admin. */
 export async function isPlatformAdministrator(db: unknown, userId: string): Promise<boolean> {
   for (const scope of ['auth', 'auth_finance'] as const) if ((await readPlatformRoles(db, userId, scope)).includes('super_admin')) return true;
   return false;
 }
-/** An administrator of any part of CrimFig. Decides only who is told about a change, never what is allowed. */
+/** A Platform Admin of any part of CrimFig. Only they can set up an authenticator app and confirm money actions with it, and the service
+ * that does the action checks its own role too. Everyone else confirms with an emailed code. An authenticator already set up always works at sign-in. */
 export async function isAdministratorAnywhere(db: unknown, userId: string): Promise<boolean> {
   for (const scope of ['auth', 'auth_finance', 'billing', 'ads'] as PlatformScope[]) if ((await readPlatformRoles(db, userId, scope)).includes('super_admin')) return true;
   return false;

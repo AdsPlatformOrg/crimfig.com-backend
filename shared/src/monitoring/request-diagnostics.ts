@@ -192,6 +192,16 @@ export function appendDiagnosticLog(value: unknown) {
   scope.logs.push(entry);
   scope.bytes += bytes;
 }
+/** People search by name, email or reference, so what they typed is never kept with an error. */
+function withoutSearchText(query: unknown) {
+  if (!query || typeof query !== "object") return query;
+  return Object.fromEntries(
+    Object.entries(query).map(([key, value]) => [
+      key,
+      /^(?:q|query|term|.*search.*)$/i.test(key) && value ? "[REDACTED]" : value,
+    ]),
+  );
+}
 export function captureDiagnostics(req: any, res: any, error?: unknown) {
   const scope = req.__monitorLogScope || scopes.getStore();
   const e = error as any;
@@ -237,7 +247,7 @@ export function captureDiagnostics(req: any, res: any, error?: unknown) {
       path: diagnosticText(req.route?.path || req.path || "unresolved"),
       headers: bounded(headers),
       params: bounded(req.params),
-      query: bounded(req.query),
+      query: bounded(withoutSearchText(req.query)),
       body:
         /multipart|octet-stream/i.test(bodyType) ||
         /\/(?:auth|login|password|otp|mfa|webhooks?)(?:\/|$)/i.test(

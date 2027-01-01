@@ -1,7 +1,9 @@
 jest.mock('../../src/config/config', () => ({ config: { ENCRYPTION: { KEY: 'ab'.repeat(32) }, JWT: { ACCESS_SECRET: 'plan0187-test-secret' }, EMAIL: {}, APP: {} } }));
 // The real library, loaded by Node because Jest cannot parse its ESM dependency.
 jest.mock('otplib', () => jest.requireActual('node:module').Module._load(require.resolve('otplib'), module, false));
-jest.mock('../../src/modules/mfa/mfa.policy', () => { const actual = jest.requireActual('../../src/modules/mfa/mfa.policy'); return { ...actual, isPlatformAdministrator: async (_db: unknown, id: string) => !id.startsWith('00000000') }; });
+/** Most tests here only need a simple answer. The password warning test reads the saved access instead. */
+const mockRealAdmins = { on: false };
+jest.mock('../../src/modules/mfa/mfa.policy', () => { const actual = jest.requireActual('../../src/modules/mfa/mfa.policy'); return { ...actual, isPlatformAdministrator: async (_db: unknown, id: string) => !id.startsWith('00000000'), isAdministratorAnywhere: async (db: unknown, id: string) => mockRealAdmins.on ? actual.isAdministratorAnywhere(db, id) : !id.startsWith('00000000') }; });
 import { ValidationPipe } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
@@ -150,7 +152,7 @@ run('PLAN-0187 two-step sign-in on real PostgreSQL', () => {
     const reset = (sub: string) => AuthService.prototype.resetPassword.call({ db, verifyEmailToken: () => ({ sub }), logger: { audit: () => {} } } as any, { token: 't', newPassword: 'New-password-10' } as any);
     const warnings = async (who: string) => sql("SELECT kind,user_id,detail FROM security_email_outbox WHERE kind='admin_password_changed' AND event_key LIKE $1", [`admin-password-changed:${who}:%`]);
     const owner = await user(), admin = await user(true);
-    await reset(owner); await reset(admin);
+    mockRealAdmins.on = true; try { await reset(owner); await reset(admin); } finally { mockRealAdmins.on = false; }
     expect(await emails(owner)).toEqual(['password_changed']); expect(await emails(admin)).toEqual(['password_changed']);
     expect(await warnings(owner)).toEqual([]); expect(await warnings(admin)).toEqual([{ kind: 'admin_password_changed', user_id: null, detail: {} }]);
   });
