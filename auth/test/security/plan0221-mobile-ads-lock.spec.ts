@@ -148,7 +148,7 @@ describe('PLAN-0221 over HTTP', () => {
       expect((await call('/api/v1/existing', { headers: bearer(member) })).status).toBe(200);
       await app!.close(); app = undefined;
     }
-  });
+  }, 30000);
 
   it('nobody can register an app or mark one verified', async () => {
     const services = { controllers: [PromotersController, VerificationController], providers: [

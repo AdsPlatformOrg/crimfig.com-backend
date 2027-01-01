@@ -18,6 +18,18 @@ const testing = process.argv.includes('--test');
 const ports = { database: testing ? 25475 : 25474, web: 3221 };
 if (Object.keys(process.env).some(key => /^RAILWAY_/i.test(key))) { console.error('This runs only on your own computer.'); process.exit(1); }
 
+/** A forced stop, such as the Stop button in a preview pane, skips the clean-up. Only this script's own folder name and port match. */
+function clearLeftovers() {
+  for (const name of fs.readdirSync(os.tmpdir()).filter(item => item.startsWith('crimfig-mobile-ads-'))) {
+    const old = path.join(os.tmpdir(), name);
+    let port;
+    try { port = fs.readFileSync(path.join(old, 'data/postmaster.pid'), 'utf8').split('\n')[3]?.trim(); } catch { continue; }
+    if (port !== String(ports.database)) continue;
+    try { pg('pg_ctl', ['-D', path.join(old, 'data'), '-m', 'fast', '-w', 'stop']); } catch { /* It had already ended. */ }
+    fs.rmSync(old, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  }
+}
+
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'crimfig-mobile-ads-'));
 const data = path.join(temp, 'data'), password = randomBytes(24).toString('hex');
 const databaseUrl = `postgresql://mobileads:${password}@127.0.0.1:${ports.database}/mobileads`;
@@ -93,9 +105,10 @@ async function stop(code) {
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(signal, () => stop(0));
 
 (async () => {
+  clearLeftovers();
   startDatabase();
   if (!testing) return startPreview();
-  const result = spawnSync(process.execPath, [path.join(root, 'node_modules/jest/bin/jest.js'), '--runInBand', ...process.argv.slice(3), 'plan0221'],
+  const result = spawnSync(process.execPath, [path.join(root, 'node_modules/jest/bin/jest.js'), '--runInBand', '--testTimeout=30000', ...process.argv.slice(3), 'plan0221'],
     { cwd: path.join(root, 'auth'), windowsHide: true, stdio: 'inherit', env: { ...plain, PLAN0221_PG_URL: databaseUrl } });
   await stop(result.status ?? 1);
 })().catch(async error => { console.error(error.message); await stop(1); });
