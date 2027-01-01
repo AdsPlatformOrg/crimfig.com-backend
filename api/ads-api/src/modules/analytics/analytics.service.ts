@@ -307,7 +307,8 @@ export class AnalyticsService {
         clicks: validClicks,
         ctr: validImpressions > 0 ? parseFloat(((validClicks / validImpressions) * 100).toFixed(2)) : 0,
         acquisitions: Number(acquisitionsRow?.count ?? 0),
-        acquisitionsSupported: true,
+        // Conversion tracking is paused (PLAN-0152), so a 0 here would not be a real result.
+        acquisitionsSupported: false,
       },
       adNetwork: {
         websitesCount: websites.length,
