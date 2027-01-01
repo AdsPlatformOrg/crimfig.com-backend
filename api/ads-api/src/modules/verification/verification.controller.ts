@@ -32,13 +32,4 @@ export class VerificationController {
     const result = await this.verificationService.verifyWebsite(promoterId, websiteId, 'html_meta');
     return { status: 'success', data: result };
   }
-
-  @Post('app/:appId')
-  @ApiOperation({ summary: 'Trigger verification for a mobile app' })
-  async verifyApp(@Param('appId') appId: string, @Req() req: any) {
-    const userId = req.user.sub;
-    const promoter = await this.promotersService.getOrCreatePromoter(userId, 'MOBILE_APP');
-    const result = await this.verificationService.verifyMobileApp(promoter.id, appId);
-    return { status: 'success', data: result };
-  }
 }

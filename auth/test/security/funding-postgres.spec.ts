@@ -1881,7 +1881,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       expect(validate).not.toHaveBeenCalled();
       await new Promise(resolve => setTimeout(resolve, 350));
       const failedWrite = jest.spyOn(delivery, 'logInteraction').mockRejectedValueOnce(new Error('injected write failure'));
-      expect(await delivery.handleClick(token,undefined,'Mozilla/5.0 Chrome/130')).toMatch(/^https:\/\/example.test\?cf_click=/);
+      expect(await delivery.handleClick(token,undefined,'Mozilla/5.0 Chrome/130')).toBe('https://example.test');
       failedWrite.mockRestore();
       const [pendingRecovery] = await db.select().from(schema.adsClicks);
       expect(pendingRecovery).toMatchObject({ interactionId: null, recordingReason: 'RECORDING_UNCONFIRMED' });
@@ -1900,7 +1900,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       const restarted = new DeliveryService(db,tokens,new AuctionEngineService(),new FraudRulesService(),undefined,new EvidenceService(db, {} as any));
       await restarted.handleClick(token,undefined,'Mozilla/5.0 Chrome/131');
       expect(validate).toHaveBeenCalledTimes(1);
-      await expect(delivery.handleClick(token,'192.0.2.11','Mozilla/5.0 Chrome/130')).resolves.toContain('cf_click=');
+      await expect(delivery.handleClick(token,'192.0.2.11','Mozilla/5.0 Chrome/130')).resolves.toBe('https://example.test');
       expect(validate).toHaveBeenCalledTimes(1);
       const pending=(await pool.query("select interaction_id, recording_reason from ads_clicks where recording_reason is not null")).rows;
       expect(pending).toEqual([{interaction_id:null,recording_reason:'IP_BINDING_MISMATCH'}]);

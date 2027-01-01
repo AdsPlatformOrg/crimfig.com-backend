@@ -9,7 +9,7 @@ Prior historical entries up to 2026-11-03 are archived in `backend/SERIAL_LOGS_A
 - Checkouts last 30 minutes; a late payment is credited once and never gains. Limits: $1,000 a deposit, $2,000 in 24 hours.
 - Withdrawals are worked out by replaying the wallet's own rows (`wallet-sources.ts`), used by Billing and by the payout gateway: deposits wait 7 days, earnings are paid first, and an unspent deposit is paid at the lower of its own rate and today's.
 - Unspent international card deposits go back to the same card after an administrator approves. A dispute stops the account's withdrawals until an administrator lifts it.
-- Migration 0083, authority schema 005 and read access for the gateway logins must be in place first: `node scripts/approval-computers-setup.cjs <environment>` checks them and `--apply` adds them. The gateway does not start without them. `MONIERATE_API_KEY` is needed on BILLING-API.
+- Migration 0083, authority schema 005 and read access for the gateway logins must be in place first: `node scripts/approval-computers-setup.cjs <environment>` checks them and `--apply` adds them. The gateway does not start without them. `MONIERATE_API_KEY` is needed on production BILLING-API. Staging has no key (JED, 2027-01-01) and prices test money from the free official rate; no other environment does.
 - Old requests without the new pricing are asked to confirm again.
 
 ## 2026-12-31 - PLAN-0220 Any Platform Admin can register a computer
