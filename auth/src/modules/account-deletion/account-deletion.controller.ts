@@ -24,6 +24,7 @@ class DecideDto {
   @IsIn(['approve', 'refuse']) decision!: 'approve' | 'refuse';
   @IsOptional() @IsString() @MaxLength(500) reason?: string;
 }
+class ReasonDto { @IsString() @Length(3, 500) reason!: string }
 class CodeDto { @IsString() @Length(6, 6) code!: string }
 class ListDto { @IsOptional() @IsIn(['open', 'finished']) group?: 'open' | 'finished' }
 
@@ -61,4 +62,8 @@ export class AccountDeletionAdminController {
   async decide(@Req() req: any, @Param('id', new ParseUUIDPipe()) id: string, @Body() body: DecideDto) { return ok(await this.deletions.decide(req.user.sub, id, body.decision, body.reason)); }
   @Post(':id/confirm') @HttpCode(200) @Header('Cache-Control', 'no-store') @Throttle(FEW)
   async confirm(@Req() req: any, @Param('id', new ParseUUIDPipe()) id: string, @Body() body: CodeDto) { return ok(await this.deletions.confirm(req.user.sub, id, body.code)); }
+  @Post(':id/steps/:step') @HttpCode(200) @Header('Cache-Control', 'no-store')
+  async step(@Req() req: any, @Param('id', new ParseUUIDPipe()) id: string, @Param('step') step: string) { return ok(await this.deletions.step(req.user.sub, id, step)); }
+  @Post(':id/record') @HttpCode(200) @Header('Cache-Control', 'no-store') @Throttle(FEW)
+  async record(@Req() req: any, @Param('id', new ParseUUIDPipe()) id: string, @Body() body: ReasonDto) { return ok(await this.deletions.record(req.user.sub, id, body.reason)); }
 }

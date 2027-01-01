@@ -5,6 +5,8 @@ export const DELETION_POLICY = {
   /** Inside our published 30 days. Counted from the day the request arrived. */
   dueMs: 28 * DAY_MS,
   remindMs: 7 * DAY_MS,
+  /** How long payment records and the locked record stay after closing. */
+  keepYears: 6,
   /** Staff may enter a request that arrived earlier by email. */
   oldestReceivedMs: 60 * DAY_MS,
   ownerLinkLifetime: '7d',
