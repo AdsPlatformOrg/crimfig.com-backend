@@ -9,7 +9,7 @@ import { EmailService } from './email.service';
 @ApiTags('Platform Admin')
 @ApiBearerAuth()
 @UseGuards(ThrottlerGuard, JwtAuthGuard, AuthStaffRoleGuard)
-@AuthRoles('super_admin')
+@AuthRoles('super_admin', 'platform_admin')
 @Controller({ path: 'admin/email-templates', version: '1' })
 export class EmailTemplatesController {
   constructor(private readonly emailService: EmailService) {}

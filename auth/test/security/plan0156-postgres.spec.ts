@@ -106,6 +106,18 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
         "utf8",
       ),
     );
+    await pool.query(
+      readFileSync(
+        resolve(
+          __dirname,
+          "../../../database/migrations/0086_one_step_platform_admin.sql",
+        ),
+        "utf8",
+      ),
+    );
+    await pool.query(
+      "CREATE TABLE auth_financial_identities(user_id uuid PRIMARY KEY REFERENCES users(id),person_id text NOT NULL,active boolean NOT NULL DEFAULT true,recovery_cleared_at timestamptz)",
+    );
     // Only the email table from the withdrawal migration is needed here.
     await pool.query(
       readFileSync(

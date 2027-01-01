@@ -8,6 +8,8 @@ import { readPlatformRoles } from "@crimfig/database/schema";
 export const AUTH_ROLES_KEY = "auth:roles";
 export const AUTH_STAFF_ROLES = [
   "super_admin",
+  // PLAN-0224: the everyday Accounts pages. Gives no power over other people's access.
+  "platform_admin",
   "auth_admin",
   "security_admin",
   "compliance_officer",
