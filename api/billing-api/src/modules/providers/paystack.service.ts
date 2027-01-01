@@ -167,6 +167,8 @@ export class PaystackService {
     amountKobo: number;
     authorizationCode: string;
     reference: string;
+    /** Where the customer returns after a bank check. Without it, Paystack uses the address on its dashboard. */
+    callbackUrl?: string;
     metadata?: Record<string, any>;
   }): Promise<PaystackVerifyResponse['data'] & { paused?: boolean; authorization_url?: string }> {
     this.paymentDomain();
@@ -186,6 +188,7 @@ export class PaystackService {
           currency: 'NGN',
           reference: params.reference,
           authorization_code: params.authorizationCode,
+          callback_url: params.callbackUrl,
           metadata: params.metadata,
         }),
       });
