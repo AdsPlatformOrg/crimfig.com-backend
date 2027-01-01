@@ -1,16 +1,18 @@
 import { ConflictException, HttpException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import * as schema from '@crimfig/database/schema';
 import { billingExchangeRates as rates, billingRateChecks as checks, queueSecurityEmail } from '@crimfig/database/schema';
 import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DATABASE_TOKEN } from '../database/database.module';
 import { ExchangeRateService } from './exchange-rate.service';
-import { buyMicros, CrimfigRate, crimfigRate, providerRate, RATE_CHECK_MS, RATE_LIFETIME_MS, RATE_MANUAL_MS, RATE_RETRY_MS, rateMicros, rateProblem, rateText, sellMicros, withdrawalRate } from './crimfig-rate';
+import { buyMicros, CrimfigRate, crimfigRate, providerRate, RATE_CHECK_MS, RATE_MANUAL_MS, RATE_MAX_AGE_MS, RATE_RETRY_MS, rateMicros, rateProblem, rateText, sellMicros, withdrawalRate } from './crimfig-rate';
 
 type Db = Pick<NodePgDatabase<typeof schema>, 'select'>;
 const PROVIDER_URL = 'https://api.monierate.com/core/rates/latest.json?base=USD&quote=NGN&market=parallel';
 const ofProvider = eq(rates.source, 'monierate');
 /** Staging has no key, to save money (JED, 2027-01-01). Test money there is priced from the free official rate. Everywhere else no key means no new rate. */
+const onStaging = () => process.env.RAILWAY_ENVIRONMENT_NAME === 'staging';
 const standIn = (official: bigint) => ({ status: 'success', standIn: 'staging', data: { base: 'USD', market: 'parallel', rates: Number(rateText(official)), timestamp: Date.now() } });
 
 /**
@@ -51,13 +53,15 @@ export class CrimfigRateService {
   async refresh(maxAgeMs: number): Promise<boolean> { return await this.ask(maxAgeMs, Math.min(maxAgeMs, RATE_RETRY_MS)) === 'saved'; }
   private async ask(maxAgeMs: number, retryMs: number, requestedBy: string | null = null): Promise<'saved' | 'refused' | 'not_due' | 'off'> {
     const key = process.env.MONIERATE_API_KEY;
-    const free = !key && process.env.RAILWAY_ENVIRONMENT_NAME === 'staging';
+    const free = !key && onStaging();
     if (!free && !/^[\x21-\x7e]{8,300}$/.test(key ?? '')) return 'off';
     const [last] = await this.db.select().from(checks).where(eq(checks.source, 'monierate'));
     const due = (check: { attemptedAt: Date; outcome: string }) => Date.now() - check.attemptedAt.getTime() >= (['saved', 'refused'].includes(check.outcome) ? maxAgeMs : retryMs);
     if (last && !due(last)) return 'not_due';
     // Without the official rate the answer could not be checked, so it is not paid for.
-    const official = rateMicros((await this.official.getUsdToNgnRate()).rate);
+    let official: bigint;
+    // Nothing was asked for yet, so this can repeat every few minutes. One notice covers each 2 hours.
+    try { official = rateMicros((await this.official.getUsdToNgnRate()).rate); } catch (error) { await this.reportFailure('official_rate_missing', error, String(Math.floor(Date.now() / RATE_RETRY_MS))); throw error; }
     const claimed = await this.db.insert(checks).values({ source: 'monierate', attemptedAt: sql`clock_timestamp()` as any, outcome: 'started' })
       .onConflictDoUpdate({ target: checks.source, set: { attemptedAt: sql`clock_timestamp()`, outcome: 'started' },
         setWhere: sql`${checks.attemptedAt} <= clock_timestamp() - (case when ${checks.outcome} in ('saved', 'refused') then ${maxAgeMs}::bigint else ${retryMs}::bigint end) * interval '1 millisecond'` })
@@ -72,12 +76,22 @@ export class CrimfigRateService {
           officialRate: rateText(official), providerUpdatedAt: new Date(quote.updatedAt), refusedReason: problem, requestedBy, rawMainResponse: raw, fetchedAt: new Date() });
         await tx.update(checks).set({ outcome: problem ? 'refused' : 'saved' }).where(eq(checks.source, 'monierate'));
       });
-      if (problem) this.logger.error(`CrimFig rate refused: ${problem}`);
+      if (problem) { this.logger.error(`CrimFig rate refused: ${problem}`); await this.reportFailure(problem, new Error(`The new rate was refused: ${problem}`)); }
       return problem ? 'refused' : 'saved';
     } catch (error) {
       await this.db.update(checks).set({ outcome: 'failed' }).where(eq(checks.source, 'monierate')).catch(() => undefined);
+      await this.reportFailure('check_failed', error);
       throw error;
     }
+  }
+  /** Tells administrators about every failed check, with the time and the stack trace (JED, 2027-01-01). Staging stays silent, and the key is never included. */
+  private async reportFailure(reason: string, error: unknown, once: string = randomUUID()) {
+    if (onStaging()) return;
+    const key = process.env.MONIERATE_API_KEY, text = (e: unknown) => e instanceof Error ? e.stack ?? e.message : String(e);
+    const cause = error instanceof Error ? error.cause : undefined, full = cause === undefined ? text(error) : `${text(error)}\nCause: ${text(cause)}`;
+    const stack = (key ? full.split(key).join('[hidden]') : full).slice(0, 4000);
+    try { await queueSecurityEmail(this.db, { key: `rate-check-failed:${reason}:${once}`, kind: 'rate_check_failed', userId: null, detail: { reason, failedAt: new Date().toISOString(), stack } }); }
+    catch { this.logger.error('A failed rate check could not be reported to administrators'); }
   }
   private async fromProvider(key: string) {
     const response = await fetch(PROVIDER_URL, { redirect: 'error', signal: AbortSignal.timeout(5000), headers: { api_key: key, Accept: 'application/json' } });
@@ -93,12 +107,12 @@ export class CrimfigRateService {
   private async problem(): Promise<string | null> {
     const newest = await this.newest(this.db), last = await this.payment();
     if (newest?.refusedReason) return newest.refusedReason;
-    return !last ? 'no_rate' : Date.now() - last.providerUpdatedAt.getTime() >= RATE_LIFETIME_MS ? 'rate_too_old' : null;
+    return !last ? 'no_rate' : Date.now() - last.providerUpdatedAt.getTime() >= RATE_MAX_AGE_MS ? 'last_rate_too_old' : null;
   }
-  /** The worker calls this, so administrators hear about a problem even when nobody visits. */
+  /** The worker calls this, so administrators hear once a day when there is no usable rate at all. Every failed check has its own notice. */
   async alertProblem(): Promise<string | null> {
     const reason = await this.problem();
-    if (reason) await queueSecurityEmail(this.db, { key: `rate-problem:${reason}:${new Date().toISOString().slice(0, 10)}`, kind: 'rate_problem', userId: null, detail: { reason } });
+    if (!onStaging() && (reason === 'no_rate' || reason === 'last_rate_too_old')) await queueSecurityEmail(this.db, { key: `rate-problem:${reason}:${new Date().toISOString().slice(0, 10)}`, kind: 'rate_problem', userId: null, detail: { reason } });
     return reason;
   }
 

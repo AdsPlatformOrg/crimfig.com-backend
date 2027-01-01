@@ -9,8 +9,11 @@ import { CrimfigRateService } from '../../../api/billing-api/src/modules/exchang
 import { AdminExchangeRateController } from '../../../api/billing-api/src/modules/exchange-rate/admin-exchange-rate.controller';
 import { ExchangeRateService } from '../../../api/billing-api/src/modules/exchange-rate/exchange-rate.service';
 import { WalletService } from '../../../api/billing-api/src/modules/wallet/wallet.service';
+import { EmailService } from '../../src/modules/email/email.service';
+import { AdminSecurityService } from '../../../api/billing-api/src/modules/withdrawals/admin-security.service';
 import { providerRow } from './crimfig-rate.fixture';
 
+jest.mock('../../src/config/config', () => ({ config: { NODE_ENV: 'production', APP: {}, EMAIL: {}, JWT: {} } }));
 const run = process.env.PLAN0009_PG_URL ? describe : describe.skip;
 run('PLAN-0200 rates, limits and late payments on real PostgreSQL', () => {
   const model = 'plan0200_model', KEY = 'fixture-provider-key', owner = randomUUID(), admin = randomUUID();
@@ -83,16 +86,32 @@ run('PLAN-0200 rates, limits and late payments on real PostgreSQL', () => {
     for (const bad of [async () => { throw new Error(KEY); }, async () => new Response('', { status: 500 }), async () => new Response('x'), async () => Response.json({ status: 'success', data: {} })]) { fetcher.mockImplementation(bad as any); await copy().refresh(2 * HOUR).catch(() => undefined); await later(121); }
     expect(fetcher).toHaveBeenCalledTimes(5); expect(await saved()).toHaveLength(1); expect((await rates.currentOrNull())!.buy).toBeCloseTo(BUY(1480), 6); expect(logs.join()).not.toContain(KEY);
   });
-  test.each([['sudden_change', 1580], ['below_official_rate', 1399], ['too_far_above_official_rate', 1611]])('%s stops nothing: the last good rate stays in use and administrators hear once a day', async (reason, mid) => {
+  test.each([['sudden_change', 1580], ['below_official_rate', 1399], ['too_far_above_official_rate', 1611]])('%s stops nothing: the last good rate stays in use and administrators hear about that check', async (reason, mid) => {
     await rate(reason === 'too_far_above_official_rate' ? 1600 : reason === 'below_official_rate' ? 1410 : 1480); const before = (await rates.payment())!.buy; fetcher.mockImplementation(async () => answer(mid)); expect(await rates.refresh(0)).toBe(false);
     expect((await saved()).at(-1)).toEqual({ mid, refused_reason: reason }); expect((await rates.current()).buy).toBe(before);
-    expect((await rates.payment())!.buy).toBe(before); await Promise.all([rates.alertProblem(), copy().alertProblem()]); expect(await q("SELECT kind,user_id,detail FROM security_email_outbox")).toEqual([{ kind: 'rate_problem', user_id: null, detail: { reason } }]);
+    expect((await rates.payment())!.buy).toBe(before); await Promise.all([rates.alertProblem(), copy().alertProblem()]); expect(await q("SELECT kind,user_id,detail FROM security_email_outbox")).toEqual([{ kind: 'rate_check_failed', user_id: null, detail: { reason, failedAt: expect.stringMatching(/^\d{4}-.*Z$/), stack: expect.stringContaining(`refused: ${reason}`) } }]);
     const checkout = await fund(10); expect(checkout.rate).toBeCloseTo(before, 6); expect(checkout.checkoutReady).toBe(true);
     const view = await wallet.getBalance(owner); expect(view).toMatchObject({ withdrawalsPaused: false, ngnEquivalent: { exchangeRate: expect.any(Number) } }); expect(view.buyRate).toBeCloseTo(before, 6); expect(view.usd).toBeDefined();
   });
   test('payments go on at the last good rate however old it is; without any rate ever, they do not start', async () => {
     fetcher.mockImplementation(async () => new Response(null, { status: 500 })); await expect(fund(10)).rejects.toMatchObject({ status: 503 }); expect(checkouts).not.toHaveBeenCalled(); expect((await wallet.getBalance(owner)).buyRate).toBeNull();
-    const old = Date.now() - 9 * 24 * HOUR; await rate(1450, { ...providerRow(1450, old), fetchedAt: new Date(old) }); expect((await fund(10)).amountNgn).toBeCloseTo(BUY(1450) * 10, 2); expect(await rates.alertProblem()).toBe('rate_too_old'); expect((await rates.current()).buy).toBeCloseTo(BUY(1450), 6);
+    const old = Date.now() - 9 * 24 * HOUR; await rate(1450, { ...providerRow(1450, old), fetchedAt: new Date(old) }); expect((await fund(10)).amountNgn).toBeCloseTo(BUY(1450) * 10, 2); expect(await rates.alertProblem()).toBe('last_rate_too_old'); expect((await rates.current()).buy).toBeCloseTo(BUY(1450), 6);
+  });
+  test('every failed check on live is reported with its time and stack trace, never the key', async () => {
+    const failures = () => q("SELECT detail FROM security_email_outbox WHERE kind='rate_check_failed' ORDER BY created_at"); await rate(1480);
+    for (let i = 1; i <= 2; i++) { fetcher.mockImplementation(async () => { throw new Error(`no route ${KEY}`, { cause: new Error(`socket ${KEY}`) }); }); await later(121); await expect(rates.refresh(0)).rejects.toThrow(); expect(await failures()).toHaveLength(i); }
+    const [{ detail }] = await failures(); expect(detail).toMatchObject({ reason: 'check_failed', failedAt: expect.stringMatching(/Z$/) }); expect(detail.stack).toMatch(/no route \[hidden\][\s\S]*\n\s+at [\s\S]*Cause: Error: socket \[hidden\]/); expect(JSON.stringify(detail)).not.toContain(KEY);
+    const mail = (EmailService.prototype as any).buildSecurityNotice('rate_check_failed', { ...detail, stack: `<b>${detail.stack}` }, new Date()); expect(mail.subject).toContain('A CrimFig rate check failed'); expect(mail.textContent).toMatch(/Failed at: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} UTC[\s\S]*Stack trace:\n/); expect(mail.htmlContent).toContain('&lt;b&gt;Error: no route [hidden]');
+    expect((AdminSecurityService.prototype as any).plain({ ...detail, secret: 'x', reference: 'r1', held: 1 })).toEqual({ ...detail, reference: 'r1', held: 1 });
+    await expect(rates.checkNow(admin)).rejects.toMatchObject({ status: 429 }); expect(await failures()).toHaveLength(2); await later(2); await expect(rates.checkNow(admin)).rejects.toMatchObject({ status: 503 }); expect(await failures()).toHaveLength(3);
+    await q("DELETE FROM billing_exchange_rates WHERE source='exchangerate_api'"); await later(361); await expect(rates.refresh(0)).rejects.toThrow(); await expect(copy().refresh(0)).rejects.toThrow(); expect((await failures()).filter(f => f.detail.reason === 'official_rate_missing')).toHaveLength(1);
+    await rates.alertProblem(); expect(await q("SELECT 1 FROM security_email_outbox WHERE kind='rate_problem'")).toHaveLength(0);
+  });
+  test('staging sends no rate notices at all', async () => {
+    process.env.RAILWAY_ENVIRONMENT_NAME = 'staging';
+    try { await rates.alertProblem(); fetcher.mockImplementation(async () => { throw new Error('down'); }); await expect(rates.refresh(0)).rejects.toThrow(); fetcher.mockImplementation(async () => answer(1000)); await later(361); await rates.refresh(0); await rates.alertProblem();
+      expect((await saved()).at(-1)!.refused_reason).toBe('below_official_rate'); await q('DELETE FROM billing_exchange_rates'); fetcher.mockImplementation(async () => new Response(null, { status: 503 })); await later(361); await expect(rates.refresh(0)).rejects.toThrow(); expect(await q('SELECT 1 FROM security_email_outbox')).toHaveLength(0);
+    } finally { delete process.env.RAILWAY_ENVIRONMENT_NAME; }
   });
   test('an administrator can accept a sudden change once, and nothing else', async () => {
     await rate(1480); fetcher.mockImplementation(async () => answer(1580)); await rates.refresh(0); const { waiting } = await rates.adminStatus(); expect(waiting).toMatchObject({ buyRate: 1603.7, sellRate: 1556.3 });

@@ -20,7 +20,7 @@ export const adminSecurityReads = pgTable('admin_security_reads', {
 });
 export type SecurityEmailKind = 'password_changed' | 'admin_password_changed' | 'admin_access_given' | 'admin_access_removed' | 'two_step_on' | 'two_step_off' | 'two_step_reset' | 'admin_two_step_on' | 'admin_two_step_off' | 'admin_two_step_reset'
   | 'bank_added' | 'bank_removed' | 'withdrawal_received' | 'withdrawal_sent' | 'withdrawal_paid' | 'withdrawal_refused' | 'withdrawal_returned' | 'withdrawal_confirm_again'
-  | 'rate_problem' | 'dispute_opened' | 'dispute_closed' | 'withdrawals_held' | 'withdrawals_released' | 'card_return_received' | 'card_return_needed' | 'card_return_sent' | 'card_return_failed' | 'card_return_refused'
+  | 'rate_problem' | 'rate_check_failed' | 'dispute_opened' | 'dispute_closed' | 'withdrawals_held' | 'withdrawals_released' | 'card_return_received' | 'card_return_needed' | 'card_return_sent' | 'card_return_failed' | 'card_return_refused'
   | 'computer_waiting' | 'computer_refused' | 'computer_expired' | 'computer_failed'
   | 'approval_needed' | 'approval_reminder' | 'withdrawal_checks_stopped'
   | 'review_requested' | 'campaign_approved' | 'campaign_rejected' | 'new_ads_reviewed' | 'website_approved' | 'website_rejected' | 'website_proof_lost'

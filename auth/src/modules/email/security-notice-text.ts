@@ -7,11 +7,11 @@ const NOT_YOU = 'If this was not you, change your password and contact support r
 const usd = (cents: unknown) => `$${(Number(cents) / 100).toFixed(2)}`;
 const CHECK_ADMINS = 'If you did not expect this, check the administrator list right away.';
 const areas: Record<string, string> = { ads: 'Ads', auth: 'Accounts', billing: 'Billing', auth_finance: 'Withdrawal approvals' };
-const ratePauses: Record<string, string> = { no_rate: 'No rate has been saved yet.', rate_too_old: 'The last rate is more than 24 hours old.', sudden_change: 'The rate moved more than 5% at once. An administrator can accept it on the Security page in Billing.',
+const ratePauses: Record<string, string> = { no_rate: 'No rate has been saved yet.', rate_too_old: 'The new rate was already more than 24 hours old.', last_rate_too_old: 'The last good rate is more than 5 days old.', check_failed: 'No usable answer came back.', official_rate_missing: 'The official rate used for comparison is missing.', sudden_change: 'The rate moved more than 5% at once. An administrator can accept it on the Security page in Billing.',
   below_official_rate: 'The rate is below the official rate.', too_far_above_official_rate: 'The rate is more than 15% above the official rate.', buy_not_above_sell: 'The buy rate is not above the sell rate.' };
 const wait = 'Withdrawals wait 48 hours after this change.';
 /** Account owners never see why staff made a decision. Admin emails never name the account owner. */
-export function securityNoticeText(kind: NoticeKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string; link?: { label: string; path: string } } {
+export function securityNoticeText(kind: NoticeKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string; code?: string; link?: { label: string; path: string } } {
   const amount = usd(detail.amountUsdCents), bank = `${detail.bankName}, account ending ${detail.bankEnding}`;
   const reason = detail.reason ? ` Reason: ${String(detail.reason).replace(/[.\s]*$/, '')}.` : '';
   const campaign = `/campaigns/${detail.campaignId}`, website = `/publisher/websites/${detail.websiteId}`;
@@ -40,6 +40,7 @@ export function securityNoticeText(kind: NoticeKind, detail: Record<string, unkn
     case 'withdrawal_returned': return { subject: 'Your withdrawal was returned', body: `The withdrawal could not be completed, so ${amount} is back in your CrimFig wallet. Check your bank account details before you try again.` };
     case 'withdrawal_confirm_again': return { subject: 'Confirm your withdrawal again', body: `The CrimFig rate or the amount you will receive changed since you asked to withdraw ${amount}. Open Billing to confirm the new amount or cancel the request.` };
     case 'rate_problem': return { subject: 'Check the CrimFig rate', body: `The newest exchange rate is not in use. ${ratePauses[String(detail.reason)] ?? 'Check the rate source.'} Payments and withdrawals continue at the last good CrimFig rate, so check this soon.` };
+    case 'rate_check_failed': return { subject: 'A CrimFig rate check failed', body: `${ratePauses[String(detail.reason)] ?? 'The newest rate could not be used.'} Failed at: ${String(detail.failedAt).replace('T', ' ').replace('Z', ' UTC')}. The last good rate stays in use.`, code: String(detail.stack ?? '') };
     case 'dispute_opened': return { subject: 'A card payment was disputed', body: `Paystack reported a dispute on payment ${detail.reference}. ${detail.held ? 'Withdrawals for that account are stopped. Check the dispute, then decide on the Security page in Billing.' : 'It does not match a CrimFig account, so nothing was stopped. Check it in Paystack.'}` };
     case 'dispute_closed': return { subject: 'A payment dispute was closed', body: `Paystack closed the dispute on payment ${detail.reference}. Result: ${detail.resolution}. Withdrawals for that account stay stopped until an administrator allows them again.` };
     case 'withdrawals_held': return { subject: 'Your withdrawals are paused', body: 'A payment to your CrimFig wallet was disputed with the bank, so withdrawals are paused while we check it. Contact support if you have questions.' };

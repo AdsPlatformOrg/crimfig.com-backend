@@ -10,6 +10,8 @@ export const RATE_RETRY_MS = 2 * 60 * 60_000;
 export const RATE_MANUAL_MS = 60_000;
 /** Judged by the provider's own time, so an old answer is never saved as a new rate. */
 export const RATE_LIFETIME_MS = 24 * 60 * 60_000;
+/** A saved good rate older than this is too old (JED, 2027-01-01). */
+export const RATE_MAX_AGE_MS = 5 * 24 * 60 * 60_000;
 export const RATE_MAX_ABOVE_OFFICIAL_BPS = 1_500;
 export const RATE_MAX_CHANGE_BPS = 500;
 
