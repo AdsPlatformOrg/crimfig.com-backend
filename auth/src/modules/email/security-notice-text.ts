@@ -1,7 +1,7 @@
 import type { SecurityEmailKind } from '@crimfig/database/schema';
 
-/** The confirmation email has its own layout and link, so it is not a notice. */
-export type NoticeKind = Exclude<SecurityEmailKind, 'confirm_email'>;
+/** These two make their own link, so they are not plain notices. */
+export type NoticeKind = Exclude<SecurityEmailKind, 'confirm_email' | 'deletion_confirm'>;
 
 const NOT_YOU = 'If this was not you, change your password and contact support right away.';
 const usd = (cents: unknown) => `$${(Number(cents) / 100).toFixed(2)}`;
@@ -9,7 +9,7 @@ const CHECK_ADMINS = 'If you did not expect this, check the administrator list r
 const areas: Record<string, string> = { ads: 'Ads', auth: 'Accounts', billing: 'Billing', auth_finance: 'Withdrawal approvals' };
 const wait = 'Withdrawals wait 48 hours after this change.';
 /** Account owners never see why staff made a decision. Admin emails never name the account owner. */
-export function securityNoticeText(kind: NoticeKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string; link?: { label: string; path: string } } {
+export function securityNoticeText(kind: NoticeKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string; link?: { label: string; path: string; site?: 'auth' } } {
   const amount = usd(detail.amountUsdCents), bank = `${detail.bankName}, account ending ${detail.bankEnding}`;
   const reason = detail.reason ? ` Reason: ${String(detail.reason).replace(/[.\s]*$/, '')}.` : '';
   const campaign = `/campaigns/${detail.campaignId}`, website = `/publisher/websites/${detail.websiteId}`;
@@ -43,6 +43,12 @@ export function securityNoticeText(kind: NoticeKind, detail: Record<string, unkn
     case 'computer_failed': return { subject: 'Your approval computer could not be registered', body: 'The request was approved, but the computer could not be registered. Ask again on the Security page in the Billing administration console.' };
     case 'approval_needed': return { subject: 'A withdrawal needs your approval', body: `A request to withdraw ${amount} is waiting. Open Withdrawals in the Billing administration console.` };
     case 'approval_reminder': return { subject: 'Withdrawals are still waiting', body: `${detail.count} withdrawal request${detail.count === 1 ? ' has' : 's have'} waited more than 24 hours. Open Withdrawals in the Billing administration console.` };
+    case 'deletion_received': return { subject: 'We received your request to delete your account', body: `We will check your request and finish it by ${String(detail.dueAt).slice(0, 10)}. Until then you can cancel it in your profile.`,
+      ignore: 'If this was not you, cancel the request and change your password right away.', link: { label: 'Open your profile', path: '/profile', site: 'auth' } };
+    case 'deletion_refused': return { subject: 'Your account was not deleted', body: `We could not delete your CrimFig account.${reason} Contact support if you have questions.`, link: { label: 'Contact support', path: '/support', site: 'auth' } };
+    case 'deletion_due': return { subject: 'An account deletion request is due soon', body: `A request to delete an account must be finished by ${String(detail.dueAt).slice(0, 10)}.`, link: { label: 'Open the request', path: `/admin/deletions/${detail.caseId}`, site: 'auth' } };
+    case 'deletion_done': return { subject: 'Your account is closed', body: 'Your CrimFig account is closed and your personal data is being deleted. We keep payment records for as long as the law requires. This is our last email to this address about your account.' };
+    case 'deletion_recorded': return { subject: 'An account was deleted', body: `Account ID: ${detail.accountId}. Keep this email. If a backup is ever restored, delete this account again.` };
     case 'withdrawal_checks_stopped': return { subject: 'Withdrawal safety checks have stopped', body: 'The withdrawal safety checks have not reported for over 10 minutes. No withdrawal is sent until they work again. Check the financial worker service.' };
     case 'review_requested': {
       const ads = Number(detail.newAds) || 0, link = { label: 'Open the review', path: `/admin/moderation?submission=${detail.submissionId}` };

@@ -111,6 +111,15 @@ export class MfaService {
     throw new ForbiddenException({ statusCode: 403, code: result.failure === 'password' ? 'PASSWORD_REJECTED' : 'CODE_REJECTED',
       message: result.failure === 'password' ? 'Password was not accepted' : 'That code was not accepted' });
   }
+  /** Runs the work in the same transaction as the password check. Wrong passwords count towards the shared limit. */
+  async confirmPassword<T extends object>(userId: string, password: string, work: (tx: any) => Promise<T>): Promise<T> {
+    return (await this.attempt<{ saved: T }>(userId, async tx => {
+      const user = await this.activeUser(tx, userId);
+      if (!user) return { failure: 'account' };
+      if (!await this.passwordMatches(user, password)) return { failure: 'password' };
+      return { saved: await work(tx) };
+    })).saved;
+  }
   async activeUser(tx: any, userId: string) {
     const [user] = await tx.select().from(schema.users).where(eq(schema.users.id, userId)).for('update');
     return user && user.status !== 'SUSPENDED' && user.status !== 'DELETED' ? user : null;

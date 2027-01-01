@@ -1,4 +1,5 @@
 import { SupportModule } from './modules/support/support.module';
+import { AccountDeletionModule } from './modules/account-deletion/account-deletion.module';
 import { PlatformAccessModule } from './modules/platform-access/platform-access.module';
 import { Module } from '@nestjs/common';
 import { ThrottlerModule } from '@nestjs/throttler';
@@ -25,6 +26,7 @@ import { FinancialAuthorizationModule } from './modules/financial-authorization/
     // ─── Core Modules ─────────────────────────────────────────────────────
     SupportModule,
     PlatformAccessModule,
+    AccountDeletionModule,
     DatabaseModule,     // Drizzle ORM + PostgreSQL connection (global)
     EmailModule,        // Brevo transactional email (global)
     HealthModule,       // /api/health endpoint

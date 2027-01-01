@@ -2,7 +2,7 @@ import {
   Injectable, ConflictException, UnauthorizedException, BadRequestException, HttpException, Inject,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import * as argon2 from 'argon2';
 import { randomUUID } from 'crypto';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -222,7 +222,7 @@ export class AuthService {
     });
 
     // Always return success — never reveal if email exists
-    if (!user) return { message: 'If an account with this email exists, a reset link has been sent.' };
+    if (!user || user.status === 'DELETED') return { message: 'If an account with this email exists, a reset link has been sent.' };
 
     const token = this.issueEmailToken(
       user.id,
@@ -241,7 +241,8 @@ export class AuthService {
 
     const newHash = await argon2.hash(dto.newPassword, { type: argon2.argon2id });
     await this.db.transaction(async tx => {
-      await tx.update(schema.users).set({ passwordHash: newHash }).where(eq(schema.users.id, payload.sub));
+      const changed = await tx.update(schema.users).set({ passwordHash: newHash }).where(and(eq(schema.users.id, payload.sub), ne(schema.users.status, 'DELETED'))).returning({ id: schema.users.id });
+      if (!changed.length) throw new BadRequestException('Invalid or expired token. Please request a new one.');
       // Revoke all existing sessions after password reset
       await tx.update(schema.refreshTokens).set({ revokedAt: new Date() }).where(eq(schema.refreshTokens.userId, payload.sub));
       const changedAt = Date.now();
