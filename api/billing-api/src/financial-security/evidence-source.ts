@@ -9,11 +9,12 @@ const RECENT_CHANGE_MS = 7 * 24 * 60 * 60 * 1000;
 /** Reads Billing and Auth records with SELECT-only credentials. */
 export class PostgresEvidenceSource implements EvidenceFactSource {
   constructor(private readonly pool: Pool, private readonly clock: () => number = Date.now) {}
+  /** The only people the gateway accepts. Withdrawal approvals access must be 48 hours old (PLAN-0220), so a computer registered early gives nobody a head start. */
   async platformAdmins() {
     const { rows } = await this.pool.query(`SELECT DISTINCT u.id AS actor_id,i.person_id FROM platform_user_role_grants g
       JOIN users u ON u.id=g.user_id JOIN platform_roles r ON r.key=g.role_key JOIN auth_financial_identities i ON i.user_id=u.id
       WHERE g.role_key='super_admin' AND g.scope='auth_finance' AND 'auth_finance'=ANY(r.scopes) AND g.state='active'
-      AND g.valid_from<=clock_timestamp() AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp())
+      AND g.valid_from<=clock_timestamp()-$1::bigint*interval '1 millisecond' AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp())
       AND u.status='ACTIVE' AND u.mfa_enabled AND i.active AND i.recovery_cleared_at<=clock_timestamp()
       AND EXISTS(SELECT 1 FROM mfa_devices d WHERE d.user_id=u.id AND d.type='TOTP' AND d.is_verified AND d.revoked_at IS NULL
         AND d.confirmed_at<=clock_timestamp()-$1::bigint*interval '1 millisecond')`, [policy.recoveryCooldownMs]);

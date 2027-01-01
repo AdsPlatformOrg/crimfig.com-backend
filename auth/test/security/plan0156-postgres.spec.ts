@@ -484,6 +484,49 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
       },
     ]);
   });
+  it("PLAN-0220: extending access keeps its start time, and giving it again after it ended starts a new one", async () => {
+    const f = await fixture(),
+      change = async (over: object) => {
+        // Each authenticator code works once, so every change has its own two admins.
+        const actor = await user(true),
+          reviewer = await user(true),
+          p = input(f.target, actor, { roleKey: "super_admin", scope: "auth_finance", ...over });
+        await service.propose(actor, p);
+        await service.decide(reviewer, p.requestId, { decision: "approve", code: code(reviewer) });
+      },
+      age = async () =>
+        Number(
+          (
+            await pool.query(
+              "SELECT extract(epoch FROM clock_timestamp()-valid_from) AS age FROM platform_user_role_grants WHERE user_id=$1 AND scope='auth_finance'",
+              [f.target],
+            )
+          ).rows[0].age,
+        ),
+      older = (more = "") =>
+        pool.query(
+          `UPDATE platform_user_role_grants SET valid_from=now()-interval '9 days'${more} WHERE user_id=$1 AND scope='auth_finance'`,
+          [f.target],
+        ),
+      day = 86_400;
+    // The last admin of an area cannot be removed, so another one has to exist.
+    await pool.query(
+      "INSERT INTO platform_user_role_grants(user_id,role_key,scope,state,source) VALUES($1,'super_admin','auth_finance','active','fixture') ON CONFLICT DO NOTHING",
+      [f.actor],
+    );
+    await change({});
+    expect(await age()).toBeLessThan(60);
+    await older();
+    await change({ grantExpiresAt: new Date(Date.now() + day * 1000).toISOString() });
+    expect(await age()).toBeGreaterThan(8 * day);
+    await change({ action: "revoke" });
+    await older();
+    await change({});
+    expect(await age()).toBeLessThan(60);
+    await older(",expires_at=now()-interval '1 day'");
+    await change({});
+    expect(await age()).toBeLessThan(60);
+  });
   it("emails when administrator access is removed, but not for a rejected request or another role", async () => {
     const f = await fixture();
     await pool.query(

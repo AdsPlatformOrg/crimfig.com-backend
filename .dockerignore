@@ -6,3 +6,5 @@
 **/.turbo
 **/coverage
 local-docker
+# Unreleased features never enter a release image (PLAN-0217)
+**/local-only

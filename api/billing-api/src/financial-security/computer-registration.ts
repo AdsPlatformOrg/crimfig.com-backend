@@ -3,7 +3,7 @@
 import { createPublicKey } from 'crypto';
 import { sql } from 'drizzle-orm';
 import { Pool, PoolClient } from 'pg';
-import { queueSecurityEmail, readPlatformRoles } from '@crimfig/database/schema';
+import { isAnyPlatformAdmin, queueSecurityEmail, readPlatformRoles } from '@crimfig/database/schema';
 import { ComputerOrder, queueNotice, verifyComputerOrder } from '@crimfig/shared';
 import { assertLimitedRole, requiredSetting } from './worker-runtime';
 
@@ -59,12 +59,12 @@ export class ComputerRegistrar {
       }
     });
   }
-  /** Both people are checked again here, so access removed after the approval still counts. */
+  /** Both people are checked again here, so access removed after the approval still counts. Any Platform Admin may have a computer (PLAN-0220). */
   private async stillAllowed(tx: any, order: ComputerOrder): Promise<boolean> {
     const people = new Map(rows(await tx.execute(sql`SELECT user_id,person_id,active FROM auth_financial_identities WHERE user_id IN (${order.actorId}::uuid,${order.deciderId}::uuid)`)).map(r => [r.user_id, r]));
     const actor = people.get(order.actorId), deciderPerson = people.get(order.deciderId)?.person_id ?? `account:${order.deciderId}`;
     if (!actor?.active || actor.person_id !== order.personId || deciderPerson !== order.deciderPersonId || deciderPerson === actor.person_id) return false;
-    if (!(await readPlatformRoles(tx, order.actorId, 'auth_finance')).includes('super_admin')) return false;
+    if (!(await isAnyPlatformAdmin(tx, order.actorId))) return false;
     for (const scope of ['auth', 'auth_finance'] as const) if ((await readPlatformRoles(tx, order.deciderId, scope)).includes('super_admin')) return true;
     return false;
   }
