@@ -166,7 +166,7 @@ export class WalletService {
       return { intent, created: true, card };
     }, { isolationLevel: 'read committed' });
     if (!claim.created) return this.fundingRequestView(claim.intent, binding);
-    if (claim.card) return this.chargeSavedCard(claim.intent, claim.card, params.requestId);
+    if (claim.card) return this.chargeSavedCard(claim.intent, claim.card, params.requestId, callback.href);
     // Only the transaction that created the durable claim may call initialize. No replay/lease expiry.
     try {
       const session = await this.paystackService.initializeTransaction({
@@ -223,11 +223,11 @@ export class WalletService {
    * Only the request that wrote the pending payment gets here, so each request ID is sent to Paystack at most once.
    * The result always comes from a lookup. An unclear answer stays pending and is never sent again.
    */
-  private async chargeSavedCard(intent: typeof billingTransactions.$inferSelect, card: { email: string; authorizationCode: string }, requestId: string) {
+  private async chargeSavedCard(intent: typeof billingTransactions.$inferSelect, card: { email: string; authorizationCode: string }, requestId: string, callbackUrl: string) {
     const reference = intent.reference!;
     let refused = false, bankCheck = false;
     try {
-      const charge = await this.paystackService.chargeAuthorization({ email: card.email, amountKobo: intent.amountNgnKobo!, authorizationCode: card.authorizationCode, reference,
+      const charge = await this.paystackService.chargeAuthorization({ email: card.email, amountKobo: intent.amountNgnKobo!, authorizationCode: card.authorizationCode, reference, callbackUrl,
         metadata: { transactionId: intent.id, userId: intent.userId, usdCents: intent.amountUsdCents } });
       if (charge?.paused === true) {
         bankCheck = true;
