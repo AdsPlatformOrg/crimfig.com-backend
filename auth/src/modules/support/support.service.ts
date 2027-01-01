@@ -14,7 +14,7 @@ const ticketColumns = sql`id,ticket_number,category,subject,status,priority,assi
 export class SupportService {
  constructor(@Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>, private readonly grants: AuthStaffGrants, private readonly email: EmailService) {}
  async requireStaff(userId: string, conn:any=this.db) {
-  if (!(await this.grants.rolesFor(userId,conn)).some(role => role === 'super_admin' || role === 'support_agent')) throw new ForbiddenException('Platform Support authorization required');
+  if (!(await this.grants.rolesFor(userId,conn)).some(role => role === 'super_admin' || role === 'platform_admin' || role === 'support_agent')) throw new ForbiddenException('Platform Support authorization required');
  }
  private async transaction<T>(run: (tx: any) => Promise<T>): Promise<T> {
   return this.db.transaction(async tx => { await tx.execute(sql`SET LOCAL lock_timeout = '3s'`); await tx.execute(sql`SET LOCAL statement_timeout = '8s'`); return run(tx); });

@@ -12,7 +12,7 @@ import { config } from '../../config/config';
 import { CrimfigLogger, FINANCIAL_SECURITY_POLICY } from '@crimfig/shared';
 
 import { TokensService } from '../tokens/tokens.service';
-import { MFA_FAILURE_WINDOW_MS, MFA_MAX_FAILURES, MFA_SETUP_WINDOW_MS, isPlatformAdministrator } from './mfa.policy';
+import { MFA_FAILURE_WINDOW_MS, MFA_MAX_FAILURES, MFA_SETUP_WINDOW_MS, isAdministratorAnywhere, isPlatformAdministrator } from './mfa.policy';
 
 const { generateSecret, generateURI, verifySync } = require('otplib');
 
@@ -151,12 +151,12 @@ export class MfaService {
     return null;
   }
   private async requireEnrollment(userId: string) {
-    if (!await isPlatformAdministrator(this.db, userId)) throw new ForbiddenException('Only platform administrators can set up an authenticator app.');
+    if (!await isAdministratorAnywhere(this.db, userId)) throw new ForbiddenException('Only platform administrators can set up an authenticator app.');
   }
   /** Saved with the change. An administrator's change also goes to the security addresses. */
   private async announce(tx: any, userId: string, change: 'on' | 'off' | 'reset', now: number) {
     await schema.queueSecurityEmail(tx, { key: `two-step-${change}:${userId}:${now}`, kind: `two_step_${change}`, userId });
-    if (await isPlatformAdministrator(tx, userId)) await schema.queueSecurityEmail(tx, { key: `admin-two-step-${change}:${userId}:${now}`, kind: `admin_two_step_${change}`, userId: null });
+    if (await isAdministratorAnywhere(tx, userId)) await schema.queueSecurityEmail(tx, { key: `admin-two-step-${change}:${userId}:${now}`, kind: `admin_two_step_${change}`, userId: null });
   }
 
   // ── Setup ─────────────────────────────────────────────────────────────────
@@ -234,15 +234,15 @@ export class MfaService {
    * Wrong codes count towards the shared limit. Backup codes are never accepted.
    */
   confirmMoneyAction<T extends object>(userId: string, code: string, save: (tx: any) => Promise<T>): Promise<T> {
-    return this.confirmAdminAction(userId, code, FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs, save);
+    return this.confirmAdminAction(userId, code, FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs, save, isAdministratorAnywhere);
   }
   /** The same check with the wait the action needs. Anything that decides who can approve withdrawals uses recoveryCooldownMs. */
-  async confirmAdminAction<T extends object>(userId: string, code: string, waitMs: number, save: (tx: any) => Promise<T>): Promise<T> {
+  async confirmAdminAction<T extends object>(userId: string, code: string, waitMs: number, save: (tx: any) => Promise<T>, allowed: (db: unknown, userId: string) => Promise<boolean> = isPlatformAdministrator): Promise<T> {
     const result = await this.attempt<{ saved: T } | { blocked: 'missing' | 'waiting' | 'role' }>(userId, async (tx, now) => {
       const user = await this.activeUser(tx, userId);
       if (user?.status !== 'ACTIVE') return { failure: 'account' };
       // Not 401: the browser session is still valid, and 401 would drop it.
-      if (!await isPlatformAdministrator(tx, userId)) return { blocked: 'role' };
+      if (!await allowed(tx, userId)) return { blocked: 'role' };
       const devices = await this.devices(tx, userId, 'TOTP');
       if (!devices.length) return { blocked: 'missing' };
       if (!devices.some((device: any) => device.confirmedAt
@@ -327,7 +327,7 @@ export class MfaService {
       mfaEnabled: !!activeDevice,
       totpConfigured: !!activeDevice,
       backupCodesRemaining: backupDevices.length,
-      enrollmentAvailable: !activeDevice && await isPlatformAdministrator(this.db, userId),
+      enrollmentAvailable: !activeDevice && await isAdministratorAnywhere(this.db, userId),
       // A new authenticator can approve money only after this time.
       approvalsFrom: activeDevice?.confirmedAt
         ? new Date(new Date(activeDevice.confirmedAt).getTime() + FINANCIAL_SECURITY_POLICY.recoveryCooldownMs).toISOString() : null,

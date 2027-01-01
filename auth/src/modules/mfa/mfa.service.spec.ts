@@ -1,14 +1,14 @@
 jest.mock('otplib', () => ({ verifySync: jest.fn(), generateSecret: jest.fn(), generateURI: jest.fn() }));
 jest.mock('../../config/config', () => ({ config: { ENCRYPTION: { KEY: '0'.repeat(64) } } }));
-jest.mock('./mfa.policy', () => ({ ...jest.requireActual('./mfa.policy'), isPlatformAdministrator: jest.fn() }));
+jest.mock('./mfa.policy', () => ({ ...jest.requireActual('./mfa.policy'), isAdministratorAnywhere: jest.fn() }));
 
 import { ForbiddenException } from '@nestjs/common';
 import { MfaService } from './mfa.service';
-import { isPlatformAdministrator } from './mfa.policy';
+import { isAdministratorAnywhere } from './mfa.policy';
 
 // Sign-in, limits, single use and resets run against real PostgreSQL in plan0187-mfa-postgres.spec.ts.
 describe('MfaService setup rule (PLAN-0188)', () => {
-  const admin = isPlatformAdministrator as jest.Mock;
+  const admin = isAdministratorAnywhere as jest.Mock;
   it('refuses setup for anyone who is not a platform administrator, before any write', async () => {
     admin.mockResolvedValue(false); const db = { transaction: jest.fn(), insert: jest.fn(), update: jest.fn() }, service = new MfaService(db as any, {} as any);
     await expect(service.initiateTotpEnrollment('usr_1', 'user@crimfig.com', 'secret')).rejects.toThrow(ForbiddenException);

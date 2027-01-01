@@ -533,6 +533,13 @@
       "when": 1798680000000,
       "tag": "0084_campaign_conversion_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798810200000,
+      "tag": "0086_one_step_platform_admin",
+      "breakpoints": true
     }
   ]
 }
