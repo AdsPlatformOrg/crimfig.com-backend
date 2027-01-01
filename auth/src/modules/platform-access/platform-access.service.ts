@@ -353,8 +353,13 @@ export class PlatformAccessService {
               "Cannot revoke the last eligible Platform Admin in this scope",
             );
         }
+        // Access that never stopped keeps its start time, so extending it does not restart the 48-hour wait for withdrawals.
+        const renewal =
+          proposal.action === "grant" &&
+          prior?.state === "active" &&
+          (!prior.expires_at || new Date(prior.expires_at) > now);
         await tx.execute(
-          sql`INSERT INTO platform_user_role_grants(user_id,role_key,scope,state,expires_at,change_request_id,source) VALUES (${proposal.target_user_id}::uuid,${proposal.role_key},${proposal.scope},${proposal.action === "grant" ? "active" : "revoked"},${proposal.action === "grant" ? proposal.grant_expires_at : null}::timestamptz,${id}::uuid,'admin_management') ON CONFLICT(user_id,role_key,scope) DO UPDATE SET state=EXCLUDED.state,valid_from=clock_timestamp(),expires_at=EXCLUDED.expires_at,version=platform_user_role_grants.version+1,change_request_id=EXCLUDED.change_request_id,source=EXCLUDED.source,updated_at=clock_timestamp()`,
+          sql`INSERT INTO platform_user_role_grants(user_id,role_key,scope,state,expires_at,change_request_id,source) VALUES (${proposal.target_user_id}::uuid,${proposal.role_key},${proposal.scope},${proposal.action === "grant" ? "active" : "revoked"},${proposal.action === "grant" ? proposal.grant_expires_at : null}::timestamptz,${id}::uuid,'admin_management') ON CONFLICT(user_id,role_key,scope) DO UPDATE SET state=EXCLUDED.state,valid_from=CASE WHEN ${renewal}::boolean THEN platform_user_role_grants.valid_from ELSE clock_timestamp() END,expires_at=EXCLUDED.expires_at,version=platform_user_role_grants.version+1,change_request_id=EXCLUDED.change_request_id,source=EXCLUDED.source,updated_at=clock_timestamp()`,
         );
         if (
           proposal.role_key === "super_admin" &&

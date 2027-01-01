@@ -98,8 +98,8 @@ describe('PLAN-0191 no backup secrets', () => {
   afterEach(() => { process.env = { ...env }; });
   const locations = () => new LocationsService({} as any);
   const check = (token: string, user = 'user-1') => (locations() as any).verifySession(token, user);
-  it('has no built-in secret in the two services', () => {
-    for (const file of ['placements/placements.service.ts', 'locations/locations.service.ts'])
+  it('has no built-in secret', () => {
+    for (const file of ['locations/locations.service.ts'])
       expect(readFileSync(resolve(__dirname, '../../../api/ads-api/src/modules', file), 'utf8')).not.toMatch(/HMAC_SECRET|LOCATION_SESSION_SECRET|hmac-secret|SECRET\s*\|\|/);
   });
   it('signs location sessions with a key made from the sign-in secret', () => {

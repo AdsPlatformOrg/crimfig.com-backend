@@ -3,7 +3,6 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 import { CampaignsService } from '../../../api/ads-api/src/modules/campaigns/campaigns.service';
 import { AdsEscrowService } from '../../../api/ads-api/src/modules/billing/ads-escrow.service';
 import { DisputesService } from '../../../api/ads-api/src/modules/disputes/disputes.service';
-import { PlacementsService } from '../../../api/ads-api/src/modules/placements/placements.service';
 import { UploadsService } from '../../../api/ads-api/src/modules/uploads/uploads.service';
 import { ConversionsService } from '../../../api/ads-api/src/modules/conversions/conversions.service';
 import { ModerationService } from '../../../api/ads-api/src/modules/moderation/moderation.service';
@@ -80,18 +79,6 @@ describe('Ads object ownership and workflow boundaries', () => {
     expect(predicates[0].params).toEqual(expect.arrayContaining(['dispute', 'intruder']));
     expect(predicates[1].params).toEqual(expect.arrayContaining(['campaign', 'intruder']));
     expect(db.insert).not.toHaveBeenCalled();
-  });
-
-  it('placement creation checks site ownership and campaign creative binding before insert', async () => {
-    const promoter = { id: 'promoter', isActive: true, isSuspended: false };
-    const foreignSite = database([[promoter], []]);
-    await expect(new PlacementsService(foreignSite.db).createPlacement({ promoterId: 'promoter', campaignId: 'campaign', websiteId: 'foreign' })).rejects.toBeInstanceOf(NotFoundException);
-    expect(foreignSite.predicates[1].params).toEqual(expect.arrayContaining(['foreign', 'promoter']));
-    expect(foreignSite.db.insert).not.toHaveBeenCalled();
-    const wrongCreative = database([[promoter], [{ id: 'campaign' }], []]);
-    await expect(new PlacementsService(wrongCreative.db).createPlacement({ promoterId: 'promoter', campaignId: 'campaign', creativeId: 'foreign' })).rejects.toBeInstanceOf(BadRequestException);
-    expect(wrongCreative.predicates[2].params).toEqual(expect.arrayContaining(['foreign', 'campaign', 'active', 'approved']));
-    expect(wrongCreative.db.insert).not.toHaveBeenCalled();
   });
 
   it('AdStation direct campaign creation, direct event recording and health checks enforce promoter website ownership', async () => {

@@ -1,16 +1,16 @@
-import type { Pool } from 'pg';
 import { ProviderRefusedError } from './paystack-adapter';
 import type { PaystackProviderBroker, ProviderRefund } from './provider-broker';
 
 /** Read by the gateway from its own connection and worked out again. Null when anything differs from what Billing saved. */
 export interface CardReturnTerms { returnId: string; ownerId: string; approvedBy: string; depositReference: string; amountKobo: number }
 export interface CardReturnResult { returnId: string; state: 'held' | 'unknown' | 'refused' | 'accepted'; refundId: string | null; refundStatus: string | null }
+interface Database { query(text: string, values?: unknown[]): Promise<{ rows: any[]; rowCount: number | null }> }
 interface Source { cardReturn(returnId: string, environment: 'test' | 'live'): Promise<CardReturnTerms | null> }
 const note = (returnId: string) => `CrimFig card return ${returnId}`;
 
 /** PLAN-0200. Sends unspent money back to the international card that paid it. Each return is asked for once and then only looked up. */
 export class CardReturnExecutor {
-  constructor(private readonly db: Pool, private readonly source: Source, private readonly broker: PaystackProviderBroker, private readonly available: () => Promise<boolean>) {}
+  constructor(private readonly db: Database, private readonly source: Source, private readonly broker: PaystackProviderBroker, private readonly available: () => Promise<boolean>) {}
   async send(returnId: unknown): Promise<CardReturnResult> {
     if (typeof returnId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(returnId)) throw new Error('Invalid card return');
     const answer = (state: CardReturnResult['state'], refund: ProviderRefund | null = null): CardReturnResult => ({ returnId, state, refundId: refund?.id ?? null, refundStatus: refund?.status ?? null });
