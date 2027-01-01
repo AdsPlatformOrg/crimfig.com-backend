@@ -96,7 +96,8 @@ export class AdOpportunityService {
       if (!stack) throw opportunityConflict('BILLING_CREATIVE_STACK_NOT_FOUND', 'Creative stack is unavailable');
       if (stack.archived) throw opportunityConflict('BILLING_CREATIVE_STACK_ARCHIVED', 'Creative stack is archived');
       if (stack.campaignId !== c.id) throw opportunityConflict('BILLING_CREATIVE_STACK_MISMATCH', 'Creative stack does not belong to this campaign');
-      if (supply.slot.format !== 'general' && supply.slot.format !== creative.adFormat) throw opportunityConflict('BILLING_CREATIVE_FORMAT_MISMATCH', 'Creative format does not match the slot');
+      // A text ad is drawn to the slot's own size, so it has no format to match.
+      if (supply.slot.format !== 'general' && creative.adType !== 'text' && supply.slot.format !== creative.adFormat) throw opportunityConflict('BILLING_CREATIVE_FORMAT_MISMATCH', 'Creative format does not match the slot');
       const allowed = resolveSlotCreativeTypes(supply.slot.allowedAdTypes);
       if (allowed.source === 'invalid') throw opportunityConflict('BILLING_CREATIVE_SLOT_TYPES_INVALID', 'Slot creative type settings are invalid');
       if (!allowed.types.includes(creative.adType)) throw opportunityConflict('BILLING_CREATIVE_TYPE_NOT_ALLOWED', 'Creative type is not allowed for this slot');
