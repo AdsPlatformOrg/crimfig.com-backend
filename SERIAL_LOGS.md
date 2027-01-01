@@ -2,6 +2,13 @@
 
 Prior historical entries up to 2026-11-03 are archived in `backend/SERIAL_LOGS_ARCHIVE_20261103.md`.
 
+## 2027-01-01 - PLAN-0226 Internal serial numbers
+
+- Migration 0087 adds `serial_no` to `users`, `ads_campaigns`, `ads_promoter_websites`, `billing_transactions`, `billing_withdrawal_requests`, `support_tickets` and `audit_logs`, for checking rows by eye. Existing rows are numbered oldest first. PostgreSQL numbers new ones. It also adds indexes on `users.created_at` and `audit_logs.created_at`. `platform_role_audit` is left out, because its append-only trigger refuses the numbering.
+- The UUID stays the primary key. No service reads the number: it is left out of the Drizzle schema, and `plan0226-serial-numbers.spec.ts` fails if code mentions it or a new raw query reads whole rows from these tables.
+- The migration locks the seven tables together while it runs. It gives up after 3 seconds waiting for a table or 30 seconds in all, and then changes nothing.
+- Runs after 0083, 0085 and 0086. PostgreSQL 17 tests: `node scripts/plan0190-postgres-test.cjs --plan0226` (8 of 8). Not released.
+
 ## 2026-12-31 - PLAN-0220 Any Platform Admin can register a computer
 
 - Asking to register a computer now needs an active Platform Admin role in any area, not Withdrawal approvals access. Who can confirm or remove one is unchanged.

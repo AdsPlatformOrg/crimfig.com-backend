@@ -68,3 +68,15 @@ Before adding any new table or running `drizzle-kit generate`:
 2. Verify table name matches either the **Core Platform** un-prefixed list or has an explicit `<app_prefix>_*`.
 3. Check PostgreSQL `pgEnum` names — Enums must also be namespaced (e.g. `ads_campaign_status`, `billing_transaction_type`).
 4. Check index names — Drizzle index identifiers must be globally unique across the database (e.g. `billing_wallets_user_id_idx`).
+
+---
+
+## 3. Internal Serial Numbers (PLAN-0226)
+
+`users`, `ads_campaigns`, `ads_promoter_websites`, `billing_transactions`, `billing_withdrawal_requests`, `support_tickets` and `audit_logs` have a `serial_no` column, so a database administrator can check them by eye.
+
+- The UUID `id` is the primary key. Never use `serial_no` in code, links, foreign keys, exports or replies.
+- PostgreSQL fills it in. Gaps are normal, and the highest number is not a row count. A gap in `audit_logs` does not prove that a row was deleted.
+- `platform_role_audit` has no number, because its append-only trigger refuses changes to existing rows. Sort it by `created_at`.
+- It is left out of the Drizzle schema on purpose, so `select()` and `returning()` never read it. In raw SQL on these tables, name the columns instead of using `*`.
+- `drizzle-kit generate` does not look at the database, so it will not try to drop the column. Never run `drizzle-kit push` (`db:push`) on staging or production: it would drop this column and everything else that only the migrations know about.
