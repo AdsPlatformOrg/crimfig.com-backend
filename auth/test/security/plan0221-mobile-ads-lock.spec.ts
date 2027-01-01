@@ -141,14 +141,14 @@ describe('PLAN-0221 over HTTP', () => {
   it.each(locked.slice(0, 4))('answers 404 to visitors, members and admins: %s', async (_name, env) => {
     for (const roles of [[], ['ads_reviewer']]) {
       const call = await start(env, database(roles));
-      for (const path of ['/api/v1/mobile-ads', '/api/v1/mobile-ads/status'])
+      for (const path of ['', '/status', '/ad', '/view', '/tap', '/picture'].map(end => '/api/v1/mobile-ads' + end))
         for (const headers of [undefined, bearer(member)]) for (const method of ['GET', 'POST', 'PUT'])
           expect((await call(path, { method, headers })).status).toBe(404);
       expect((await call('/api/v1/existing')).status).toBe(401);
       expect((await call('/api/v1/existing', { headers: bearer(member) })).status).toBe(200);
       await app!.close(); app = undefined;
     }
-  });
+  }, 30000);
 
   it('nobody can register an app or mark one verified', async () => {
     const services = { controllers: [PromotersController, VerificationController], providers: [
@@ -214,6 +214,20 @@ describe('PLAN-0221 over HTTP', () => {
     await pool.query("UPDATE mobile_ads_staging.environment_mark SET kind = 'staging'");
     expect(await status(tester)).toBe(200);
     expect(await status(other)).toBe(404);
+  });
+
+  it('on staging an app gets a test ad only when its owner is a listed tester', async () => {
+    await setup(here);
+    await pool.query("UPDATE mobile_ads_staging.environment_mark SET kind = 'staging'");
+    const owner = await user(), call = await start({ ...staging, ADS_IMPRESSION_SIGNING_KEY: 'made-up-signing-key-for-tests-only-0221' }, db);
+    const slotCode = 'app_0123456789abcdef', packageName = 'test.example.app', signingKeySha256 = 'ab'.repeat(32);
+    await pool.query(`WITH a AS (INSERT INTO mobile_ads_staging.apps(owner_user_id, name, package_name, signing_key_sha256) VALUES ($1, 'Made up', $2, $3) RETURNING id)
+      INSERT INTO mobile_ads_staging.slots(app_id, code, name) SELECT id, $4, 'Bottom' FROM a`, [owner, packageName, signingKeySha256, slotCode]);
+    const ask = async () => (await (await call('/api/v1/mobile-ads/ad', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slotCode, packageName, signingKeySha256, visitId: randomUUID(), kitVersion: '0.1.0' }) })).json() as any).data;
+    expect(await ask()).toEqual({ ad: null, reason: 'unknown_slot' });
+    await pool.query('INSERT INTO mobile_ads_staging.testers(user_id) VALUES ($1)', [owner]);
+    expect((await ask()).ad).toMatchObject({ label: 'Test ad' });
   });
 
   it('opening the Mobile Apps page changes nothing and keeps old records', async () => {
