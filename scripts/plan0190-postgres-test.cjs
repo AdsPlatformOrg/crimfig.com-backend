@@ -7,7 +7,7 @@ const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const root = path.resolve(__dirname, '..');
 const bin = 'C:\\Program Files\\PostgreSQL\\17\\bin';
-const ports = { plan0190: '25453', plan0191: '25454', plan0198: '25455', plan0201: '25461', plan0202: '25462', plan0203: '25456', plan0207: '25467', plan0208: '25468', plan0210: '25470', plan0216: '25471', plan0173: '25483' };
+const ports = { plan0190: '25453', plan0191: '25454', plan0198: '25455', plan0201: '25461', plan0202: '25462', plan0203: '25456', plan0207: '25467', plan0208: '25468', plan0210: '25470', plan0216: '25471', plan0173: '25483', plan0173steps: '25486' };
 const plan = Object.keys(ports).find(name => process.argv.includes('--' + name)) || 'plan0190';
 const port = ports[plan];
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), `crimfig-${plan}-pg-`));
