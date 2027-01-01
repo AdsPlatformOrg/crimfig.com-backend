@@ -33,6 +33,7 @@ export * from './billing_subscriptions';
 export * from './billing_provider_events';
 export * from './billing_bank_accounts';
 export * from './billing_withdrawal_requests';
+export * from './billing_card_returns';
 
 // ─── Ads Platform ─────────────────────────────────────────────────────────────
 export * from './ads_campaigns';

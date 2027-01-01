@@ -6,7 +6,6 @@ import * as schema from '@crimfig/database/schema';
 import { billingSubscriptions, billingSavedCards, billingTransactions } from '@crimfig/database/schema';
 import { and, eq, desc, inArray } from 'drizzle-orm';
 import { PaystackService } from '../providers/paystack.service';
-import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
 
 import { APP_PLANS } from './subscription-catalog';
 export { APP_PLANS, PlanDefinition } from './subscription-catalog';
@@ -19,7 +18,6 @@ export class SubscriptionsService {
     @Inject(DATABASE_TOKEN)
     private readonly db: NodePgDatabase<typeof schema>,
     private readonly paystackService: PaystackService,
-    private readonly fxService: ExchangeRateService,
     @Optional() private readonly payments?: SubscriptionPaymentsService,
   ) {}
 

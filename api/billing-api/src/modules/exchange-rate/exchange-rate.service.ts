@@ -1,9 +1,9 @@
-import { Injectable, Inject, Logger, ServiceUnavailableException, BadRequestException } from '@nestjs/common';
+import { Injectable, Inject, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { DATABASE_TOKEN } from '../database/database.module';
 import { billingExchangeRates } from '@crimfig/database/schema';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
-import { desc, sql } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 
 /** Provider updates daily; never extend freshness by reading or re-saving an old quote. */
 export const FX_REFRESH_INTERVAL_MINUTES = 24 * 60;
@@ -18,10 +18,10 @@ export interface FxRateResult {
   fetchedAt: Date;
   providerUpdatedAt: Date;
 }
+/** The official rate. It prices nothing: PLAN-0200 only uses it to check the CrimFig rate. */
 @Injectable()
 export class ExchangeRateService {
   private readonly logger = new Logger(ExchangeRateService.name);
-  private cachedRate: FxRateResult | null = null;
   private flight: Promise<FxRateResult> | null = null;
   constructor(@Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>) {}
 
@@ -43,44 +43,31 @@ export class ExchangeRateService {
     if (!proof || Number(row.usdToNgn) !== proof.rate) return null;
     return { ...proof, rateId: row.id, source: 'exchangerate_api', fetchedAt: new Date(row.fetchedAt) };
   }
-  /** Validate a persisted snapshot without network/cache refresh, for a locked money transaction. */
-  validateStoredRate(row: unknown): FxRateResult {
-    const quote = this.storedQuote(row);
-    if (!quote) throw new ServiceUnavailableException('A fresh verified FX snapshot is required');
-    return quote;
-  }
-  private usable(quote: FxRateResult) {
-    return quote.source === 'exchangerate_api' && Boolean(quote.rateId) && Number.isFinite(quote.rate) && quote.rate > 0 &&
-      this.fresh(quote.fetchedAt.getTime()) && this.fresh(quote.providerUpdatedAt.getTime());
-  }
-  async getUsdToNgnRate(forceRefresh = false): Promise<FxRateResult> {
-    if (!forceRefresh && this.cachedRate && this.usable(this.cachedRate)) return { ...this.cachedRate };
+  async getUsdToNgnRate(): Promise<FxRateResult> {
     if (this.flight) return this.flight;
-    const flight = Promise.resolve().then(() => this.loadRate(forceRefresh));
+    const flight = Promise.resolve().then(() => this.loadRate());
     this.flight = flight;
     try { return await flight; } finally { if (this.flight === flight) this.flight = null; }
   }
-  private async loadRate(forceRefresh: boolean): Promise<FxRateResult> {
+  private async loadRate(): Promise<FxRateResult> {
     let last: any;
     try {
       last = await this.latestRow(this.db);
-      const quote = forceRefresh ? null : this.storedQuote(last);
-      if (quote) { this.cachedRate = quote; return { ...quote }; }
+      const quote = this.storedQuote(last);
+      if (quote) return quote;
     } catch {
       // Without the last rate, a new one cannot be compared with it, so none is saved.
       this.logger.warn('FX snapshot read unavailable');
       throw new ServiceUnavailableException('A fresh persisted FX quote is unavailable. No fallback rate was substituted.');
     }
-    const quote = await this.fetchAndSave(this.db, last);
-    this.cachedRate = quote;
-    return { ...quote };
+    return this.fetchAndSave(this.db, last);
   }
   /**
    * Saves a new rate when the last good one is an hour old. The lock lets one copy of the service refresh at a time;
    * the others find the new rate and do nothing. A failure saves nothing, so the last rate keeps its real age.
    */
   async refreshIfDue(): Promise<FxRateResult | null> {
-    const quote = await this.db.transaction(async tx => {
+    return this.db.transaction(async tx => {
       await tx.execute(sql`set local statement_timeout = '5s'`);
       // Longer than both provider timeouts together. It frees the lock if this process is lost.
       await tx.execute(sql`set local idle_in_transaction_session_timeout = '60s'`);
@@ -91,12 +78,9 @@ export class ExchangeRateService {
       if (current && Date.now() - current.fetchedAt.getTime() < FX_SCHEDULED_REFRESH_MS) return null;
       return this.fetchAndSave(tx, last);
     });
-    // Only a committed rate may be used.
-    if (quote) this.cachedRate = quote;
-    return quote && { ...quote };
   }
   private async latestRow(db: Pick<NodePgDatabase<typeof schema>, 'select'>) {
-    const [row] = await db.select().from(billingExchangeRates).orderBy(desc(billingExchangeRates.fetchedAt)).limit(1);
+    const [row] = await db.select().from(billingExchangeRates).where(eq(billingExchangeRates.source, 'exchangerate_api')).orderBy(desc(billingExchangeRates.fetchedAt)).limit(1);
     return row;
   }
   private believable(rate: number, last: any) {
@@ -131,29 +115,5 @@ export class ExchangeRateService {
       } catch { this.logger.warn('FX provider quote or persistence unavailable'); }
     }
     throw new ServiceUnavailableException('A fresh persisted FX quote is unavailable. No fallback rate was substituted.');
-  }
-  async convertUsdCentsToNgn(usdCents: number, snapshot?: FxRateResult) {
-    this.validAmount(usdCents);
-    const fx = snapshot ?? await this.getUsdToNgnRate();
-    if (!this.usable(fx)) throw new ServiceUnavailableException('FX quote is no longer fresh');
-    const scaledRate = BigInt(fx.rate.toFixed(6).replace('.', ''));
-    const ngnKobo = Number((BigInt(usdCents) * scaledRate + 500000n) / 1000000n);
-    this.validAmount(ngnKobo);
-    return { usdCents, ngnKobo, ngnAmount: ngnKobo / 100, rate: fx.rate, rateId: fx.rateId };
-  }
-  async convertNgnKoboToUsdCents(ngnKobo: number, snapshot?: FxRateResult) {
-    this.validAmount(ngnKobo);
-    const fx = snapshot ?? await this.getUsdToNgnRate();
-    if (!this.usable(fx)) throw new ServiceUnavailableException('FX quote is no longer fresh');
-    const scaledRate = BigInt(fx.rate.toFixed(6).replace('.', ''));
-    const usdCents = Number((BigInt(ngnKobo) * 1000000n + scaledRate / 2n) / scaledRate);
-    this.validAmount(usdCents);
-    return { ngnKobo, usdCents, usdAmount: usdCents / 100, rate: fx.rate, rateId: fx.rateId };
-  }
-  private validAmount(value: number) {
-    if (!Number.isSafeInteger(value) || value < 0) throw new BadRequestException('Conversion requires non-negative safe integer minor units');
-  }
-  async getHistory(limit = 30) {
-    return this.db.select().from(billingExchangeRates).orderBy(desc(billingExchangeRates.fetchedAt)).limit(limit);
   }
 }

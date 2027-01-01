@@ -21,6 +21,12 @@ describe('Ads Billing boundary', () => {
     expect(fetchMock.mock.calls[1][0]).toBe('https://billing.example/api/v1/ecosystem/wallets/owner/balance');
   });
 
+  it('PLAN-0200: shows the dollars when Billing has no safe naira rate, and still refuses a broken one', async () => {
+    respond({ ...wallet, ngnEquivalent: null });
+    await expect(client().getWalletBalance('owner')).resolves.toMatchObject({ lockedUsdCents: 100, estimatedAvailableNgn: null, exchangeRate: null });
+    for (const ngnEquivalent of [{ availableAmount: 0, exchangeRate: 0 }, { availableAmount: -1, exchangeRate: 1600 }, {}]) { respond({ ...wallet, ngnEquivalent }); await expect(client().getWalletBalance('owner')).rejects.toBeInstanceOf(ServiceUnavailableException); }
+  });
+
   it('rejects missing service secrets without a network call', async () => {
     await expect(new BillingEcosystemClient(configuration()).getWalletBalance('owner')).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(fetchMock).not.toHaveBeenCalled();

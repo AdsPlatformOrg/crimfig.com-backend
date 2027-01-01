@@ -7,6 +7,7 @@ jest.mock('../../../shared/src/financial-security/policy.config', () => {
 jest.mock('../../src/config/config', () => ({ config: { NODE_ENV: 'test', ENCRYPTION: { KEY: 'ab'.repeat(32) }, JWT: {}, EMAIL: {}, APP: {}, FINANCIAL_AUTH: {} } }));
 // The real library, loaded by Node because Jest cannot parse its ESM dependency.
 jest.mock('otplib', () => jest.requireActual('node:module').Module._load(require.resolve('otplib'), module, false));
+import { providerRow } from './crimfig-rate.fixture';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'crypto';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
@@ -15,12 +16,16 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { getTableColumns, getTableName } from 'drizzle-orm';
 import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core';
 import * as schema from '@crimfig/database/schema';
-import { adminActionMessage, AdminActionProof, FINANCIAL_SECURITY_POLICY as policy, FinancialAlertMonitor, FinancialEvidenceService, FinancialIncidentOperations, FinancialNoticeWorker, FinancialPrivateApi,
+import { adminActionMessage, AdminActionProof, CardReturnExecutor, FINANCIAL_SECURITY_POLICY as policy, FinancialAlertMonitor, FinancialEvidenceService, FinancialIncidentOperations, FinancialNoticeWorker, FinancialPrivateApi,
   FinancialProof, IndependentWithdrawalExecutor, PaystackProviderBroker, PostgresFinancialAuthority, proofMessage, financialKeyId, readPrivateResponse, signPrivateRequest, trustedWorkloads, withdrawalDigest } from '@crimfig/shared';
 import { PostgresQuoteSource } from '../../../api/billing-api/src/financial-security/quote-source';
 import { GatewayEvidenceProvider, PostgresEvidenceSource } from '../../../api/billing-api/src/financial-security/evidence-source';
 import { assertLimitedRole } from '../../../api/billing-api/src/financial-security/worker-runtime';
 import { BankAccountsService } from '../../../api/billing-api/src/modules/bank-accounts/bank-accounts.service';
+import { CrimfigRateService } from '../../../api/billing-api/src/modules/exchange-rate/crimfig-rate.service';
+import { buyMicros, rateMicros, rateText, sellMicros } from '../../../api/billing-api/src/modules/exchange-rate/crimfig-rate';
+import { CardReturnsService } from '../../../api/billing-api/src/modules/withdrawals/card-returns.service';
+import { WithdrawalHoldsService } from '../../../api/billing-api/src/modules/withdrawals/withdrawal-holds.service';
 import { ExchangeRateService } from '../../../api/billing-api/src/modules/exchange-rate/exchange-rate.service';
 import { WithdrawalAuthorityClient } from '../../../api/billing-api/src/modules/withdrawals/withdrawal-authority.client';
 import { WithdrawalDispatchService } from '../../../api/billing-api/src/modules/withdrawals/withdrawal-dispatch.service';
@@ -49,11 +54,22 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
   const pools: Record<string, Pool> = {};
   let admin: Pool, db: any, api: FinancialPrivateApi, evidence: FinancialEvidenceService, transfers: any[], balance: number, providerDown: boolean, submit: jest.Mock;
   let ledger: WithdrawalLedgerService, client: WithdrawalAuthorityClient, withdrawals: WithdrawalsService, payouts: WithdrawalDispatchService, worker: WithdrawalPayoutWorker, authz: FinancialAuthorizationService, mfa: MfaService;
+  let cardReturns: CardReturnsService, holds: WithdrawalHoldsService, refunds: any[], refundAnswer: 'ok' | 'refuse' | 'lost';
   let codes: string[], mailAccepted: boolean, gatewayCalls: string[], dropAnswer: string | null;
   const q = async (text: string, values: unknown[] = []) => (await admin.query(text, values)).rows;
   const call = async (path: string, body: object, role = 'billing') => { const request = role === 'auth' ? signPrivateRequest(path, body, authId, auth.private) : signPrivateRequest(path, body, role, workload.private); return readPrivateResponse(await api.handle(path, request) as any, request, { authority: authority.public }) as any; };
-  const paystack = (async (url: any) => {
+  /** Stand-in for Paystack refunds. Every POST is counted. */
+  const refundAnswerFor = (url: URL, init: any) => {
+    const json = (status: number, body: object) => new Response(JSON.stringify(body), { status }), id = url.pathname.split('/')[2];
+    if (init.method !== 'POST') return json(200, { status: true, data: id ? refunds.find(x => String(x.id) === id) : refunds });
+    if (refundAnswer === 'refuse') return json(400, { status: false, message: 'Refused' });
+    const body = JSON.parse(init.body), row = { id: 700 + refunds.length, domain: 'test', status: 'pending', ...body }; refunds.push(row);
+    if (refundAnswer === 'lost') throw new Error('timeout');
+    return json(200, { status: true, data: row });
+  };
+  const paystack = (async (url: any, init: any) => {
     if (providerDown) throw new Error('down');
+    if (new URL(url).pathname.startsWith('/refund')) return refundAnswerFor(new URL(url), init);
     const path = new URL(url).pathname, reference = path.split('/')[3];
     const data = path === '/balance' ? [{ currency: 'NGN', balance }] : reference ? transfers.find(t => t.reference === reference) : transfers;
     return new Response(JSON.stringify({ status: !!data, data, meta: { total: transfers.length } }), { status: data ? 200 : 404 });
@@ -64,7 +80,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     if (url.hostname !== '127.0.0.1' || !['25432', '25444', '25452'].includes(url.port) || url.pathname !== '/plan0009_test' || url.username !== 'plan0009test') throw Error('Refusing non-disposable database');
     admin = new Pool({ connectionString: url.href, max: 8, options: `-c search_path=${model}` }); db = drizzle(admin, { schema });
     const folder = resolve(__dirname, '../../../shared/src/financial-security');
-    for (const file of ['authority-schema.sql', 'authority-schema-002-pilot.sql', 'authority-schema-003-computers.sql', 'authority-schema-004-safe-sending.sql', 'authority-grants.sql']) await admin.query(readFileSync(resolve(folder, file), 'utf8'));
+    for (const file of ['authority-schema.sql', 'authority-schema-002-pilot.sql', 'authority-schema-003-computers.sql', 'authority-schema-004-safe-sending.sql', 'authority-schema-005-card-returns.sql', 'authority-grants.sql']) await admin.query(readFileSync(resolve(folder, file), 'utf8'));
     await q(`CREATE SCHEMA ${model}`);
     // Actual Drizzle columns, enums, unique constraints and foreign keys, followed by the real migrations.
     const tables = [schema.users, schema.individualProfiles, schema.mfaDevices, schema.billingExchangeRates, schema.billingWallets, schema.billingTransactions, schema.billingProviderEvents, schema.billingBankAccounts, schema.billingWithdrawalRequests] as any[], known = tables.map(getTableName);
@@ -80,7 +96,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     }
     await q(`CREATE TABLE platform_roles(key text PRIMARY KEY,scopes text[]);
       CREATE TABLE platform_user_role_grants(user_id uuid,role_key text,scope text,state text DEFAULT 'active',valid_from timestamptz DEFAULT now()-interval '30 days',expires_at timestamptz,version integer DEFAULT 1)`);
-    for (const file of ['0027_financial_auth_challenges.sql', '0070_withdrawal_requests.sql', '0081_admin_security_reads.sql']) await q(readFileSync(resolve(__dirname, '../../../database/migrations', file), 'utf8').replace(/public\./g, `${model}.`));
+    for (const file of ['0027_financial_auth_challenges.sql', '0070_withdrawal_requests.sql', '0071_admin_action_confirmations.sql', '0081_admin_security_reads.sql', '0083_crimfig_rates_and_holds.sql']) await q(readFileSync(resolve(__dirname, '../../../database/migrations', file), 'utf8').replace(/public\./g, `${model}.`));
     for (const name of ['gateway', 'worker', 'provisioner', 'reader']) {
       await q(`DROP ROLE IF EXISTS p188_${name}; CREATE ROLE p188_${name} LOGIN`);
       await q(name === 'reader' ? `GRANT USAGE ON SCHEMA ${model} TO p188_reader; GRANT SELECT ON ALL TABLES IN SCHEMA ${model} TO p188_reader` : `GRANT crimfig_${name} TO p188_${name}`);
@@ -103,15 +119,15 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     await admin?.end();
   });
   beforeEach(async () => {
-    await q(`SET session_replication_role=replica; TRUNCATE ${['runtime_readiness', 'workload_nonces', 'intents', 'assessments', 'platform_admins', 'used_nonces', 'admin_devices', 'admin_action_receipts', 'incident_subjects', 'allocations', 'holds', 'audit', 'incidents', 'alert_deliveries', 'service_heartbeats', 'pending_admin_actions', 'device_audit', 'notices'].map(t => `financial_authority.${t}`).join(',')} CASCADE; RESET session_replication_role`);
+    await q(`SET session_replication_role=replica; TRUNCATE ${['card_returns', 'runtime_readiness', 'workload_nonces', 'intents', 'assessments', 'platform_admins', 'used_nonces', 'admin_devices', 'admin_action_receipts', 'incident_subjects', 'allocations', 'holds', 'audit', 'incidents', 'alert_deliveries', 'service_heartbeats', 'pending_admin_actions', 'device_audit', 'notices'].map(t => `financial_authority.${t}`).join(',')} CASCADE; RESET session_replication_role`);
     await q('TRUNCATE users,platform_roles,platform_user_role_grants,billing_provider_events,billing_exchange_rates,security_email_outbox CASCADE');
     Object.assign(config.FINANCIAL_AUTH, { SIGNING_PRIVATE_KEY: auth.private });
-    codes = []; mailAccepted = true; gatewayCalls = []; dropAnswer = null; transfers = []; balance = 10_000_000; providerDown = false;
+    codes = []; mailAccepted = true; gatewayCalls = []; dropAnswer = null; refunds = []; refundAnswer = 'ok'; transfers = []; balance = 10_000_000; providerDown = false;
     const mail = { sendWithdrawalCode: jest.fn(async (_to: any, details: any) => { codes.push(details.code); return mailAccepted; }) } as any;
     mfa = new MfaService(db, {} as any); authz = new FinancialAuthorizationService(db, mfa, mail);
-    const fx = new ExchangeRateService(db), provider = { paymentDomain: () => 'test', verifyTransfer: async (reference: string) => { const t = transfers.find(x => x.reference === reference); if (!t) throw new Error('not found'); return t; } } as any;
-    ledger = new WithdrawalLedgerService(db, provider, fx); client = new WithdrawalAuthorityClient(); payouts = new WithdrawalDispatchService(ledger, provider, client);
-    withdrawals = new WithdrawalsService(db, {} as any, fx, provider, ledger, payouts, client); worker = new WithdrawalPayoutWorker(db, client, ledger, payouts, fx);
+    const fx = new CrimfigRateService(db, new ExchangeRateService(db)), provider = { paymentDomain: () => 'test', verifyTransfer: async (reference: string) => { const t = transfers.find(x => x.reference === reference); if (!t) throw new Error('not found'); return t; } } as any;
+    ledger = new WithdrawalLedgerService(db, provider, fx); client = new WithdrawalAuthorityClient(); cardReturns = new CardReturnsService(db, provider, client); holds = new WithdrawalHoldsService(db, provider); payouts = new WithdrawalDispatchService(ledger, provider, client);
+    withdrawals = new WithdrawalsService(db, {} as any, fx, provider, ledger, payouts, client); worker = new WithdrawalPayoutWorker(db, client, ledger, payouts, cardReturns);
     await q("INSERT INTO platform_roles VALUES('super_admin','{auth,auth_finance}')");
     for (const user of [owner, reviewer, second]) {
       await q("INSERT INTO users(id,email,status,is_email_verified,mfa_enabled,created_at) VALUES($1,$2,'ACTIVE',true,$3,now()-interval '90 days')", [user, `${user.slice(0, 1)}@example.test`, user !== owner]);
@@ -131,8 +147,10 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     submit = jest.fn(async (b: any, payout: any) => { transfers.push({ reference: b.reference, amount: payout.amountKobo, currency: 'NGN', domain: 'test', status: 'pending', transfer_code: 'TRF_1', recipient: { recipient_code: b.recipientCode } });
       return { reference: b.reference, digest: withdrawalDigest(b), receipt: 'TRF_1' }; });
     const executor = new IndependentWithdrawalExecutor(new PostgresFinancialAuthority(pools.gateway), { submit, balanceKobo: async () => balance }, { independentlyVerified: async () => (await pools.gateway.query("SELECT ready FROM financial_authority.runtime_readiness WHERE id='withdrawal' AND valid_until>clock_timestamp()")).rows[0]?.ready === true }, { [authId]: auth.public });
-    api = new FinancialPrivateApi(new PostgresFinancialAuthority(pools.gateway), new PostgresQuoteSource(pools.reader), executor, trustedWorkloads({ [authId]: auth.public }, { billing: { publicKey: workload.public, role: 'billing' }, evidence: { publicKey: workload.public, role: 'evidence' } }),
-      { [authId]: auth.public }, 'authority', authority.private, new PaystackProviderBroker('sk_test_' + 'x'.repeat(24), paystack), new FinancialIncidentOperations(pools.gateway));
+    const quotes = new PostgresQuoteSource(pools.reader), broker = new PaystackProviderBroker('sk_test_' + 'x'.repeat(24), paystack);
+    api = new FinancialPrivateApi(new PostgresFinancialAuthority(pools.gateway), quotes, executor, trustedWorkloads({ [authId]: auth.public }, { billing: { publicKey: workload.public, role: 'billing' }, evidence: { publicKey: workload.public, role: 'evidence' } }),
+      { [authId]: auth.public }, 'authority', authority.private, broker, new FinancialIncidentOperations(pools.gateway),
+      new CardReturnExecutor(pools.gateway, quotes, broker, () => executor.available()));
     const viaGateway = (async (_url: any, init: any) => new Response(JSON.stringify(await api.handle('/internal/v1/provider/observe', JSON.parse(init.body))))) as typeof fetch;
     evidence = new FinancialEvidenceService(pools.worker, new PostgresFinancialAuthority(pools.worker), new PostgresEvidenceSource(pools.reader),
       new GatewayEvidenceProvider('https://gateway.invalid', 'evidence', workload.private, { authority: authority.public }, 'test', viaGateway), 'test');
@@ -142,13 +160,19 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
   async function provision(input: object) { const c = await pools.provisioner.connect(); try { return await setup.device(c, { operator: 'Ada', verifiedBy: 'Ben', ...input }); } finally { c.release(); } }
   /** PLAN-0194: a new computer waits 48 hours. Only a test administrator can skip that. */
   const waitOver = () => q("SET session_replication_role=replica; UPDATE financial_authority.admin_devices SET usable_from=now()-interval '1 day'; RESET session_replication_role");
-  async function rate(value: number) {
-    await q("INSERT INTO billing_exchange_rates(usd_to_ngn,source,raw_main_response,fetched_at) VALUES($1,'exchangerate_api',$2,now())", [value, { result: 'success', base_code: 'USD', rates: { NGN: value }, time_last_update_unix: Math.floor(Date.now() / 1000) - 60 }]);
+  /** Saves a CrimFig rate whose sell side is `sell`. */
+  async function rate(sell: number) {
+    const mid = rateMicros(sell / 0.985), stamp = Date.now() - 60_000;
+    await q("INSERT INTO billing_exchange_rates(usd_to_ngn,buy_rate,sell_rate,official_rate,source,provider_updated_at,raw_main_response,fetched_at) VALUES($1,$2,$3,$1,'monierate',$4,$5,clock_timestamp())",
+      [rateText(mid), rateText(buyMicros(mid)), rateText(sellMicros(mid)), new Date(stamp), { status: 'success', data: { timestamp: stamp, base: 'USD', market: 'parallel', rates: Number(rateText(mid)) } }]);
   }
-  async function deposit(cents: number, domain = 'test', processed = true) {
-    const reference = randomUUID();
-    await q("INSERT INTO billing_transactions(user_id,type,status,provider,reference,amount_usd_cents) VALUES($1,'wallet_fund','completed','paystack',$2,$3)", [owner, reference, cents]);
-    await q("INSERT INTO billing_provider_events(provider,reference,event_type,processed,raw_payload) VALUES('paystack',$1,'charge.success',$2,$3)", [`charge.success:${reference}`, processed, { data: { domain } }]);
+  /** Paid 10 days ago with a Nigerian card at a high rate, so today's sell rate applies unless a test says otherwise. */
+  async function deposit(cents: number, { domain = 'test', processed = true, days = 10, country = 'NG' as string | null, own = 5000, fees = 0, terms = false } = {}) {
+    const reference = randomUUID(), [row] = await q("INSERT INTO billing_transactions(user_id,type,status,provider,reference,amount_usd_cents,amount_ngn_kobo,exchange_rate_numeric,metadata) VALUES($1,'wallet_fund','completed','paystack',$2,$3,$4,$5,$6) RETURNING id",
+      [owner, reference, cents, Math.round(cents * own), own, JSON.stringify(terms ? { cardReturnTerms: 'v' } : {})]);
+    await q("INSERT INTO billing_provider_events(provider,reference,event_type,processed,raw_payload) VALUES('paystack',$1,'charge.success',$2,$3)", [`charge.success:${reference}`, processed,
+      { data: { domain, paid_at: new Date(Date.now() - days * 86_400_000).toISOString(), channel: 'card', fees, authorization: { country_code: country } } }]);
+    return { id: row.id as string, reference };
   }
   const wallet = async () => (await q('SELECT balance_usd_cents AS available,locked_usd_cents AS locked FROM billing_wallets WHERE user_id=$1', [owner]))[0];
   const status = async (reference: string) => (await q('SELECT status FROM billing_withdrawal_requests WHERE paystack_transfer_reference=$1', [reference]))[0]?.status;
@@ -539,7 +563,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     await evidence.tick(); await worker.tick(); expect(submit).not.toHaveBeenCalled(); expect((await client.queue(second)).items[0]).toMatchObject({ approved: false, reviews: 0 });
   });
   test('too much money at Paystack holds approved payouts, and the admin sees why', async () => {
-    balance = 301_000_000; const w = await ask(); await evidence.tick(); await approve([w]); await worker.tick(); expect(submit).not.toHaveBeenCalled(); expect((await client.queue(reviewer)).items[0]).toMatchObject({ approved: true, reason: 'limit_reached' });
+    balance = 310_000_000; const w = await ask(); await evidence.tick(); await approve([w]); await worker.tick(); expect(submit).not.toHaveBeenCalled(); expect((await client.queue(reviewer)).items[0]).toMatchObject({ approved: true, reason: 'limit_reached' });
   });
   test('an unknown transfer raises one RED incident and freezes until two people unfreeze', async () => {
     transfers = [{ reference: 'not ours', amount: 1, currency: 'NGN', domain: 'test', status: 'success', transfer_code: 'TRF_9', recipient: {} }];
@@ -568,5 +592,118 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
   test('each service can reach only its own gateway routes', async () => {
     for (const [path, role] of [['provider/request', 'evidence'], ['provider/observe', 'billing'], ['withdrawals/approve', 'auth'], ['withdrawals/challenge', 'billing'], ['withdrawals/challenge-batch', 'billing'], ['withdrawals/ready', 'evidence'], ['withdrawals/authorize', 'billing'], ['withdrawals/review', 'billing']]) await expect(call(`/internal/v1/${path}`, {}, role)).rejects.toThrow('scope');
     await expect(call('/internal/v1/provider/observe', { kind: 'verify', reference: '../transfer' }, 'evidence')).rejects.toThrow('denied'); expect(policy.releasedEnvironments).toEqual(['test']);
+  });
+
+  // ── PLAN-0200: rates, wait, card returns and disputes ─────────────────────
+  /** Replaces the starting deposit. */
+  const fresh = async () => { await q('DELETE FROM billing_transactions'); await q('DELETE FROM billing_provider_events'); };
+  const dispute = (reference: string, event = 'charge.dispute.create', id = 9001, change: object = {}) => ({ event, data: { id, domain: 'test', status: 'awaiting-merchant-feedback', resolution: null, transaction: { reference }, ...change } });
+  const intl = { country: 'US', own: 1400, fees: 250_000, terms: true };
+  async function askReturn(depositId: string, requestId: string = randomUUID()) {
+    const amount = await cardReturns.quote(owner, depositId), input = { requestId, depositId, amountUsdCents: amount.amountUsdCents, returnKobo: amount.returnKobo };
+    return { input, amount, row: await cardReturns.request(owner, input) };
+  }
+  test('a deposit waits 7 days from the time it was paid, and is shown as waiting', async () => {
+    await fresh(); await deposit(20000, { days: 6.9 }); await deposit(30000, { days: 7.1 });
+    const can = await withdrawals.availability(owner); expect(can).toMatchObject({ available: true, availableUsdCents: 30000, waiting: [{ amountUsdCents: 20000 }], cardDeposits: [] });
+    expect(Date.parse(can.waiting[0].readyAt) - Date.now()).toBeLessThan(3 * 3_600_000); await prepare(250);
+    await q("UPDATE billing_wallets SET balance_usd_cents=20000"); await q("DELETE FROM billing_transactions WHERE amount_usd_cents=30000"); await expect(prepare(5)).rejects.toThrow();
+  });
+  test('money deposited at 1396.69 is never paid out at 1443, and earnings use the rate of the day', async () => {
+    await fresh(); await deposit(50000, { own: 1396.69 }); await rate(1443); balance = 100_000_000;
+    const w = await ask(50); expect(w.quote).toMatchObject({ split: [{ amountUsdCents: 5000, rate: '1396.690000' }] });
+    await evidence.tick(); await approve([w]); await worker.tick(); const sent = submit.mock.calls[0][1]; expect(sent.amountKobo + sent.feeKobo).toBe(6_983_450);
+    await q("INSERT INTO billing_transactions(user_id,type,status,provider,reference,amount_usd_cents) VALUES($1,'ads_earning','completed','internal','earn',2000)", [owner]);
+    expect((await prepare(50)).quote.split).toEqual([{ depositId: null, amountUsdCents: 2000, rate: expect.stringMatching(/^1443\.0|^1442\.99/) }, { depositId: expect.any(String), amountUsdCents: 3000, rate: '1396.690000' }]);
+  });
+  const waiting = async (mid: number, reason = 'sudden_change') => { const p = providerRow(mid.toFixed(6)); await q('INSERT INTO billing_exchange_rates(usd_to_ngn,buy_rate,sell_rate,source,provider_updated_at,raw_main_response,refused_reason,fetched_at) VALUES($1,$2,$3,\'monierate\',$4,$5,$6,clock_timestamp())', [p.usdToNgn, p.buyRate, p.sellRate, p.providerUpdatedAt, p.rawMainResponse, reason]); };
+  test('a refused answer does not stop withdrawals, and Billing and the gateway use the lower rate while a sudden change waits', async () => {
+    const w = await ask(); await evidence.tick(); await approve([w]);
+    const sell = async () => Number((await prepare(20)).quote.rate), good = await sell();
+    // Refused answers leave the last good rate in use, and the approved payout is sent.
+    await q("UPDATE billing_exchange_rates SET fetched_at=fetched_at-interval '9 days'"); await waiting(good * 1.2); await waiting(good * 0.5, 'below_official_rate'); expect(await sell()).toBe(good);
+    await worker.tick(); expect(submit).toHaveBeenCalledTimes(1); expect(await status(w.reference)).toBe('processing');
+    // A sudden fall is used at once for withdrawals, before anyone accepts it.
+    await waiting(good * 0.9); expect(await sell()).toBeLessThan(good * 0.9);
+    const low = await ask(20); await evidence.tick(); await approve([low]); await worker.tick(); expect(submit).toHaveBeenCalledTimes(2);
+  });
+  test('after 5 days without a new rate nothing is priced or sent, and an approved rate entered by hand starts both again', async () => {
+    const w = await ask(); await evidence.tick(); await approve([w]); const before = submit.mock.calls.length;
+    await q("UPDATE billing_exchange_rates SET provider_updated_at=provider_updated_at-interval '5 days',raw_main_response=jsonb_set(raw_main_response,'{data,timestamp}',to_jsonb((raw_main_response#>>'{data,timestamp}')::bigint-432000000)) WHERE source='monierate'");
+    await expect(prepare(20)).rejects.toThrow(); await worker.tick(); expect(submit).toHaveBeenCalledTimes(before); expect(await status(w.reference)).toBe('pending');
+    // The gateway decides this from its own read, whatever Billing says.
+    expect(await client.availability(owner, 'test')).toMatchObject({ available: false, reason: 'temporarily_unavailable' });
+    const p = providerRow('1450'), at = Date.now(); await q("INSERT INTO billing_exchange_rates(usd_to_ngn,buy_rate,sell_rate,source,provider_updated_at,raw_main_response,accepted_by,requested_by,fetched_at) VALUES($1,$2,$3,'manual',$4,$5,$6,$7,clock_timestamp())", [p.usdToNgn, p.buyRate, p.sellRate, new Date(at), { setBy: owner, approvedBy: reviewer, proposalId: 'p', rate: '1450.000000', setAt: at, previous: null }, reviewer, owner]);
+    expect(Number((await prepare(20)).quote.rate)).toBeCloseTo(1450 * 0.985, 6);
+  });
+  test('requests that arrive together never take more than the money that finished its wait', async () => {
+    await fresh(); await deposit(9000); await deposit(41000, { days: 1 });
+    const many = await Promise.all([0, 1, 2].map(() => prepare(50))), proofs = [] as any[];
+    for (const w of many) { await forgetCodes(); const c = await authz.begin(owner, w.reference); proofs.push(await authz.confirm(owner, c.challengeId, codes[codes.length - 1])); }
+    const done = await Promise.allSettled(many.map((w, i) => withdrawals.requestWithdrawal({ ...w.full, ownerProof: proofs[i] })));
+    expect(done.filter(d => d.status === 'fulfilled')).toHaveLength(1); expect(await wallet()).toEqual({ available: 45000, locked: 5000 });
+  });
+  test('an international card deposit cannot be withdrawn; it goes back to the card once, less the fee', async () => {
+    await fresh(); const d = await deposit(50000, intl); expect(await withdrawals.availability(owner)).toMatchObject({ available: false, availableUsdCents: 0, cardDeposits: [{ depositId: d.id, amountUsdCents: 50000, canReturn: true }] });
+    await expect(prepare(50)).rejects.toThrow(); await evidence.tick();
+    const id = randomUUID(), both = await Promise.allSettled([askReturn(d.id, id), askReturn(d.id, id), askReturn(d.id)]);
+    expect(both.filter(x => x.status === 'fulfilled').length).toBeGreaterThan(0); expect(await wallet()).toEqual({ available: 0, locked: 50000 });
+    const [row] = await q('SELECT * FROM billing_card_returns'); expect(await q('SELECT count(*)::int AS n FROM billing_card_returns')).toEqual([{ n: 1 }]);
+    expect(row).toMatchObject({ amount_usd_cents: 50000, amount_ngn_kobo: 70_000_000 - 250_000, fee_ngn_kobo: 250_000 }); expect(refunds).toHaveLength(0);
+    await expect(cardReturns.approve(owner, row.id)).rejects.toThrow('own'); await q('DELETE FROM security_email_outbox');
+    const approved = await Promise.allSettled([cardReturns.approve(reviewer, row.id), cardReturns.approve(second, row.id)]); expect(approved.filter(x => x.status === 'fulfilled')).toHaveLength(1);
+    expect(refunds).toHaveLength(1); expect(refunds[0]).toMatchObject({ transaction: d.reference, amount: 69_750_000, currency: 'NGN' });
+    await expect(cardReturns.cancel(owner, row.id)).rejects.toThrow('already decided'); refunds[0].status = 'processed';
+    await Promise.all([cardReturns.settle(row.id), cardReturns.noticed(d.reference), cardReturns.settle(row.id)]);
+    expect(await wallet()).toEqual({ available: 0, locked: 0 }); expect(refunds).toHaveLength(1); expect(await emails()).toEqual(['card_return_sent']);
+    expect((await cardReturns.list(owner))[0]).toMatchObject({ status: 'completed', canCancel: false });
+  });
+  test('a lost refund answer is looked up and never sent again', async () => {
+    await fresh(); const d = await deposit(50000, intl); await evidence.tick(); const { row } = await askReturn(d.id);
+    refundAnswer = 'lost'; expect(await cardReturns.approve(reviewer, row.id)).toMatchObject({ status: 'sending' }); expect(refunds).toHaveLength(1);
+    const [saved] = refunds.splice(0); await cardReturns.settle(row.id); expect(refunds).toHaveLength(0); expect(await wallet()).toEqual({ available: 0, locked: 50000 });
+    refunds.push({ ...saved, status: 'processed' }); await cardReturns.settle(row.id); expect(refunds).toHaveLength(1); expect(await wallet()).toEqual({ available: 0, locked: 0 });
+  });
+  test('a refused, failed or cancelled card return gives the money back once', async () => {
+    await fresh(); const d = await deposit(50000, intl); await evidence.tick();
+    const a = await askReturn(d.id); await Promise.all([cardReturns.cancel(owner, a.row.id), cardReturns.cancel(owner, a.row.id)]); expect(await wallet()).toEqual({ available: 50000, locked: 0 });
+    await expect(cardReturns.approve(reviewer, a.row.id)).rejects.toThrow('already decided');
+    const b = await askReturn(d.id); await cardReturns.refuse(reviewer, b.row.id, 'Looks wrong'); expect(await wallet()).toEqual({ available: 50000, locked: 0 });
+    refundAnswer = 'refuse'; const c = await askReturn(d.id); expect(await cardReturns.approve(reviewer, c.row.id)).toMatchObject({ status: 'failed' }); await cardReturns.settle(c.row.id); expect(await wallet()).toEqual({ available: 50000, locked: 0 });
+    refundAnswer = 'ok'; const e = await askReturn(d.id); await cardReturns.approve(reviewer, e.row.id); refunds[0].status = 'failed'; await Promise.all([cardReturns.settle(e.row.id), cardReturns.settle(e.row.id)]); expect(await wallet()).toEqual({ available: 50000, locked: 0 });
+    expect((await emails()).filter(k => k !== 'card_return_received')).toEqual(['card_return_refused', 'card_return_failed', 'card_return_failed']);
+  });
+  test('the gateway refuses a card return that Billing changed', async () => {
+    await fresh(); const d = await deposit(50000, intl); await evidence.tick(); const { row } = await askReturn(d.id);
+    await q("UPDATE billing_card_returns SET amount_ngn_kobo=amount_ngn_kobo+1,status='sending',decided_by=$1,decided_at=now()", [reviewer]); expect(await client.sendCardReturn(row.id)).toMatchObject({ state: 'held' });
+    await q('UPDATE billing_card_returns SET amount_ngn_kobo=amount_ngn_kobo-1,decided_by=$1', [owner]).catch(() => undefined); expect(await client.sendCardReturn(row.id)).toMatchObject({ state: 'held' }); expect(refunds).toHaveLength(0);
+  });
+  test('part of a card deposit that was spent stays spent, and one without the new terms goes to support', async () => {
+    await fresh(); const d = await deposit(50000, intl); await q("INSERT INTO billing_transactions(user_id,type,status,provider,reference,amount_usd_cents) VALUES($1,'ads_spend','completed','internal','spend',20000)", [owner]); await q('UPDATE billing_wallets SET balance_usd_cents=30000');
+    expect(await cardReturns.quote(owner, d.id)).toMatchObject({ amountUsdCents: 30000, returnKobo: 42_000_000 - 250_000 });
+    await fresh(); const old = await deposit(30000, { ...intl, terms: false }); await expect(cardReturns.quote(owner, old.id)).rejects.toThrow('Contact support');
+  });
+  test('a dispute stops withdrawals and approved payouts until an administrator lifts it, and a repeat does not freeze again', async () => {
+    await fresh(); const d = await deposit(50000); const w = await ask(); await evidence.tick(); await approve([w]); await q('DELETE FROM security_email_outbox');
+    await Promise.all([holds.dispute(dispute(d.reference)), holds.dispute(dispute(d.reference))]); expect(await emails()).toEqual(['withdrawals_held']); expect(await emails(null)).toEqual(['dispute_opened']);
+    await worker.tick(); expect(submit).not.toHaveBeenCalled(); expect(await withdrawals.availability(owner)).toMatchObject({ available: false }); await expect(prepare(20)).rejects.toThrow();
+    await holds.dispute(dispute(d.reference, 'charge.dispute.resolve', 9001, { status: 'resolved', resolution: 'declined' })); await worker.tick(); expect(submit).not.toHaveBeenCalled();
+    const [open] = await holds.open(reviewer); expect(open).toMatchObject({ disputeStatus: 'resolved', resolution: 'declined', own: false });
+    await expect(holds.lift(owner, open.id, 'mine')).rejects.toThrow('own'); expect(await holds.lift(reviewer, open.id, 'Won')).toMatchObject({ stillHeld: false });
+    await holds.dispute(dispute(d.reference, 'charge.dispute.remind')); expect(await holds.open(reviewer)).toEqual([]);
+    await evidence.tick(); await payouts.dispatch(owner, w.reference); expect(submit).toHaveBeenCalledTimes(1);
+  });
+  test('the setup gives read-only logins the two new tables and nothing more, and a saved refund answer cannot be changed', async () => {
+    const access = require('../../../scripts/approval-computers-setup.cjs'), can = (what: string) => q(`SELECT has_table_privilege('p188_reader','billing_withdrawal_holds','${what}') AS ok`);
+    await q('REVOKE ALL ON billing_withdrawal_holds,billing_card_returns FROM p188_reader'); expect(await access.readersWithoutNewTables(admin)).toEqual(['p188_reader']);
+    await access.letReadersSeeNewTables(admin); expect(await access.readersWithoutNewTables(admin)).toEqual([]); expect(await can('SELECT')).toEqual([{ ok: true }]); expect(await can('INSERT,UPDATE,DELETE')).toEqual([{ ok: false }]);
+    const id = randomUUID(), save = (text: string) => pools.gateway.query(`${text} WHERE return_id=$1`, [id]); await pools.gateway.query("INSERT INTO financial_authority.card_returns(return_id,environment,deposit_reference,amount_kobo,owner_id,approved_by) VALUES($1,'test','r',1,'a','b')", [id]);
+    await expect(save('DELETE FROM financial_authority.card_returns')).rejects.toThrow(); await expect(save('UPDATE financial_authority.card_returns SET amount_kobo=2')).rejects.toThrow();
+    await save("UPDATE financial_authority.card_returns SET state='refused'"); await expect(save("UPDATE financial_authority.card_returns SET state='claimed'")).rejects.toThrow('cannot be changed');
+  });
+  test('a dispute and a withdrawal at the same moment leave nothing sent', async () => {
+    await fresh(); const d = await deposit(50000), w = await prepare(), c = await authz.begin(owner, w.reference), ownerProof = await authz.confirm(owner, c.challengeId, codes[codes.length - 1]);
+    await Promise.allSettled([holds.dispute(dispute(d.reference)), withdrawals.requestWithdrawal({ ...w.full, ownerProof })]); await evidence.tick(); await approve([w]).catch(() => undefined); await worker.tick(); expect(submit).not.toHaveBeenCalled();
+    await expect(holds.dispute(dispute(d.reference, 'charge.dispute.create', 1, { domain: 'live' }))).rejects.toThrow('Invalid'); await holds.dispute(dispute('not-ours', 'charge.dispute.create', 2)); expect(await emails(null)).toHaveLength(2);
   });
 });

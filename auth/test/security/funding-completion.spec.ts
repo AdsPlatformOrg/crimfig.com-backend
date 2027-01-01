@@ -4,17 +4,17 @@ import * as schema from '@crimfig/database/schema';
 import { WalletService } from '../../../api/billing-api/src/modules/wallet/wallet.service';
 import { WebhooksService } from '../../../api/billing-api/src/modules/webhooks/webhooks.service';
 import { PaystackService } from '../../../api/billing-api/src/modules/providers/paystack.service';
+import { fixedRate, fixedRates } from './crimfig-rate.fixture';
 const owner = 'owner';
 const requestId = '12345678-1234-4234-8234-123456789099';
 const intent = { id: 'intent', userId: owner, reference: 'crimfig-fund-fixture', type: 'wallet_fund', provider: 'paystack', status: 'pending',
-  amountUsdCents: 500, amountNgnKobo: 50000, idempotencyKey: null,
+  amountUsdCents: 500, amountNgnKobo: 50000, idempotencyKey: null, createdAt: new Date(),
   metadata: JSON.stringify({ fundingVersion: 2, expectedEmail: 'owner@example.test', saveCard: false }) };
 const proof = () => ({ reference: intent.reference, status: 'success', currency: 'NGN', domain: 'test', amount: 50000,
   metadata: { transactionId: intent.id, userId: owner }, customer: { email: 'owner@example.test' } });
 const provider = () => ({ paymentDomain: () => 'test', assertFundingConfiguration:jest.fn(), verifyWebhookSignature: () => true,
   verifyTransaction: jest.fn(async () => proof()), initializeTransaction: jest.fn(), chargeAuthorization: jest.fn() });
-const fx = { getUsdToNgnRate: async () => ({ rateId: 'persisted-quote', rate: 100 }),
-  convertUsdCentsToNgn: async (cents: number) => ({ ngnKobo: cents * 100 }) };
+const fx = fixedRates(fixedRate(100));
 // Adapter asserts real Drizzle predicates, receipt states and rollback. It is not a PostgreSQL lock-manager test.
 function database(balance = 0) {
   const dialect = new PgDialect();
@@ -31,9 +31,10 @@ function database(balance = 0) {
   };
   const operations = () => ({
       execute: async (query: any) => { locks.push(dialect.sqlToQuery(query).sql); },
-      select: () => {
+      select: (fields?: any) => {
         let table: any, predicate: any;
-        const run = () => structuredClone(state[tables.get(table)!].filter((row: any) => match(row, predicate)));
+        // The daily total. Limits are tested on real PostgreSQL.
+        const run = () => fields?.cents ? [{ cents: '0' }] : structuredClone(state[tables.get(table)!].filter((row: any) => match(row, predicate)));
         const chain: any = { from: (value: any) => { table = value; return chain; }, where: (value: any) => { predicate = value; return chain; },
           limit: async () => run(), for: async (mode: string) => { expect(mode).toBe('update'); return run(); }, then: (resolve: any, reject: any) => Promise.resolve(run()).then(resolve, reject) };
         return chain;
@@ -213,7 +214,7 @@ test('recovery is owner-scoped, does not requote or call provider, and preserves
   const store = database(), paystack = provider(); paystack.initializeTransaction.mockImplementation(async (input: any) => checkoutSession(input.reference));
   const wallet = new WalletService(store.db, fx as any, paystack as any);
   const first = await wallet.initializeFunding(initializeInput);
-  const restored = new WalletService(store.db, { getUsdToNgnRate: () => { throw Error('must not requote'); } } as any, paystack as any);
+  const restored = new WalletService(store.db, { forPayer: () => { throw Error('must not requote'); } } as any, paystack as any);
   expect((await restored.recoverFundingRequest(owner, requestId)).reference).toBe(first.reference);
   expect((await restored.initializeFunding(initializeInput)).amountNgn).toBe(first.amountNgn);
   await expect(restored.recoverFundingRequest('another-owner', requestId)).rejects.toThrow('not found');
@@ -255,7 +256,7 @@ test('PLAN0076 independent new deposit does not replay an earlier uncertain requ
 });
 test.each([[false], [undefined]])('PLAN0210 a new deposit needs a confirmed email (%s), and nothing is saved or sent to the provider', async confirmed => {
   const store = database(), paystack = provider(); store.state().users = confirmed === undefined ? [] : [{ id: owner, confirmed }];
-  const quote = jest.fn(), wallet = new WalletService(store.db, { ...fx, getUsdToNgnRate: quote } as any, paystack as any);
+  const quote = jest.fn(), wallet = new WalletService(store.db, { ...fx, forPayer: quote } as any, paystack as any);
   await expect(wallet.initializeFunding(initializeInput)).rejects.toMatchObject({ status: 403, response: { code: 'EMAIL_NOT_CONFIRMED', fundingOutcome: 'not_started' } });
   expect(store.state().intents).toHaveLength(1); expect(quote).not.toHaveBeenCalled(); expect(paystack.initializeTransaction).not.toHaveBeenCalled();
 });

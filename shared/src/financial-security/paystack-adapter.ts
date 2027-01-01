@@ -21,6 +21,7 @@ export function exactProviderTransfer(data: unknown, binding: WithdrawalBinding,
 export class ProviderRefusedError extends Error {}
 /** These may follow a request that Paystack accepted, or say nothing about it. */
 const UNCLEAR_STATUS = [408, 409, 425, 429];
+export const clearlyRefused = (status: number, body: any) => status >= 400 && status < 500 && !UNCLEAR_STATUS.includes(status) && body?.status === false && !body.data;
 /** Instantiate only inside the isolated executor. Fixed provider origin; no arbitrary URL or generic signing API. */
 export class IsolatedPaystackAdapter implements IsolatedPayoutAdapter {
   constructor(private readonly secret: string, private readonly environment: 'test' | 'live',
@@ -51,7 +52,7 @@ export class IsolatedPaystackAdapter implements IsolatedPayoutAdapter {
         recipient: binding.recipientCode, reference: binding.reference, reason: 'CrimFig Withdrawal' }),
     });
     const body: any = await response.json();
-    if (response.status >= 400 && response.status < 500 && !UNCLEAR_STATUS.includes(response.status) && body?.status === false && !body.data) throw new ProviderRefusedError('Provider refused the transfer');
+    if (clearlyRefused(response.status, body)) throw new ProviderRefusedError('Provider refused the transfer');
     if (!response.ok || body?.status !== true) throw new Error('Provider submission unconfirmed');
     let transfer: VerifiedProviderTransfer;
     if (Number.isSafeInteger(body.data?.recipient) && body.data.recipient > 0) {

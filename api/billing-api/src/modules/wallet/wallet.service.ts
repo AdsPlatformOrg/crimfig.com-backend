@@ -3,8 +3,10 @@ import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
 import { billingWallets, billingTransactions, billingSavedCards } from '@crimfig/database/schema';
-import { eq, sql, and } from 'drizzle-orm';
-import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
+import { eq, sql, and, gt, inArray, or } from 'drizzle-orm';
+import { CrimfigRateService } from '../exchange-rate/crimfig-rate.service';
+import { koboFor, rateText } from '../exchange-rate/crimfig-rate';
+import { CARD_RETURN_TERMS, CHECKOUT_LIFETIME_MS, DEPOSIT_DAY_MS, lateCredit, MAX_DAILY_DEPOSITS_USD_CENTS, MAX_DEPOSIT_USD_CENTS, paidAt } from './funding-rules';
 import { createHash } from 'crypto';
 import {fundingCallback} from './funding-callback';
 import { PaystackService } from '../providers/paystack.service';
@@ -16,7 +18,7 @@ export class WalletService {
   constructor(
     @Inject(DATABASE_TOKEN)
     private readonly db: NodePgDatabase<typeof schema>,
-    private readonly fxService: ExchangeRateService,
+    private readonly rates: CrimfigRateService,
     private readonly paystackService: PaystackService,
   ) {}
 
@@ -51,18 +53,18 @@ export class WalletService {
   }
 
   /**
-   * Get wallet balance overview with USD and current NGN equivalent
+   * Get wallet balance overview with USD and its naira value at the withdrawal rate.
+   * Before the first CrimFig rate only the dollars show, and the naira value is null.
    */
   async getBalance(userId: string) {
     const wallet = await this.getOrCreateWallet(userId);
-    const fx = await this.fxService.getUsdToNgnRate();
+    const rate = await this.rates.forVisitor(), pay = rate ?? await this.rates.payment();
 
     const availableUsdCents = wallet.balanceUsdCents;
     const lockedUsdCents = wallet.lockedUsdCents;
     const totalUsdCents = availableUsdCents + lockedUsdCents;
 
-    const availableNgn = await this.fxService.convertUsdCentsToNgn(availableUsdCents, fx);
-    const totalNgn = await this.fxService.convertUsdCentsToNgn(totalUsdCents, fx);
+    const availableKobo = rate && koboFor(availableUsdCents, rate.sellMicros), totalKobo = rate && koboFor(totalUsdCents, rate.sellMicros);
 
     return {
       userId,
@@ -74,14 +76,17 @@ export class WalletService {
         totalCents: totalUsdCents,
         totalAmount: totalUsdCents / 100,
       },
-      ngnEquivalent: {
-        availableKobo: availableNgn.ngnKobo,
-        availableAmount: availableNgn.ngnAmount,
-        totalKobo: totalNgn.ngnKobo,
-        totalAmount: totalNgn.ngnAmount,
-        exchangeRate: fx.rate,
-        rateSource: fx.source,
+      ngnEquivalent: rate && {
+        availableKobo,
+        availableAmount: availableKobo! / 100,
+        totalKobo,
+        totalAmount: totalKobo! / 100,
+        exchangeRate: rate.sell,
+        rateSource: 'CrimFig rate',
       },
+      /** Naira per dollar for adding money. Null only before the first good rate. */
+      buyRate: pay?.buy ?? null,
+      withdrawalsPaused: !rate,
       updatedAt: wallet.updatedAt,
     };
   }
@@ -97,6 +102,7 @@ export class WalletService {
     saveCard?: boolean;
     savedCardId?: string;
     callbackUrl?: string;
+    cardReturnTerms?: string;
   }) {
     const usdCents = Math.round(params.amountUsd * 100);
     if (!Number.isFinite(params.amountUsd) || !Number.isSafeInteger(usdCents) || usdCents < 100 || usdCents > 2147483647 ||
@@ -119,12 +125,13 @@ export class WalletService {
       const code=data&&typeof data==='object'&&'code' in data?String(data.code):'FUNDING_GATEWAY_NOT_READY';
       throw new ServiceUnavailableException({code:['PROVIDER_GATEWAY_NOT_CONFIGURED','PROVIDER_WORKLOAD_NOT_CONFIGURED','PROVIDER_RECEIPT_KEYS_NOT_CONFIGURED'].includes(code)?code:'FUNDING_GATEWAY_NOT_READY',message:'Checkout setup is unavailable. Contact support.',fundingOutcome:'not_started'});
     }
-    const {fx,conversion}=await (async()=>{
+    if (usdCents > MAX_DEPOSIT_USD_CENTS) throw this.overLimit(`You can add up to $${MAX_DEPOSIT_USD_CENTS / 100} at a time.`);
+    const {fx,ngnKobo}=await (async()=>{
       try{
-        const fx=await this.fxService.getUsdToNgnRate(),conversion=await this.fxService.convertUsdCentsToNgn(usdCents,fx);
-        if(!fx.rateId||!Number.isFinite(fx.rate)||fx.rate<=0||!Number.isSafeInteger(conversion.ngnKobo)||conversion.ngnKobo<=0||conversion.ngnKobo>2147483647)throw new Error('Invalid quote');
-        return {fx,conversion};
-      }catch{throw new ServiceUnavailableException({code:'FUNDING_QUOTE_UNAVAILABLE',message:'A fresh persisted funding quote is unavailable.',fundingOutcome:'not_started'});}
+        const fx=await this.rates.forPayer(),ngnKobo=fx?koboFor(usdCents,fx.buyMicros):0;
+        if(!fx||!Number.isSafeInteger(ngnKobo)||ngnKobo<=0||ngnKobo>2147483647)throw new Error('Invalid quote');
+        return {fx,ngnKobo};
+      }catch{throw new ServiceUnavailableException({code:'FUNDING_QUOTE_UNAVAILABLE',message:'The CrimFig rate is not available, so this payment did not start. Try again later.',fundingOutcome:'not_started'});}
     })();
     const claim = await this.db.transaction(async tx => {
       await tx.execute(sql`set local lock_timeout = '5s'`);
@@ -134,11 +141,21 @@ export class WalletService {
       if (prior) {
         if (prior.userId !== params.userId || prior.type !== 'wallet_fund' || prior.provider !== 'paystack') throw new ConflictException('Funding request requires reconciliation');
         this.fundingRequestView(prior, binding); return { intent: prior, created: false }; }
+      // One person's new checkouts are counted one at a time, so requests that arrive together cannot pass the limit.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`funding-limit:${params.userId}`}, 0))`);
+      const since = new Date(Date.now() - DEPOSIT_DAY_MS);
+      const [day] = await tx.select({ cents: sql<string>`coalesce(sum(coalesce(${billingTransactions.grossAmountUsdCents}, ${billingTransactions.amountUsdCents})), 0)` }).from(billingTransactions)
+        .where(and(eq(billingTransactions.userId, params.userId), eq(billingTransactions.type, 'wallet_fund'), inArray(billingTransactions.status, ['pending', 'completed']),
+          or(gt(billingTransactions.createdAt, since), and(eq(billingTransactions.status, 'completed'), gt(billingTransactions.updatedAt, since)))));
+      const left = MAX_DAILY_DEPOSITS_USD_CENTS - Number(day.cents);
+      if (usdCents > left) throw this.overLimit(`You can add up to $${MAX_DAILY_DEPOSITS_USD_CENTS / 100} in 24 hours, counting checkouts you have not paid. ${left > 0 ? `You can add $${(left / 100).toFixed(2)} more now.` : 'Try again tomorrow.'}`);
+      const quoteExpiresAt = new Date(Date.now() + CHECKOUT_LIFETIME_MS).toISOString();
       const [intent] = await tx.insert(billingTransactions).values({
         userId: params.userId, type: 'wallet_fund', status: 'pending', provider: 'paystack', reference,
-        amountUsdCents: usdCents, amountNgnKobo: conversion.ngnKobo, exchangeRateId: fx.rateId,
-        exchangeRateNumeric: fx.rate.toFixed(6),
-        metadata: JSON.stringify({ fundingVersion: 2, expectedEmail, saveCard: binding.saveCard,
+        amountUsdCents: usdCents, amountNgnKobo: ngnKobo, exchangeRateId: fx.rateId,
+        exchangeRateNumeric: rateText(fx.buyMicros),
+        metadata: JSON.stringify({ fundingVersion: 2, expectedEmail, saveCard: binding.saveCard, quoteExpiresAt,
+          ...(params.cardReturnTerms === CARD_RETURN_TERMS ? { cardReturnTerms: CARD_RETURN_TERMS } : {}),
           fundingRequestId: params.requestId.toLowerCase(), initialization: { state: 'started', ...binding },
           description: `Fund Wallet $${(usdCents / 100).toFixed(2)} USD` }),
       }).returning();
@@ -148,7 +165,7 @@ export class WalletService {
     // Only the transaction that created the durable claim may call initialize. No replay/lease expiry.
     try {
       const session = await this.paystackService.initializeTransaction({
-        email: params.userEmail, amountKobo: conversion.ngnKobo, reference, callbackUrl: callback.href,
+        email: params.userEmail, amountKobo: ngnKobo, reference, callbackUrl: callback.href,
         metadata: { transactionId: claim.intent.id, userId: params.userId, usdCents },
       });
       const checkout = new URL(session.authorization_url);
@@ -171,6 +188,15 @@ export class WalletService {
       throw new ServiceUnavailableException({ message: 'Checkout could not be confirmed. Check this payment or retry the same request.',code:'FUNDING_INITIALIZATION_UNCONFIRMED',fundingOutcome:'unknown',
         requestId: params.requestId.toLowerCase(), reference, transactionId: claim.intent.id });
     }
+  }
+
+  private overLimit(message: string) {
+    return new BadRequestException({ statusCode: 400, code: 'FUNDING_LIMIT', message, fundingOutcome: 'not_started' });
+  }
+  /** Checkouts made before PLAN-0200 have no saved end time. They get the same 30 minutes. */
+  private quoteExpiry(intent: typeof billingTransactions.$inferSelect, metadata: any) {
+    const saved = Date.parse(metadata?.quoteExpiresAt ?? '');
+    return Number.isFinite(saved) ? saved : intent.createdAt.getTime() + CHECKOUT_LIFETIME_MS;
   }
 
   private fundingRequestReference(userId: string, requestId: string) {
@@ -200,13 +226,14 @@ export class WalletService {
     if (metadata.fundingVersion !== 2 || !metadata.fundingRequestId ||
         intent.reference !== this.fundingRequestReference(intent.userId, metadata.fundingRequestId) ||
         !Number.isSafeInteger(intent.amountUsdCents) || intent.amountUsdCents < 100 || intent.amountUsdCents > 2147483647 ||
-        initialization?.amountUsdCents !== intent.amountUsdCents || !Number.isSafeInteger(intent.amountNgnKobo) || intent.amountNgnKobo! <= 0 || !['started', 'ready'].includes(initialization?.state) ||
+        initialization?.amountUsdCents !== (metadata.lateCredit?.quotedUsdCents ?? intent.amountUsdCents) || !Number.isSafeInteger(intent.amountNgnKobo) || intent.amountNgnKobo! <= 0 || !['started', 'ready'].includes(initialization?.state) ||
         (binding && Object.entries(binding).some(([key, value]) => initialization[key] !== value))) {
       throw new ConflictException('Funding request ID is already bound to different payment details or requires reconciliation');
     }
     if (!['pending', 'completed'].includes(intent.status)) throw new ConflictException('Funding request requires reconciliation');
     let authorizationUrl: string | undefined;
-    if (intent.status === 'pending' && initialization.state === 'ready') {
+    const quoteExpiresAt = this.quoteExpiry(intent, metadata), expired = intent.status === 'pending' && quoteExpiresAt <= Date.now();
+    if (intent.status === 'pending' && initialization.state === 'ready' && !expired) {
       if (initialization.domain !== this.paystackService.paymentDomain()) throw new ConflictException('Stored checkout belongs to a different payment mode');
       const url = new URL(initialization.checkoutUrl);
       if (url.origin !== 'https://checkout.paystack.com' || url.username || url.password || url.hash) throw new ConflictException('Stored checkout requires reconciliation');
@@ -214,6 +241,7 @@ export class WalletService {
     }
     return { status: intent.status, requestId: metadata.fundingRequestId, reference: intent.reference,
       transactionId: intent.id, amountUsd: intent.amountUsdCents / 100, amountNgn: intent.amountNgnKobo! / 100,
+      rate: Number(intent.exchangeRateNumeric), quoteExpiresAt: new Date(quoteExpiresAt).toISOString(), expired,
       checkoutReady: Boolean(authorizationUrl), ...(authorizationUrl ? { authorizationUrl } : {}) };
   }
 
@@ -267,7 +295,10 @@ export class WalletService {
       }
       await tx.insert(billingWallets).values({ userId: intent.userId, balanceUsdCents: 0, lockedUsdCents: 0 }).onConflictDoNothing({ target: billingWallets.userId });
       const [wallet] = await tx.select().from(billingWallets).where(eq(billingWallets.userId, intent.userId)).for('update');
-      const balance = wallet?.balanceUsdCents + intent.amountUsdCents;
+      const now = Date.now(), paid = paidAt(data, now);
+      const late = paid > this.quoteExpiry(intent, metadata) ? lateCredit(data.amount, intent.amountUsdCents, await this.rates.lastGood(tx)) : null;
+      const credited = late?.amountUsdCents ?? intent.amountUsdCents;
+      const balance = wallet?.balanceUsdCents + credited;
       if (!wallet || !Number.isInteger(wallet.balanceUsdCents) || wallet.balanceUsdCents < 0 || !Number.isSafeInteger(balance) || balance > 2147483647) {
         throw new ConflictException('Wallet balance requires reconciliation or exceeds its limit');
       }
@@ -275,7 +306,9 @@ export class WalletService {
         .where(eq(billingWallets.userId, intent.userId));
       const [record] = await tx.update(billingTransactions).set({ status: 'completed', idempotencyKey: key,
         balanceBeforeUsdCents: wallet.balanceUsdCents, balanceAfterUsdCents: balance, updatedAt: new Date(),
-        metadata: JSON.stringify({ ...metadata, fundingCompletion: { version: 2, reference: data.reference, currency: data.currency,
+        // The deposit now carries the rate it was really credited at. The quote stays in the gross amount and metadata.
+        ...(late ? { amountUsdCents: credited, grossAmountUsdCents: intent.amountUsdCents, exchangeRateId: late.rate.rateId, exchangeRateNumeric: rateText(late.rate.buyMicros) } : {}),
+        metadata: JSON.stringify({ ...metadata, ...(late ? { lateCredit: { quotedUsdCents: intent.amountUsdCents, quotedRateId: intent.exchangeRateId, paidAt: new Date(paid).toISOString() } } : {}), fundingCompletion: { version: 2, reference: data.reference, currency: data.currency,
           domain: data.domain, amountNgnKobo: data.amount } }),
       }).where(eq(billingTransactions.id, intent.id)).returning();
       return record;
