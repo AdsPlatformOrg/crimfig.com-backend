@@ -314,8 +314,8 @@ export class EmailService {
   }
 
   buildSupportEmailContent(kind: string, ticket: { id: string; ticket_number: string }) {
-    const target = new URL(kind === 'staff' ? '/admin/support' : '/support', config.APP.AUTH_WEB_URL);
-    target.searchParams.set('ticket', ticket.id);
+    const list = kind === 'staff' ? '/admin/support' : '/support';
+    const target = new URL(`${list}/${encodeURIComponent(ticket.id)}`, config.APP.AUTH_WEB_URL);
     const text = kind === 'ack'
       ? `We received request ${ticket.ticket_number}. Sign in to view your request: ${target.href} — or email support@crimfig.com.`
       : kind === 'reply'
