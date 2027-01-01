@@ -6,6 +6,16 @@ const each = (changes: (userId: string) => ReturnType<typeof sql>[]): DeletionWo
 /** Ends with this until the row itself is removed. `.invalid` can never receive mail. */
 export const DELETED_EMAIL_DOMAIN = '@deleted.invalid';
 
+/** The code uses these tables but no migration makes them, so a database may not have them. Cleared wherever they exist. Order matters: clicks are found through the codes. */
+const UNMIGRATED: readonly [table: string, needs: string[], change: (user: ReturnType<typeof sql>) => ReturnType<typeof sql>][] = [
+  ['growth_link_clicks', ['growth_referral_codes'], user => sql`DELETE FROM growth_link_clicks WHERE code IN (SELECT code FROM growth_referral_codes WHERE user_id=${user})`],
+  ['growth_link_clicks', ['growth_share_links'], user => sql`DELETE FROM growth_link_clicks WHERE code IN (SELECT share_code FROM growth_share_links WHERE user_id=${user})`],
+  // The other person's referral record stays, without this person's device, address or named code.
+  ['growth_referrals', [], user => sql`UPDATE growth_referrals SET device_fingerprint_hash=NULL,signup_ip=NULL,rejection_reason=NULL WHERE referee_id=${user}`],
+  ['growth_referrals', [], user => sql`UPDATE growth_referrals SET referral_code='deleted' WHERE referrer_id=${user}`],
+  ...['growth_referral_codes', 'growth_share_links', 'user_notifications', 'notification_preferences', 'analytics_events'].map(table => [table, [], (user: ReturnType<typeof sql>) => sql`DELETE FROM ${sql.identifier(table)} WHERE user_id=${user}`] as [string, string[], any]),
+];
+
 /** What Auth deletes. Each step can run again with the same result. */
 export const AUTH_DELETION_STEPS: Record<string, DeletionWork> = {
   sign_in: each(userId => [
@@ -32,10 +42,17 @@ export const AUTH_DELETION_STEPS: Record<string, DeletionWork> = {
       sql`DELETE FROM support_messages WHERE ticket_id IN ${tickets}`, sql`DELETE FROM support_tickets WHERE user_id=${userId}::uuid AND category<>'billing'`,
     ];
   }),
-  activity: each(userId => [
-    sql`UPDATE audit_logs SET user_id=NULL,resource_id=NULL,ip_address=NULL,user_agent=NULL,metadata=NULL WHERE user_id=${userId}::uuid`,
-    sql`UPDATE error_monitor_occurrences SET actor_user_id=NULL,device_type=NULL,country_code=NULL,sanitized_context='{}'::jsonb,diagnostics=NULL WHERE actor_user_id=${userId}::uuid`,
-  ]),
+  activity: job => deletionChange(job, async tx => {
+    const userId = job.userId;
+    for (const change of [
+      sql`UPDATE audit_logs SET user_id=NULL,resource_id=NULL,ip_address=NULL,user_agent=NULL,metadata=NULL WHERE user_id=${userId}::uuid`,
+      sql`UPDATE error_monitor_occurrences SET actor_user_id=NULL,device_type=NULL,country_code=NULL,sanitized_context='{}'::jsonb,diagnostics=NULL WHERE actor_user_id=${userId}::uuid`,
+    ]) await tx.execute(change);
+    for (const [table, needs, change] of UNMIGRATED) {
+      const found = await tx.execute(sql`SELECT bool_and(to_regclass('public.'||name) IS NOT NULL) AS ok FROM unnest(string_to_array(${[table, ...needs].join(',')},',')) AS name`);
+      if ((found.rows[0] as { ok: boolean }).ok) await tx.execute(change(sql`${userId}::uuid`));
+    }
+  }),
   /** Last. Every other step and our last email are finished, so the address can go and the case can close. */
   address: job => deletionChange(job, async tx => {
     const user = sql`${job.userId}::uuid`;

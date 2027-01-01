@@ -6,7 +6,7 @@ const list = (names: string) => names.trim().split(/\s+/);
 export const DELETION_TABLES = {
   /** A step deletes the rows, or empties the personal fields. */
   changed: list(`
-    admin_security_reads ads_advertiser_api_keys ads_campaign_category_changes ads_campaign_changes ads_campaign_mutations ads_campaign_submissions ads_campaigns ads_conversions
+    admin_security_reads analytics_events growth_link_clicks growth_referral_codes growth_referrals growth_share_links notification_preferences user_notifications ads_advertiser_api_keys ads_campaign_category_changes ads_campaign_changes ads_campaign_mutations ads_campaign_submissions ads_campaigns ads_conversions
     ads_creative_stacks ads_creatives ads_embed_run_audits ads_media_asset_locations ads_media_assets ads_moderation_decisions ads_promoter_apps ads_promoter_websites ads_promoters
     ads_reels_consents ads_setup_checks ads_user_table_preferences ads_wordpress_installations adstation_direct_campaigns adstation_slots audit_logs auth_financial_totp_uses
     auth_mfa_attempts auth_mfa_resets auth_security_changes auth_sign_in_email_codes billing_bank_accounts billing_provider_events billing_saved_cards billing_transactions
@@ -34,5 +34,5 @@ export const DELETION_TABLES = {
     reward_issuance_periods reward_program_allocations reward_reconciliation_approvals reward_reconciliation_reviews rewards_fund rewards_fund_ledger rewards_fund_settings
     rewards_settings_proposals`),
 };
-/** Released by PLAN-0200, which may come before or after this. */
-export const NOT_HERE_YET = ['billing_withdrawal_holds', 'billing_card_returns'];
+/** In the code, but no released migration makes them. The first two come with PLAN-0200. */
+export const NOT_HERE_YET = ['billing_withdrawal_holds', 'billing_card_returns', 'analytics_events', 'growth_link_clicks', 'growth_referral_codes', 'growth_referrals', 'growth_share_links', 'notification_preferences', 'user_notifications'];

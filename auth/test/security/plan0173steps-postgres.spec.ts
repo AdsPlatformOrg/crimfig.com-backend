@@ -196,6 +196,19 @@ jest.setTimeout(30_000);
     await finish(id); await expect(AUTH_DELETION_STEPS.profile({ db, caseId: id, userId: closing })).rejects.toThrow('ACCOUNT_NOT_CLOSED');
   });
 
+  test('tables that no migration makes are cleared where they exist', async () => {
+    const { getTableConfig } = require('drizzle-orm/pg-core'), w = `zq${randomUUID().replaceAll('-', '').slice(0, 20)}`, who = await person(), friend = await person(), tables = [schema.growthReferralCodes, schema.growthReferrals, schema.growthShareLinks, schema.growthLinkClicks, schema.analyticsEvents, schema.userNotifications, schema.notificationPreferences];
+    for (const table of tables) { const { name, columns } = getTableConfig(table); await sql(`CREATE TABLE ${name}(${columns.map((c: any) => `"${c.name}" ${c.enumValues?.length ? 'text' : c.getSQLType()}`).join(',')})`); }
+    try {
+      await sql('INSERT INTO growth_referral_codes(user_id,code) VALUES($1,$2),($3,$4)', [who, w, friend, 'FRIEND']); await sql('INSERT INTO growth_share_links(user_id,share_code) VALUES($1,$2)', [who, `s${w}`]); await sql("INSERT INTO growth_link_clicks(code,ip_address) VALUES($1,'1'),($2,'2'),('FRIEND','3')", [w, `s${w}`]);
+      await sql('INSERT INTO growth_referrals(referrer_id,referee_id,referral_code,signup_ip,status) VALUES($1,$2,$3,$4,$5),($2,$1,$6,$3,$5)', [who, friend, w, 'friend-ip', 'qualified', 'FRIEND']);
+      await sql('INSERT INTO analytics_events(user_id,path) VALUES($1,$2),($3,$4)', [who, w, friend, 'kept']); await sql('INSERT INTO user_notifications(user_id,title) VALUES($1,$2),($3,$4)', [who, w, friend, 'kept']); await sql('INSERT INTO notification_preferences(user_id) VALUES($1),($2)', [who, friend]);
+      const id = await close(who); await finish(id); expect(await state(id)).toBe('done'); expect(await find(w)).toEqual({});
+      expect(await sql('SELECT referrer_id,referral_code,signup_ip,status FROM growth_referrals ORDER BY referral_code')).toEqual(expect.arrayContaining([{ referrer_id: who, referral_code: 'deleted', signup_ip: 'friend-ip', status: 'qualified' }, { referrer_id: friend, referral_code: 'FRIEND', signup_ip: null, status: 'qualified' }]));
+      for (const table of ['growth_referral_codes', 'growth_link_clicks', 'analytics_events', 'user_notifications', 'notification_preferences']) expect(await sql(`SELECT 1 FROM ${table}`)).toHaveLength(1);
+    } finally { for (const table of tables) await sql(`DROP TABLE ${getTableConfig(table).name}`); }
+  });
+
   test('the address waits for the last email and for the steps done outside', async () => {
     const who = await person(), id = await close(who); await run(); await tick(id); await run(); expect(await waiting(id)).toEqual(['address']);
     await emails.dispatch(); await run(); expect(await state(id)).toBe('done');
