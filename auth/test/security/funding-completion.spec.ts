@@ -309,6 +309,11 @@ test('PLAN0219 the deposit limits and confirmed email still apply to saved cards
   await expect(wallet.initializeFunding(cardInput)).rejects.toMatchObject({ response: { code: 'EMAIL_NOT_CONFIRMED' } });
   expect(paystack.chargeAuthorization).not.toHaveBeenCalled(); expect(store.state().intents).toHaveLength(0);
 });
+test('PLAN0219 a saved card is not charged while the CrimFig rate is stopped', async () => {
+  const store = cardStore(), paystack = cardProvider('success');
+  await expect(new WalletService(store.db, fixedRates(null), paystack).initializeFunding(cardInput)).rejects.toMatchObject({ response: { code: 'FUNDING_QUOTE_UNAVAILABLE', fundingOutcome: 'not_started' } });
+  expect(store.state().intents).toHaveLength(0); expect(paystack.chargeAuthorization).not.toHaveBeenCalled();
+});
 test('PLAN0219 a declined card is failed, credits nothing, is not sent again, and another try can follow', async () => {
   const store = cardStore(), paystack = cardProvider('failed'), wallet = new WalletService(store.db, fx as any, paystack);
   const first = await wallet.initializeFunding(cardInput);
