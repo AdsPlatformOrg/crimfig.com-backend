@@ -201,10 +201,6 @@ export class FirebaseStorageService implements OnModuleInit, MediaStorageAdapter
   async deleteObject(key: string): Promise<void> {
     const bucket = this.getBucket();
     if (!bucket) return;
-    try {
-      await bucket.file(key).delete({ ignoreNotFound: true });
-    } catch {
-      // Ignored
-    }
+    await bucket.file(key).delete({ ignoreNotFound: true });
   }
 }

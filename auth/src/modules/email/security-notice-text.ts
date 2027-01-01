@@ -1,17 +1,17 @@
 import type { SecurityEmailKind } from '@crimfig/database/schema';
 
-/** The confirmation email has its own layout and link, so it is not a notice. */
-export type NoticeKind = Exclude<SecurityEmailKind, 'confirm_email'>;
+/** These two make their own link, so they are not plain notices. */
+export type NoticeKind = Exclude<SecurityEmailKind, 'confirm_email' | 'deletion_confirm'>;
 
 const NOT_YOU = 'If this was not you, change your password and contact support right away.';
 const usd = (cents: unknown) => `$${(Number(cents) / 100).toFixed(2)}`;
 const CHECK_ADMINS = 'If you did not expect this, check the administrator list right away.';
 const areas: Record<string, string> = { ads: 'Ads', auth: 'Accounts', billing: 'Billing', auth_finance: 'Withdrawal approvals' };
-const ratePauses: Record<string, string> = { no_rate: 'No rate has been saved yet.', rate_too_old: 'The last rate is more than 24 hours old.', sudden_change: 'The rate moved more than 5% at once. An administrator can accept it on the Security page in Billing.',
+const ratePauses: Record<string, string> = { no_rate: 'No rate has been saved yet.', rate_too_old: 'The new rate was already more than 24 hours old.', last_rate_too_old: 'The last good rate is more than 5 days old.', check_failed: 'No usable answer came back.', official_rate_missing: 'The official rate used for comparison is missing.', sudden_change: 'The rate moved more than 5% at once. An administrator can accept it on the Security page in Billing.',
   below_official_rate: 'The rate is below the official rate.', too_far_above_official_rate: 'The rate is more than 15% above the official rate.', buy_not_above_sell: 'The buy rate is not above the sell rate.' };
 const wait = 'Withdrawals wait 48 hours after this change.';
 /** Account owners never see why staff made a decision. Admin emails never name the account owner. */
-export function securityNoticeText(kind: NoticeKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string; link?: { label: string; path: string } } {
+export function securityNoticeText(kind: NoticeKind, detail: Record<string, unknown>): { subject: string; body: string; ignore?: string; code?: string; link?: { label: string; path: string; site?: 'auth' } } {
   const amount = usd(detail.amountUsdCents), bank = `${detail.bankName}, account ending ${detail.bankEnding}`;
   const reason = detail.reason ? ` Reason: ${String(detail.reason).replace(/[.\s]*$/, '')}.` : '';
   const campaign = `/campaigns/${detail.campaignId}`, website = `/publisher/websites/${detail.websiteId}`;
@@ -39,7 +39,10 @@ export function securityNoticeText(kind: NoticeKind, detail: Record<string, unkn
     case 'withdrawal_refused': return { subject: 'Your withdrawal was not approved', body: `Your withdrawal of ${amount} was not approved. The money is back in your CrimFig wallet. Contact support if you have questions.` };
     case 'withdrawal_returned': return { subject: 'Your withdrawal was returned', body: `The withdrawal could not be completed, so ${amount} is back in your CrimFig wallet. Check your bank account details before you try again.` };
     case 'withdrawal_confirm_again': return { subject: 'Confirm your withdrawal again', body: `The CrimFig rate or the amount you will receive changed since you asked to withdraw ${amount}. Open Billing to confirm the new amount or cancel the request.` };
-    case 'rate_problem': return { subject: 'Check the CrimFig rate', body: `The newest exchange rate is not in use. ${ratePauses[String(detail.reason)] ?? 'Check the rate source.'} Payments and withdrawals continue at the last good CrimFig rate, so check this soon.` };
+    case 'rate_problem': return { subject: 'Payments and withdrawals are paused', body: `${ratePauses[String(detail.reason)] ?? 'There is no usable rate.'} New payments and withdrawals are paused until a good rate arrives or a Platform Admin enters one on the Security page in Billing and another approves it.` };
+    case 'rate_approval_needed': return { subject: 'A CrimFig rate is waiting for your approval', body: `A Platform Admin entered a market rate of ₦${Number(detail.rate).toFixed(2)} for $1.${detail.previousRate ? ` The last rate was ₦${Number(detail.previousRate).toFixed(2)}.` : ''} It is not used until another Platform Admin approves it on the Security page in Billing. If nobody does within 24 hours, it ends. Payments and withdrawals may be paused until then.`, ignore: CHECK_ADMINS };
+    case 'rate_set_by_hand': return { subject: 'The CrimFig rate was set by hand', body: `Two Platform Admins set the market rate for $1 to ₦${Number(detail.rate).toFixed(2)}.${detail.previousRate ? ` The last rate was ₦${Number(detail.previousRate).toFixed(2)}.` : ''} The next good automatic rate replaces it. The Security page in Billing shows who entered and approved it.`, ignore: CHECK_ADMINS };
+    case 'rate_check_failed': return { subject: 'A CrimFig rate check failed', body: `${ratePauses[String(detail.reason)] ?? 'The newest rate could not be used.'} Failed at: ${String(detail.failedAt).replace('T', ' ').replace('Z', ' UTC')}. The last good rate stays in use until it is 5 days old.`, code: String(detail.stack ?? '') };
     case 'dispute_opened': return { subject: 'A card payment was disputed', body: `Paystack reported a dispute on payment ${detail.reference}. ${detail.held ? 'Withdrawals for that account are stopped. Check the dispute, then decide on the Security page in Billing.' : 'It does not match a CrimFig account, so nothing was stopped. Check it in Paystack.'}` };
     case 'dispute_closed': return { subject: 'A payment dispute was closed', body: `Paystack closed the dispute on payment ${detail.reference}. Result: ${detail.resolution}. Withdrawals for that account stay stopped until an administrator allows them again.` };
     case 'withdrawals_held': return { subject: 'Your withdrawals are paused', body: 'A payment to your CrimFig wallet was disputed with the bank, so withdrawals are paused while we check it. Contact support if you have questions.' };
@@ -55,6 +58,12 @@ export function securityNoticeText(kind: NoticeKind, detail: Record<string, unkn
     case 'computer_failed': return { subject: 'Your approval computer could not be registered', body: 'The request was approved, but the computer could not be registered. Ask again on the Security page in the Billing administration console.' };
     case 'approval_needed': return { subject: 'A withdrawal needs your approval', body: `A request to withdraw ${amount} is waiting. Open Withdrawals in the Billing administration console.` };
     case 'approval_reminder': return { subject: 'Withdrawals are still waiting', body: `${detail.count} withdrawal request${detail.count === 1 ? ' has' : 's have'} waited more than 24 hours. Open Withdrawals in the Billing administration console.` };
+    case 'deletion_received': return { subject: 'We received your request to delete your account', body: `We will check your request and finish it by ${String(detail.dueAt).slice(0, 10)}. Until then you can cancel it in your profile.`,
+      ignore: 'If this was not you, cancel the request and change your password right away.', link: { label: 'Open your profile', path: '/profile', site: 'auth' } };
+    case 'deletion_refused': return { subject: 'Your account was not deleted', body: `We could not delete your CrimFig account.${reason} Contact support if you have questions.`, link: { label: 'Contact support', path: '/support', site: 'auth' } };
+    case 'deletion_due': return { subject: 'An account deletion request is due soon', body: `A request to delete an account must be finished by ${String(detail.dueAt).slice(0, 10)}.`, link: { label: 'Open the request', path: `/admin/deletions/${detail.caseId}`, site: 'auth' } };
+    case 'deletion_done': return { subject: 'Your account is closed', body: 'Your CrimFig account is closed and your personal data is being deleted. We keep payment records for as long as the law requires. This is our last email to this address about your account.' };
+    case 'deletion_recorded': return { subject: 'An account was deleted', body: `Account ID: ${detail.accountId}. Keep this email. If a backup is ever restored, delete this account again.` };
     case 'withdrawal_checks_stopped': return { subject: 'Withdrawal safety checks have stopped', body: 'The withdrawal safety checks have not reported for over 10 minutes. No withdrawal is sent until they work again. Check the financial worker service.' };
     case 'review_requested': {
       const ads = Number(detail.newAds) || 0, link = { label: 'Open the review', path: `/admin/moderation?submission=${detail.submissionId}` };

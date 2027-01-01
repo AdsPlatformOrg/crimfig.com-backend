@@ -14,13 +14,13 @@ const text = (value: unknown, min: number, max: number): value is string =>
   typeof value === 'string' && value.trim().length >= min && value.length <= max;
 const cents = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
-export const MONEY_ACTION_KINDS = ['reserve_transfer', 'seed_commitment', 'operating_proceeds', 'switch_on'] as const;
+export const MONEY_ACTION_KINDS = ['reserve_transfer', 'seed_commitment', 'operating_proceeds', 'switch_on', 'rate_set', 'rate_approve'] as const;
 export type MoneyActionKind = (typeof MONEY_ACTION_KINDS)[number];
 export type MoneyActionDetails = Record<string, unknown>;
 
 /**
- * Fingerprint of exactly what the administrator confirms. The Auth API saves it with the code check and the Ads API
- * compares it before any money moves, so both must build it here. Returns null when the details are not valid.
+ * Fingerprint of exactly what the administrator confirms. The Auth API saves it with the code check and the Ads or
+ * Billing API compares it before anything changes, so both must build it here. Returns null when the details are not valid.
  */
 export function moneyActionDigest(kind: MoneyActionKind, details: MoneyActionDetails | null | undefined): string | null {
   const d = details ?? {};
@@ -34,5 +34,9 @@ export function moneyActionDigest(kind: MoneyActionKind, details: MoneyActionDet
   if (kind === 'operating_proceeds' && cents(d.amountCents) && text(d.sourceRef, 3, 128) && text(d.reason, 3, 500))
     parts = [d.amountCents, d.sourceRef.trim(), d.reason.trim()];
   if (kind === 'switch_on' && text(d.key, 1, 100) && text(d.reason, 3, 500)) parts = [d.key, d.reason.trim()];
+  // PLAN-0200. The market rate in naira for $1, and the rate it replaces.
+  if (kind === 'rate_set' && typeof d.rate === 'string' && /^[1-9]\d{1,5}(\.\d{1,2})?$/.test(d.rate) && (d.replaces === null || text(d.replaces, 36, 36)) && typeof d.largeChange === 'boolean')
+    parts = [d.rate, d.replaces, d.largeChange];
+  if (kind === 'rate_approve' && text(d.proposalId, 36, 36) && typeof d.rate === 'string' && /^[1-9]\d{1,5}\.\d{2}$/.test(d.rate)) parts = [d.proposalId, d.rate];
   return parts && createHash('sha256').update(JSON.stringify(['money-action-v1', kind, ...parts])).digest('hex');
 }

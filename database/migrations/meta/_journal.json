@@ -530,7 +530,21 @@
     {
       "idx": 75,
       "version": "7",
-      "when": 1798720200000,
+      "when": 1798680000000,
+      "tag": "0084_campaign_conversion_tracking",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798765200000,
+      "tag": "0085_account_deletion",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1798786800000,
       "tag": "0083_crimfig_rates_and_holds",
       "breakpoints": true
     }

@@ -374,46 +374,15 @@ export class PromotersService {
     return updated;
   }
 
-  /**
-   * Register a mobile app for a promoter
-   */
-  async addMobileApp(
-    promoterId: string,
-    params: {
-      appName: string;
-      bundleId: string;
-      platform: 'ios' | 'android' | 'both';
-      storeUrl?: string;
-      allowedCategories?: string[];
-    },
-  ) {
-    const [app] = await this.db
-      .insert(adsPromoterApps)
-      .values({
-        promoterId,
-        appName: params.appName,
-        bundleId: params.bundleId.trim(),
-        platform: params.platform,
-        storeUrl: params.storeUrl,
-        verificationStatus: 'pending',
-        allowedCategories: params.allowedCategories
-          ? JSON.stringify(params.allowedCategories)
-          : null,
-      })
-      .returning();
-
-    return app;
-  }
-
-  /**
-   * List registered mobile apps for promoter
-   */
-  async getMobileApps(promoterId: string) {
-    return this.db
-      .select()
+  /** Mobile apps saved earlier. New ones cannot be registered yet (PLAN-0221). */
+  async getMobileAppsForUser(userId: string) {
+    const rows = await this.db
+      .select({ app: adsPromoterApps })
       .from(adsPromoterApps)
-      .where(eq(adsPromoterApps.promoterId, promoterId))
+      .innerJoin(adsPromoters, eq(adsPromoters.id, adsPromoterApps.promoterId))
+      .where(eq(adsPromoters.userId, userId))
       .orderBy(desc(adsPromoterApps.createdAt));
+    return rows.map((row) => row.app);
   }
 
   /**

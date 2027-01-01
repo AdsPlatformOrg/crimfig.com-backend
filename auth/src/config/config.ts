@@ -14,6 +14,8 @@ const required = (key: string): string => {
 
 export const config = {
   SUPPORT: { OUTBOX_WORKER_ENABLED: process.env.SUPPORT_OUTBOX_WORKER_ENABLED ? process.env.SUPPORT_OUTBOX_WORKER_ENABLED === 'true' : process.env.NODE_ENV !== 'test' },
+  /** PLAN-0173. Off: requests and reviews work, but no account is ever deleted. */
+  ACCOUNT_DELETION_ENABLED: process.env.ACCOUNT_DELETION_ENABLED === 'true',
   FINANCIAL_AUTH: {
     AUTHORITY_PUBLIC_KEYS: process.env.FINANCIAL_AUTHORITY_PUBLIC_KEYS || '{}',
     SIGNING_PRIVATE_KEY: process.env.FINANCIAL_AUTH_SIGNING_PRIVATE_KEY,

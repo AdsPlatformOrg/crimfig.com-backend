@@ -2805,6 +2805,7 @@ export class DeliveryService {
         approvedRevision: adsCampaigns.approvedRevision,
         submissionIntentId: adsCampaigns.submissionIntentId,
         remainingBudget: adsCampaigns.remainingBudgetUsdCents,
+        conversionTrackingEnabled: adsCampaigns.conversionTrackingEnabled,
       })
       .from(adsCampaigns)
       .where(eq(adsCampaigns.id, campaignId))
@@ -2863,8 +2864,11 @@ export class DeliveryService {
       this.logger.warn('Click recording or receipt linkage could not be confirmed');
     }
 
-    const separator = destinationUrl.includes('?') ? '&' : '?';
-    return `${destinationUrl}${separator}cf_click=${clickId}`;
+    if (!campaign.conversionTrackingEnabled) return destinationUrl;
+    // The ID goes before any #section, or neither the page nor tracking could read it.
+    const [page, ...section] = destinationUrl.split('#');
+    const separator = page.includes('?') ? '&' : '?';
+    return [`${page}${separator}cf_click=${clickId}`, ...section].join('#');
   }
 
   /**

@@ -30,10 +30,16 @@ COPY api/ads-api ./api/ads-api
 COPY api/billing-api ./api/billing-api
 COPY scripts/compiled-runtime-smoke.cjs ./scripts/compiled-runtime-smoke.cjs
 COPY scripts/no-local-only.cjs ./scripts/no-local-only.cjs
+COPY scripts/keep-staging-only.cjs ./scripts/keep-staging-only.cjs
 COPY scripts/deployment-db-preflight.cjs ./scripts/deployment-db-preflight.cjs
 COPY scripts/release-migrate.cjs ./scripts/release-migrate.cjs
 COPY scripts/validate-migration-registry.cjs ./scripts/validate-migration-registry.cjs
 RUN node scripts/validate-migration-registry.cjs
+
+# Railway fills these in. Without them, unreleased staging code is deleted before the build (PLAN-0221).
+ARG RAILWAY_ENVIRONMENT_NAME
+ARG RAILWAY_ENVIRONMENT_ID
+RUN node scripts/keep-staging-only.cjs
 
 # Build packages in dependency order
 RUN pnpm --filter @crimfig/shared build

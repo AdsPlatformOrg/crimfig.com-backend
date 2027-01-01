@@ -16,6 +16,7 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { HealthModule } from './modules/health/health.module';
 import { BillingModule } from './modules/billing/billing.module';
 import { ModerationModule } from './modules/moderation/moderation.module';
+import { AccountDeletionModule } from './modules/account-deletion/account-deletion.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
 import { ConversionsModule } from './modules/conversions/conversions.module';
 import { DisputesModule } from './modules/disputes/disputes.module';
@@ -24,7 +25,7 @@ import { AdstationModule } from './modules/adstation/adstation.module';
 import { AdvertiserMilestonesModule } from './modules/advertiser-milestones/advertiser-milestones.module';
 import { SchedulingModule } from './modules/scheduling/scheduling.module';
 import { ReportAccessModule } from './modules/report-access/report-access.module';
-import { localFeatureModules } from './local-features';
+import { localFeatureModules, stagingFeatureModules } from './local-features';
 import { ReportAuditInterceptor } from './modules/report-access/report-audit.interceptor';
 
 @Module({
@@ -43,6 +44,7 @@ import { ReportAuditInterceptor } from './modules/report-access/report-audit.int
     BillingModule,
     ModerationModule,
     UploadsModule,
+    AccountDeletionModule,
     ConversionsModule,
     DisputesModule,
     EcosystemModule,
@@ -52,6 +54,7 @@ import { ReportAuditInterceptor } from './modules/report-access/report-audit.int
     SchedulingModule,
     ReportAccessModule,
     ...localFeatureModules(),
+    ...stagingFeatureModules(),
   ],
   providers: [
     {provide:DurableErrorMonitorSink,useFactory:(db:any)=>new DurableErrorMonitorSink(db,'ads-api'),inject:['DATABASE_CONNECTION']},

@@ -6,7 +6,7 @@ export function fixedRate(buy: number, sell = buy, rateId = 'persisted-quote'): 
 }
 /** Stands in for CrimfigRateService. Null means there has never been a rate; `last` is the rate that payments use. */
 export function fixedRates(rate: CrimfigRate | null, last: CrimfigRate | null = rate) {
-  return { forVisitor: async () => rate, currentOrNull: async () => rate, current: async () => { if (!rate) throw new Error('paused'); return rate; }, forPayer: async () => last, payment: async () => last, visit: async () => undefined } as any;
+  return { forVisitor: async () => rate, currentOrNull: async () => rate, current: async () => { if (!rate) throw new Error('paused'); return rate; }, forPayer: async () => last, payment: async () => last, lastGood: async () => last, visit: async () => undefined } as any;
 }
 /** The answer the provider would give, and the columns saved from it. */
 export function providerRow(mid: number | string, updatedAt = Date.now() - 60_000) {
