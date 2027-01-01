@@ -68,8 +68,8 @@ export class OpportunityClient {
     if(value?.authorityVersion!==AD_AUTHORITY_VERSION||typeof value.reservationId!=='string'||!/^[a-f0-9]{64}$/.test(value.bindingFingerprint)||!/^\d+$/.test(value.priceNanos)||
       ['opportunityId','campaignId','creativeId','submissionId','contentRevision','priceNanos','promoterId','websiteId','slotId','policyVersion','reservationId','escrowId','escrowAllocatedUsdCents','bindingFingerprint'].some(k=>(input as any)[k]!==undefined&&value[k]!== (input as any)[k]))throw new ServiceUnavailableException('Opportunity receipt does not match its binding');return value;
   }
-  /** Billing's own answer on whether paid ads can run. */
-  async status():Promise<{ready:boolean;reasonCodes:string[];rulesVersion:string}>{const value=await this.call('/status');
+  /** Billing's own answer on whether paid ads can run. `adTypes` is missing from a Billing release older than PLAN-0230. */
+  async status():Promise<{ready:boolean;reasonCodes:string[];rulesVersion:string;adTypes?:string[]}>{const value=await this.call('/status');
     if(typeof value?.ready!=='boolean'||typeof value.rulesVersion!=='string'||!Array.isArray(value.reasonCodes)||value.reasonCodes.some((code:unknown)=>typeof code!=='string'))throw new ServiceUnavailableException('Billing status is incomplete');return value;}
   async reserve(input:OpportunityInput){return this.checked(await this.call('/reserve',input),input);}
   async issue(receipt:OpportunityReceipt){const result=await this.call(`/${encodeURIComponent(receipt.reservationId)}/issue`,{bindingFingerprint:receipt.bindingFingerprint});const current=this.checked(result.receipt,receipt);

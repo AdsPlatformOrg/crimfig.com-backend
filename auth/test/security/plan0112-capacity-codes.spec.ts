@@ -121,12 +121,12 @@ function makeDbStub(usage: { outstanding: string; daily: string; hourly: string;
         if (call === 2) return []; // prior reservation
         if (call === 3) {
           return [{
-            slot: { id: inputRef.slotId, slotType: 'network', isActive: true, lifecycleStatus: 'active', installationStatus: 'verified', format: 'banner', allowedAdTypes: JSON.stringify(['text']), slotTagId: 'slot-1', policyRevision: 1 },
+            slot: { id: inputRef.slotId, slotType: 'network', isActive: true, lifecycleStatus: 'active', installationStatus: 'verified', format: 'banner', allowedAdTypes: JSON.stringify(['image']), slotTagId: 'slot-1', policyRevision: 1 },
             site: { id: inputRef.websiteId, promoterId: inputRef.promoterId, isActive: true, isSuspended: false, policyStatus: 'approved', verificationStatus: 'verified', verificationExpiresAt: new Date(Date.now() + 86400000) },
             promoter: { id: inputRef.promoterId, userId: inputRef.promoterUserId, isActive: true, isSuspended: false },
           }];
         }
-        if (call === 5) return [{ id: inputRef.creativeId, campaignId: inputRef.campaignId, adStackId: 'stack-1', adType: 'text', adFormat: 'banner', status: 'active', reviewStatus: 'approved', mediaAssetId: null }];
+        if (call === 5) return [{ id: inputRef.creativeId, campaignId: inputRef.campaignId, adStackId: 'stack-1', adType: 'image', adFormat: 'banner', status: 'active', reviewStatus: 'approved', mediaAssetId: null }];
         if (call === 6) return [{ id: 'stack-1', campaignId: inputRef.campaignId, archived: false }];
         if (call === 7) return [{ id: 'escrow-1', campaignId: inputRef.campaignId, userId: inputRef.advertiserId, status: 'active', allocatedUsdCents: 5000, consumedUsdCents: 30, refundedUsdCents: 0, ...escrowOverrides }];
         if (call === 8) {

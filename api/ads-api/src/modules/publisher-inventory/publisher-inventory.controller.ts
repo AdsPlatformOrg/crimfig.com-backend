@@ -5,7 +5,7 @@ import { IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, IsISO
 import { PromotersService } from '../promoters/promoters.service';
 import { SetupChecksService } from './setup-checks.service';
 import { CreateSetupCheckDto } from './create-setup-check.dto';
-import { availablePublisherAdTypes } from '../../../../billing-api/src/modules/ecosystem/creative-slot-policy';
+import { openAdTypes } from '@crimfig/shared';
 import { PublisherSlotsService, UpdateAdstationSlotDto } from './publisher-slots.service';
 
 export class CreateSlotDto {
@@ -96,7 +96,7 @@ export class PublisherInventoryController {
       'WEBSITE',
     );
     const { slots, websiteStatus } = await this.publisherSlots.getSlots(promoter.id, websiteId);
-    return { status: 'success', data: slots, websiteStatus, availableAdTypes: availablePublisherAdTypes() };
+    return { status: 'success', data: slots, websiteStatus, availableAdTypes: openAdTypes() };
   }
 
   @Post('slots')

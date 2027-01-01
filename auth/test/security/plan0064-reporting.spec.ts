@@ -211,10 +211,11 @@ describe("PLAN0064 House issuance boundaries", () => {
   it("respects priority ordering and snapshots the selected zero-price creative destination", async () => {
     const f = fixture([
       {
-        id: "text-priority",
+        id: "image-first",
         version: 2,
         format: "any",
-        adType: "text",
+        adType: "image",
+        imageUrl: "https://example.com/first.jpg",
         headline: "First",
         destinationUrl: "https://example.com/issued",
       },
@@ -229,7 +230,7 @@ describe("PLAN0064 House issuance boundaries", () => {
     const ad = await (f.service as any).serveHouseOrShadowAd({ ...params });
     expect(ad.headline).toBe("First");
     expect(f.writes.find((w) => w.table === adsServes).values).toMatchObject({
-      houseCreativeId: "text-priority",
+      houseCreativeId: "image-first",
       houseCreativeVersion: 2,
       houseDestinationUrl: "https://example.com/issued",
       billingPriceNanos: 0n,
@@ -238,7 +239,7 @@ describe("PLAN0064 House issuance boundaries", () => {
       creativeId: null,
     });
     expect(f.token.generateToken).toHaveBeenCalledWith(
-      expect.objectContaining({ creativeId: "text-priority" }),
+      expect.objectContaining({ creativeId: "image-first" }),
     );
   });
 });

@@ -1,5 +1,5 @@
 import { selectGeneralSlotImage } from '../../../../ads-api/src/modules/uploads/image-ad-presets';
-import { resolveGeneralSlotCreativeTypes, resolveSlotCreativeTypes } from './creative-slot-policy';
+import { resolveSlotCreativeTypes } from './creative-slot-policy';
 import { supportsPaidNetworkSupply } from './adstation-supply';
 import type { OpportunityCapacityDetails, OpportunityConflictCode } from './ad-opportunity-conflict-codes';
 import {
@@ -10,7 +10,7 @@ import {BadRequestException,ConflictException,Inject,Injectable,NotFoundExceptio
 import {randomUUID} from 'crypto';
 import {and,eq,sql} from 'drizzle-orm';
 import * as s from '@crimfig/database/schema';
-import {adEventJournalMatches,adDigest,AUCTION_RULES,appendAdEvidence,evidenceKey,paidAdsSwitchedOn,AD_AUTHORITY_VERSION,EVENT_WINDOW_MS,INGEST_TOLERANCE_MS,NANO_CENT,stableAdValue,validEvidenceSignature} from '@crimfig/shared';
+import {adEventJournalMatches,adDigest,adTypeOpen,openAdTypes,AUCTION_RULES,appendAdEvidence,evidenceKey,paidAdsSwitchedOn,AD_AUTHORITY_VERSION,EVENT_WINDOW_MS,INGEST_TOLERANCE_MS,NANO_CENT,stableAdValue,validEvidenceSignature} from '@crimfig/shared';
 import {currentApproval} from '../../../../ads-api/src/modules/campaigns/campaign-workflow';
 import {eventPriceNanos,reservePriceMicrosForModel,auctionScoreMicros} from '../../../../ads-api/src/modules/delivery/pricing-contract';
 function opportunityConflict(
@@ -67,7 +67,7 @@ export class AdOpportunityService {
     const reasonCodes:string[]=[];
     if(!await paidAdsSwitchedOn(this.db))reasonCodes.push('PAID_ADS_OFF');
     try{evidenceKey(process.env.ADS_EVIDENCE_HASH_KEY_ID||'evidence-v1');}catch{reasonCodes.push('EVIDENCE_KEY_MISSING');}
-    return {ready:!reasonCodes.length,reasonCodes,rulesVersion:AUCTION_RULES.version};
+    return {ready:!reasonCodes.length,reasonCodes,rulesVersion:AUCTION_RULES.version,adTypes:openAdTypes()};
   }
   async reserve(input:OpportunityInput){
     await this.assertPaidAdsOn();
@@ -89,7 +89,7 @@ export class AdOpportunityService {
       const [creative]=await tx.select().from(s.adsCreatives).where(and(eq(s.adsCreatives.id,input.creativeId),eq(s.adsCreatives.campaignId,c.id))).for('share').limit(1);
       const [stack]=creative?await tx.select().from(s.adsCreativeStacks).where(eq(s.adsCreativeStacks.id,creative.adStackId)).for('share').limit(1):[];
       if (!creative) throw opportunityConflict('BILLING_CREATIVE_NOT_FOUND', 'Creative is unavailable for this campaign');
-      if (creative.adType === 'video' && process.env.CREATIVE_VIDEO_AUTHORING_ENABLED !== 'true')
+      if (creative.adType === 'video' && !adTypeOpen('video'))
         throw opportunityConflict('BILLING_CREATIVE_VIDEO_DISABLED', 'Video delivery is disabled');
       if (creative.status !== 'active') throw opportunityConflict('BILLING_CREATIVE_INACTIVE', 'Creative is inactive');
       if (creative.reviewStatus !== 'approved') throw opportunityConflict('BILLING_CREATIVE_NOT_APPROVED', 'Creative is not approved');
@@ -97,7 +97,7 @@ export class AdOpportunityService {
       if (stack.archived) throw opportunityConflict('BILLING_CREATIVE_STACK_ARCHIVED', 'Creative stack is archived');
       if (stack.campaignId !== c.id) throw opportunityConflict('BILLING_CREATIVE_STACK_MISMATCH', 'Creative stack does not belong to this campaign');
       if (supply.slot.format !== 'general' && supply.slot.format !== creative.adFormat) throw opportunityConflict('BILLING_CREATIVE_FORMAT_MISMATCH', 'Creative format does not match the slot');
-      const allowed = (supply.slot.format === 'general' ? resolveGeneralSlotCreativeTypes : resolveSlotCreativeTypes)(supply.slot.allowedAdTypes);
+      const allowed = resolveSlotCreativeTypes(supply.slot.allowedAdTypes);
       if (allowed.source === 'invalid') throw opportunityConflict('BILLING_CREATIVE_SLOT_TYPES_INVALID', 'Slot creative type settings are invalid');
       if (!allowed.types.includes(creative.adType)) throw opportunityConflict('BILLING_CREATIVE_TYPE_NOT_ALLOWED', 'Creative type is not allowed for this slot');
       const [escrow]=await tx.select().from(s.adsCampaignEscrows).where(eq(s.adsCampaignEscrows.campaignId,c.id)).for('update').limit(1);

@@ -1,14 +1,14 @@
 import { paidDeliveryReadiness, slotDeliveryDiagnostics } from '../../../api/ads-api/src/modules/delivery/paid-delivery-policy';
 import { ConflictException } from '@nestjs/common';
-import { resolveGeneralSlotCreativeTypes, resolveSlotCreativeTypes } from '../../../api/billing-api/src/modules/ecosystem/creative-slot-policy';
+import { resolveSlotCreativeTypes } from '../../../api/billing-api/src/modules/ecosystem/creative-slot-policy';
 
 describe('PLAN-0094 canonical slot creative types', () => {
   it.each([
-    [null, 'default', ['text', 'image']],
-    [undefined, 'default', ['text', 'image']],
+    [null, 'default', ['image']],
+    [undefined, 'default', ['image']],
     ['[]', 'configured', []],
     ['["image"]', 'configured', ['image']],
-    ['["video"]', 'configured', ['video']],
+    ['["video"]', 'configured', []],
     ['null', 'invalid', []],
     ['{}', 'invalid', []],
     ['[', 'invalid', []],
@@ -218,16 +218,6 @@ describe('PLAN-0085: Paid Delivery Root-Cause Investigation & Real Gate Proof', 
 
     return { service, insertedServes, insertedDecisions };
   }
-
-  it('keeps optional types off for general slots unless both enabled and selected', () => {
-    process.env.ADS_PUBLISHER_TEXT_DELIVERY_ENABLED = 'false';
-    process.env.CREATIVE_VIDEO_AUTHORING_ENABLED = 'false';
-    expect(resolveGeneralSlotCreativeTypes('["image","text","video"]').types).toEqual(['image']);
-    process.env.ADS_PUBLISHER_TEXT_DELIVERY_ENABLED = 'true';
-    expect(resolveGeneralSlotCreativeTypes(null).types).toEqual(['image']);
-    expect(resolveGeneralSlotCreativeTypes('["image","text"]').types).toEqual(['image', 'text']);
-    expect(resolveGeneralSlotCreativeTypes('invalid').types).toEqual([]);
-  });
 
   describe('Gate 1 & Gate 2: Why jed.com.ng Serves House Ads When Lifecycle is "testing" or Policy is Pending', () => {
     it('PROVES ROOT CAUSE 1: slot in "testing" lifecycle automatically triggers fallback to zero-charge House Ad', async () => {
