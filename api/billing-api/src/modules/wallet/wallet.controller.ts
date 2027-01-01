@@ -2,7 +2,7 @@ import { Controller, Get, Post, Body, Param, Query, UseGuards, Req } from '@nest
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { FinancialOperation } from '@crimfig/shared';
 import { WalletService } from './wallet.service';
-import { IsNumber, IsOptional, IsBoolean, IsString, Min, IsUUID } from 'class-validator';
+import { IsNumber, IsOptional, IsBoolean, IsString, Min, IsUUID, MaxLength } from 'class-validator';
 
 export class FundWalletDto {
   @IsUUID('4')
@@ -16,13 +16,20 @@ export class FundWalletDto {
   @IsBoolean()
   saveCard?: boolean;
 
+  /** The customer's own saved card. Without it, the payment goes through Paystack checkout. */
   @IsOptional()
-  @IsString()
+  @IsUUID()
   savedCardId?: string;
 
   @IsOptional()
   @IsString()
   callbackUrl?: string;
+
+  /** Version of the card return terms shown before payment. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  cardReturnTerms?: string;
 }
 
 @ApiTags('Wallet')
@@ -40,7 +47,7 @@ export class WalletController {
   }
 
   @Post('fund')
-  @ApiOperation({ summary: 'Initialize wallet funding (USD -> NGN via Paystack)' })
+  @ApiOperation({ summary: 'Add money through Paystack checkout, or by charging a saved card of the owner once' })
   async fundWallet(@Req() req: any, @Body() dto: FundWalletDto) {
     const userId = req.user.sub;
     const userEmail = req.user.email;
@@ -53,6 +60,7 @@ export class WalletController {
       saveCard: dto.saveCard,
       savedCardId: dto.savedCardId,
       callbackUrl: dto.callbackUrl,
+      cardReturnTerms: dto.cardReturnTerms,
     });
 
     return { status: 'success', data: result };

@@ -1,16 +1,16 @@
 import { Injectable, ServiceUnavailableException, ForbiddenException } from '@nestjs/common';
-import { SecurityEntry, SecurityHistoryInput, SecurityStatus, AdminActionProof, FINANCIAL_SECURITY_POLICY as policy, FinancialProof, withdrawalReleased, signPrivateRequest, readPrivateResponse } from '@crimfig/shared';
+import { CardReturnResult, OwnerAvailability, SecurityEntry, SecurityHistoryInput, SecurityStatus, AdminActionProof, FINANCIAL_SECURITY_POLICY as policy, FinancialProof, withdrawalReleased, signPrivateRequest, readPrivateResponse } from '@crimfig/shared';
 
 @Injectable()
 export class WithdrawalAuthorityClient {
   /** What this account can ask for now. Reasons are neutral: risk checks are for staff only. */
-  async availability(userId: string, environment: string): Promise<{ available: boolean; reason: string | null; availableUsdCents: number | null; readyAt: string | null }> {
-    const closed = { available: false, reason: 'temporarily_unavailable', availableUsdCents: null, readyAt: null };
+  async availability(userId: string, environment: string): Promise<{ available: boolean; reason: string | null; availableUsdCents: number | null; readyAt: string | null } & Pick<OwnerAvailability, 'waiting' | 'cardDeposits'>> {
+    const closed = { available: false, reason: 'temporarily_unavailable', availableUsdCents: null, readyAt: null, waiting: [], cardDeposits: [] };
     if (!withdrawalReleased(environment)) return { ...closed, reason: 'not_open' };
     try {
       const result = await this.call('/internal/v1/withdrawals/availability', { userId, environment });
       if (typeof result?.canRequest !== 'boolean' || !Number.isSafeInteger(result.availableUsdCents)) return closed;
-      return { available: result.canRequest, reason: result.reason, availableUsdCents: result.availableUsdCents, readyAt: result.readyAt };
+      return { available: result.canRequest, reason: result.reason, availableUsdCents: result.availableUsdCents, readyAt: result.readyAt, waiting: result.waiting ?? [], cardDeposits: result.cardDeposits ?? [] };
     } catch { return closed; }
   }
   assertReleased(): void {
@@ -30,7 +30,7 @@ export class WithdrawalAuthorityClient {
   }
   private async call(path: string, body: unknown): Promise<any> {
     const c = this.credentials(); const request = signPrivateRequest(path, body, c.keyId, c.privateKey);
-    const response = await fetch(`${c.origin}${path}`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(path.endsWith('/execute') ? 20_000 : 8000),
+    const response = await fetch(`${c.origin}${path}`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(path.endsWith('/execute') || path.endsWith('/send') ? 20_000 : 8000),
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
     if (!response.ok) throw new ServiceUnavailableException('Independent withdrawal approval is unavailable');
     const value = await response.text(); if (Buffer.byteLength(value) > 65536) throw new ServiceUnavailableException('Invalid authority response');
@@ -95,6 +95,13 @@ export class WithdrawalAuthorityClient {
     if (proof?.actorId !== userId) throw new ForbiddenException('Signed reviewer action required');
     const result = await this.call('/internal/v1/incidents/act', { userId, proof });
     if (!['recorded', 'applied', 'refused'].includes(result?.state)) throw new ServiceUnavailableException('Action could not be confirmed');
+    return result;
+  }
+  /** Paystack is asked for a refund once. Repeating this only looks up the result. */
+  async sendCardReturn(returnId: string): Promise<CardReturnResult> {
+    this.assertReleased();
+    const result = await this.call('/internal/v1/card-returns/send', { returnId });
+    if (result?.returnId !== returnId || !['held', 'unknown', 'refused', 'accepted'].includes(result.state) || (result.state === 'accepted' && !/^\d{1,20}$/.test(result.refundId))) throw new ServiceUnavailableException('Card return is unconfirmed');
     return result;
   }
   async execute(intent: { userId: string; reference: string; attempt: number; authorityDigest?: string }) {

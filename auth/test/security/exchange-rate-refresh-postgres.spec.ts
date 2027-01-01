@@ -9,6 +9,8 @@ import { PostgresEvidenceSource } from '../../../api/billing-api/src/financial-s
 const run = process.env.FX_REFRESH_PG_URL ? describe : describe.skip;
 run('hourly exchange rate refresh on real PostgreSQL', () => {
   const model = 'fx_refresh_model', KEY = 'fixture-key-never-logged';
+  /** The CrimFig rate has its own tests. */
+  const idle = { refresh: async () => false, alertProblem: async () => null } as any;
   const pools: Pool[] = [], logs: string[] = [];
   let admin: Pool, fetcher: jest.SpyInstance, savedKey: string | undefined;
   const body = (rate: unknown = 1500, changes = {}) => ({ result: 'success', base_code: 'USD', time_last_update_unix: Math.floor(Date.now() / 1000) - 60, rates: { NGN: rate }, ...changes });
@@ -18,7 +20,7 @@ run('hourly exchange rate refresh on real PostgreSQL', () => {
     const pool = new Pool({ connectionString: process.env.FX_REFRESH_PG_URL, max: 3, options: `-c search_path=${model}` });
     pools.push(pool);
     const service = new ExchangeRateService(drizzle(pool, { schema }));
-    return { pool, service, worker: new ExchangeRateWorker(service) };
+    return { pool, service, worker: new ExchangeRateWorker(service, idle) };
   };
   const rows = async () => (await admin.query('SELECT id,usd_to_ngn::float8 AS rate,fetched_at FROM billing_exchange_rates ORDER BY fetched_at')).rows;
   const seed = (minutesOld: number, rate = 1500) => admin.query(`INSERT INTO billing_exchange_rates(usd_to_ngn,source,raw_main_response,fetched_at)
@@ -29,9 +31,9 @@ run('hourly exchange rate refresh on real PostgreSQL', () => {
     if (url.hostname !== '127.0.0.1' || url.port !== '25461' || url.pathname !== '/fx_refresh_test' || url.username !== 'fxrefreshtest') throw new Error('Refusing non-disposable database');
     admin = new Pool({ connectionString: url.href, max: 2, options: `-c search_path=${model}` });
     await admin.query(`CREATE SCHEMA ${model}`);
-    await admin.query(`CREATE TYPE exchange_rate_source AS ENUM ('frankfurter','exchangerate_api','stale_fallback');
+    await admin.query(`CREATE TYPE exchange_rate_source AS ENUM ('frankfurter','exchangerate_api','stale_fallback','monierate');
       CREATE TABLE billing_exchange_rates(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),usd_to_ngn numeric(18,6) NOT NULL,source exchange_rate_source NOT NULL,
-        raw_main_response jsonb,raw_fallback_response jsonb,fetched_at timestamptz NOT NULL DEFAULT now(),created_at timestamptz NOT NULL DEFAULT now())`);
+        raw_main_response jsonb,raw_fallback_response jsonb,buy_rate numeric(18,6),sell_rate numeric(18,6),official_rate numeric(18,6),provider_updated_at timestamptz,refused_reason text,accepted_by uuid,requested_by uuid,fetched_at timestamptz NOT NULL DEFAULT now(),created_at timestamptz NOT NULL DEFAULT now())`);
     for (const level of ['log', 'warn', 'error'] as const) jest.spyOn(Logger.prototype, level).mockImplementation((...parts: unknown[]) => { logs.push(parts.join(' ')); });
   });
   beforeEach(async () => {
@@ -58,10 +60,10 @@ run('hourly exchange rate refresh on real PostgreSQL', () => {
     expect(saved[1].rate).toBe(1510.123457); expect(Date.now() - saved[1].fetched_at.getTime()).toBeLessThan(10_000);
   });
 
-  test('it lifts the 24-hour withdrawal stop without a visitor', async () => {
+  test('an old rate still turns the balance into dollars, and a new one replaces it without a visitor', async () => {
     await seed(25 * 60);
     const { pool, worker } = copy(), evidence = new PostgresEvidenceSource(pool);
-    await expect(evidence.nairaPerUsd()).rejects.toThrow('unavailable');
+    expect(await evidence.nairaPerUsd()).toBeGreaterThan(0);
     await worker.tick();
     expect(await evidence.nairaPerUsd()).toBe(1500);
   });
@@ -142,7 +144,7 @@ run('hourly exchange rate refresh on real PostgreSQL', () => {
 
   test('it runs soon after the start, tries again every 5 minutes, and stops with the service', () => {
     jest.useFakeTimers();
-    const refreshIfDue = jest.fn().mockRejectedValue(new Error('offline')), worker = new ExchangeRateWorker({ refreshIfDue } as any);
+    const refreshIfDue = jest.fn().mockRejectedValue(new Error('offline')), worker = new ExchangeRateWorker({ refreshIfDue } as any, idle);
     const tick = jest.spyOn(worker, 'tick');
     worker.onModuleInit();
     jest.advanceTimersByTime(10_000); expect(tick).toHaveBeenCalledTimes(1);

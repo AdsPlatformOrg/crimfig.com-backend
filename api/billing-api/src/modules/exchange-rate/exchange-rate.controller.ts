@@ -1,28 +1,20 @@
-import { Controller, Get, Post, Query, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
-import { ExchangeRateService } from './exchange-rate.service';
+import { BadRequestException, Controller, Get, Post, Query, ServiceUnavailableException } from '@nestjs/common';
+import { ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { CrimfigRateService } from './crimfig-rate.service';
+import { koboFor } from './crimfig-rate';
 
 @ApiTags('Exchange Rates')
 @Controller('exchange-rates')
 export class ExchangeRateController {
-  constructor(private readonly fxService: ExchangeRateService) {}
+  constructor(private readonly rates: CrimfigRateService) {}
 
   @Get('current')
-  @ApiOperation({ summary: 'Get current USD/NGN exchange rate' })
+  @ApiOperation({ summary: 'The CrimFig rate in naira per dollar: buy for payments to us, sell for withdrawals. Both are the last good rates' })
   async getCurrentRate() {
-    const fx = await this.fxService.getUsdToNgnRate();
-    return {
-      status: 'success',
-      data: {
-        baseCurrency: 'USD',
-        targetCurrency: 'NGN',
-        rate: fx.rate,
-        rateId: fx.rateId,
-        source: fx.source,
-        fetchedAt: fx.fetchedAt,
-        providerUpdatedAt: fx.providerUpdatedAt,
-      },
-    };
+    const rate = await this.rates.payment(), sell = await this.rates.currentOrNull();
+    if (!rate || !sell) throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CrimFig rate is not available right now. Try again later.' });
+    return { status: 'success', data: { baseCurrency: 'USD', targetCurrency: 'NGN', buyRate: rate.buy, sellRate: sell.sell, rateId: rate.rateId,
+      fetchedAt: rate.fetchedAt, providerUpdatedAt: rate.providerUpdatedAt } };
   }
 
   @Post('refresh')
@@ -32,26 +24,28 @@ export class ExchangeRateController {
   }
 
   @Get('convert')
-  @ApiOperation({ summary: 'Convert USD cents to NGN or NGN kobo to USD' })
-  async convert(
-    @Query('usdCents') usdCents?: string,
-    @Query('ngnKobo') ngnKobo?: string,
-  ) {
+  @ApiOperation({ summary: 'Convert USD cents to naira for a payment or a withdrawal, or the kobo of a payment to USD' })
+  @ApiQuery({ name: 'usdCents', required: false }) @ApiQuery({ name: 'ngnKobo', required: false })
+  @ApiQuery({ name: 'for', required: false, enum: ['payment', 'withdrawal'], description: 'Required with usdCents' })
+  async convert(@Query('usdCents') usdCents?: string, @Query('ngnKobo') ngnKobo?: string, @Query('for') use?: string) {
     if ((usdCents === undefined) === (ngnKobo === undefined)) throw new BadRequestException('Provide exactly one conversion amount');
-    const raw = usdCents ?? ngnKobo!;
-    if (!/^\d{1,16}$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw new BadRequestException('Use non-negative integer minor units');
-    const result = usdCents !== undefined
-      ? await this.fxService.convertUsdCentsToNgn(Number(raw))
-      : await this.fxService.convertNgnKoboToUsdCents(Number(raw));
-    return { status: 'success', data: result };
+    const raw = usdCents ?? ngnKobo!, amount = Number(raw);
+    if (!/^\d{1,16}$/.test(raw) || !Number.isSafeInteger(amount)) throw new BadRequestException('Use non-negative integer minor units');
+    if (usdCents !== undefined ? use !== 'payment' && use !== 'withdrawal' : use !== undefined && use !== 'payment') {
+      throw new BadRequestException('Say whether this is for a payment or a withdrawal');
+    }
+    const fx = use === 'withdrawal' ? await this.rates.current() : await this.rates.payment();
+    if (!fx) throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CrimFig rate is not available right now. Try again later.' });
+    const micros = use === 'withdrawal' ? fx.sellMicros : fx.buyMicros, rate = use === 'withdrawal' ? fx.sell : fx.buy;
+    const cents = usdCents !== undefined ? amount : Number(BigInt(amount) * 1_000_000n / micros), kobo = usdCents !== undefined ? koboFor(amount, micros) : amount;
+    if (!Number.isSafeInteger(kobo)) throw new BadRequestException('This amount is too large');
+    return { status: 'success', data: { usdCents: cents, usdAmount: cents / 100, ngnKobo: kobo, ngnAmount: kobo / 100, for: use ?? 'payment', rate, rateId: fx.rateId } };
   }
 
   @Get('history')
-  @ApiOperation({ summary: 'Get historical exchange rate snapshots' })
+  @ApiOperation({ summary: 'Past CrimFig rates, newest first' })
   async getHistory(@Query('limit') limit?: string) {
     if (limit !== undefined && (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 100)) throw new BadRequestException('History limit must be between 1 and 100');
-    const count = limit === undefined ? 30 : Number(limit);
-    const history = await this.fxService.getHistory(count);
-    return { status: 'success', data: history.map(row => ({ id: row.id, rate: row.usdToNgn, source: row.source, fetchedAt: row.fetchedAt })) };
+    return { status: 'success', data: await this.rates.history(limit === undefined ? 30 : Number(limit)) };
   }
 }

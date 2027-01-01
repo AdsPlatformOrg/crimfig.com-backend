@@ -1,5 +1,6 @@
 import { ExchangeRateController } from '../../../api/billing-api/src/modules/exchange-rate/exchange-rate.controller';
-import { ExchangeRateService } from '../../../api/billing-api/src/modules/exchange-rate/exchange-rate.service';
+import { CrimfigRateService } from '../../../api/billing-api/src/modules/exchange-rate/crimfig-rate.service';
+import { fixedRate } from './crimfig-rate.fixture';
 import { BankAccountsController } from '../../../api/billing-api/src/modules/bank-accounts/bank-accounts.controller';
 import { BankAccountsService } from '../../../api/billing-api/src/modules/bank-accounts/bank-accounts.service';
 import { Controller, Get, Module } from '@nestjs/common';
@@ -20,7 +21,7 @@ const owner = { id: 'e68f2fac-09d2-481b-85b2-896300cd169e', email: 'owner@exampl
 let account: typeof owner | null;
 const database = { query: { users: { findFirst: jest.fn(async () => account) } } };
 const banks = { listBanks: jest.fn(async () => []), resolveAccount: jest.fn(async () => ({ account_name: 'TEST HOLDER' })) };
-const fx = { getUsdToNgnRate: jest.fn(), convertUsdCentsToNgn: jest.fn(async (value: number) => ({ usdCents: value })), getHistory: jest.fn(async () => [{ id: 'rate', usdToNgn: '1550', source: 'exchangerate_api', fetchedAt: new Date(), rawMainResponse: { private: 'not-public' } }]) };
+const fx = { payment: jest.fn(async (): Promise<any> => fixedRate(1520, 1475)), currentOrNull: jest.fn(async (): Promise<any> => fixedRate(1520, 1475)), current: jest.fn(async () => fixedRate(1520, 1475)), history: jest.fn(async () => [{ id: 'rate', buyRate: '1520.000000', sellRate: '1475.000000', fetchedAt: new Date() }]) };
 const wallet = { getBalance: jest.fn(async (id: string) => ({ userId: id })), initializeFunding: jest.fn() };
 
 @Controller('health')
@@ -36,7 +37,7 @@ class PublicHealth {
   providers: [
     { provide: DATABASE_TOKEN, useValue: database },
     { provide: WalletService, useValue: wallet },
-    { provide: ExchangeRateService, useValue: fx },
+    { provide: CrimfigRateService, useValue: fx },
     { provide: BankAccountsService, useValue: banks },
     { provide: APP_GUARD, useClass: BillingAccessGuard },
   ],
@@ -119,15 +120,21 @@ describe('Billing default-deny authentication over HTTP', () => {
       expect((await fetch(`${base}/exchange-rates/${path}`, { method })).status).toBe(401);
     }
     expect((await fetch(`${base}/exchange-rates/refresh`, { method: 'POST', headers: { Authorization: `Bearer ${access()}` } })).status).toBe(503);
-    expect(fx.getUsdToNgnRate).not.toHaveBeenCalled();
+    expect(fx.payment).not.toHaveBeenCalled(); expect(fx.current).not.toHaveBeenCalled();
   });
   it('FX integer parsing rejects truncation and conflicting amounts before service calls', async () => {
-    for (const query of ['usdCents=1.5', 'usdCents=100garbage', 'usdCents=-1', 'usdCents=1&ngnKobo=1', 'usdCents=9007199254740992']) {
+    for (const query of ['usdCents=1.5', 'usdCents=100garbage', 'usdCents=-1', 'usdCents=1&ngnKobo=1', 'usdCents=9007199254740992&for=payment', 'usdCents=100', 'usdCents=100&for=other', 'ngnKobo=100&for=withdrawal']) {
       expect((await fetch(`${base}/exchange-rates/convert?${query}`, { headers: { Authorization: `Bearer ${access()}` } })).status).toBe(400);
     }
-    expect(fx.convertUsdCentsToNgn).not.toHaveBeenCalled();
-    expect((await fetch(`${base}/exchange-rates/convert?usdCents=0`, { headers: { Authorization: `Bearer ${access()}` } })).status).toBe(200);
-    expect(fx.convertUsdCentsToNgn).toHaveBeenCalledWith(0);
+    expect(fx.payment).not.toHaveBeenCalled(); expect(fx.current).not.toHaveBeenCalled();
+    const get = async (path: string) => { const answer = await fetch(`${base}/exchange-rates/${path}`, { headers: { Authorization: `Bearer ${access()}` } }); return { status: answer.status, data: (await answer.json() as any).data }; };
+    expect(await get('convert?usdCents=0&for=payment')).toMatchObject({ status: 200, data: { ngnKobo: 0 } });
+    expect(await get('convert?usdCents=1000&for=payment')).toMatchObject({ data: { ngnKobo: 1_520_000, rate: 1520 } }); expect(await get('convert?usdCents=1000&for=withdrawal')).toMatchObject({ data: { ngnKobo: 1_475_000, rate: 1475 } });
+    expect(await get('convert?ngnKobo=1520000')).toMatchObject({ data: { usdCents: 1000 } });
+    expect(await get('current')).toMatchObject({ status: 200, data: { buyRate: 1520, sellRate: 1475 } });
+    // Before the first good rate there is nothing to show.
+    fx.currentOrNull.mockResolvedValueOnce(null); const paused = await get('current'); expect(paused).toMatchObject({ status: 503 }); expect(JSON.stringify(paused)).not.toMatch(/monierate|usdToNgn/i);
+    fx.payment.mockResolvedValueOnce(null); expect((await get('current')).status).toBe(503);
   });
   it('FX history bounds rows and excludes raw provider responses', async () => {
     const response = await fetch(`${base}/exchange-rates/history`, { headers: { Authorization: `Bearer ${access()}` } });

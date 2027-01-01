@@ -1,6 +1,7 @@
 import { PaystackBrokerClient } from './paystack-broker.client';
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import * as crypto from 'crypto';
+import { clearlyRefused, ProviderRefusedError } from '@crimfig/shared';
 
 export interface PaystackInitResponse {
   authorization_url: string;
@@ -157,7 +158,9 @@ export class PaystackService {
   }
 
   /**
-   * Charge a saved authorization code (recurrent/saved card charge)
+   * Charge a saved authorization code (recurrent/saved card charge).
+   * `paused` means the bank wants the customer to finish at `authorization_url`.
+   * ProviderRefusedError means Paystack clearly said no. After any other error the charge may still have gone through.
    */
   async chargeAuthorization(params: {
     email: string;
@@ -165,7 +168,7 @@ export class PaystackService {
     authorizationCode: string;
     reference: string;
     metadata?: Record<string, any>;
-  }): Promise<PaystackVerifyResponse['data']> {
+  }): Promise<PaystackVerifyResponse['data'] & { paused?: boolean; authorization_url?: string }> {
     this.paymentDomain();
     if (!/^[a-zA-Z0-9.=-]{1,200}$/.test(params.reference) || !Number.isSafeInteger(params.amountKobo) || params.amountKobo <= 0) throw new ServiceUnavailableException('Invalid durable charge reference or amount');
     try {
@@ -188,6 +191,8 @@ export class PaystackService {
       });
 
       const json: any = await res.json();
+      // A duplicate reference means an earlier request arrived, so it is not a refusal.
+      if (clearlyRefused(res.status, json) && !/duplicate/i.test(`${json.code} ${json.message}`)) throw new ProviderRefusedError('Provider refused the charge');
       if (!res.ok || json.status !== true) {
         throw new Error(json.message || 'Paystack charge authorization failed');
       }

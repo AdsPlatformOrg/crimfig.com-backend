@@ -6,6 +6,7 @@ import { PostgresFinancialAuthority } from './postgres-authority';
 import { PrivateRequest, signPrivateResponse, verifyPrivateRequest } from './private-transport';
 import { FINANCIAL_SECURITY_POLICY as policy, withdrawalReleased } from './policy.config';
 import { PaystackProviderBroker } from './provider-broker';
+import { CardReturnExecutor } from './card-returns';
 import { FinancialIncidentOperations } from './incident-operations';
 
 /** What an admin must see before approving. Read by the gateway, not supplied by Billing. */
@@ -15,8 +16,12 @@ export interface WithdrawalReviewDetails {
 /** Promoter-facing. Reasons are neutral and never mention risk checks. */
 export interface OwnerAvailability {
   availableUsdCents: number; canRequest: boolean;
-  reason: 'account_not_active' | 'email_not_verified' | 'bank_account_needed' | 'waiting_period' | 'below_minimum' | 'contact_support' | null;
+  reason: 'account_not_active' | 'temporarily_unavailable' | 'email_not_verified' | 'bank_account_needed' | 'waiting_period' | 'below_minimum' | 'contact_support' | null;
   readyAt: string | null;
+  /** Deposits that are still in their 7-day wait. */
+  waiting: { amountUsdCents: number; readyAt: string }[];
+  /** Unspent deposits from international cards. They can only go back to the same card. */
+  cardDeposits: { depositId: string; amountUsdCents: number; canReturn: boolean }[];
 }
 export interface WithdrawalRequestInput { userId: string; requestId: string; quoteId: string; bankAccountId: string; amountUsdCents: number }
 export interface IndependentQuoteSource {
@@ -35,7 +40,7 @@ export interface WorkloadKey { publicKey: string; role: 'billing' | 'auth' | 'ev
 const prefix = '/internal/v1/withdrawals/';
 export const FINANCIAL_PRIVATE_ROUTES: Readonly<Record<WorkloadKey['role'], readonly string[]>> = {
   billing: [...['prepare', 'confirm', 'execute', 'release', 'ready', 'queue', 'computers', 'approve', 'availability'].map(name => prefix + name),
-    '/internal/v1/security/status', '/internal/v1/security/history', '/internal/v1/incidents/overview', '/internal/v1/incidents/act', '/internal/v1/provider/request', '/internal/v1/provider/webhook'],
+    '/internal/v1/security/status', '/internal/v1/security/history', '/internal/v1/incidents/overview', '/internal/v1/incidents/act', '/internal/v1/provider/request', '/internal/v1/provider/webhook', '/internal/v1/card-returns/send'],
   evidence: ['/internal/v1/provider/observe'],
   auth: [`${prefix}challenge`, `${prefix}challenge-batch`],
 };
@@ -49,7 +54,7 @@ export class FinancialPrivateApi {
   constructor(private readonly store: PostgresFinancialAuthority, private readonly quotes: IndependentQuoteSource,
     private readonly executor: IndependentWithdrawalExecutor, private readonly workloads: Readonly<Record<string, WorkloadKey>>,
     private readonly authKeys: Readonly<Record<string, string>>, private readonly signingKeyId: string, private readonly signingPrivateKey: string,
-    private readonly providerBroker?: PaystackProviderBroker, private readonly incidents?: FinancialIncidentOperations) {}
+    private readonly providerBroker?: PaystackProviderBroker, private readonly incidents?: FinancialIncidentOperations, private readonly cardReturns?: CardReturnExecutor) {}
   private async reviewer(userId: unknown): Promise<string | undefined> {
     return typeof userId === 'string' ? this.store.transaction(async tx => (await tx.platformAdmins()).get(userId)) : undefined;
   }
@@ -93,6 +98,10 @@ export class FinancialPrivateApi {
       if (!this.providerBroker) throw new Error('Provider broker unavailable');
       return path.endsWith('/observe') ? this.providerBroker.observe(input) : path.endsWith('/webhook')
         ? { valid: this.providerBroker.verifyWebhook(input.rawBase64, input.signature) } : this.providerBroker.call(input);
+    }
+    if (path === '/internal/v1/card-returns/send') {
+      if (!this.cardReturns) throw new Error('Card returns unavailable');
+      return this.cardReturns.send(input.returnId);
     }
     // Billing checks that the caller is a Platform Admin. Nothing here can change a stop or an approval.
     if (path.startsWith('/internal/v1/security/')) {

@@ -10,7 +10,20 @@ Prior historical entries up to 2026-11-03 are archived in `backend/SERIAL_LOGS_A
 - Stricter: nobody approves access for themselves or from a second account of the same person; two people with a working authenticator and no end date must always be able to manage access; refusing a withdrawal needs Approve withdrawals.
 - Platform Admins of Ads or Billing alone can now set up an authenticator. Confirming computers is unchanged.
 - `scripts/complete-platform-admins.cjs` completes people with part of Platform Admin. It only counts unless `--apply` is given. Run it only after this backend is live. Run `--undo` before going back to an older backend.
+- Platform Admins (`super_admin` in Ads) can open Account contacts, still hidden, and the Report Access Audit. Showing a full contact still needs its own role and a reason, and is recorded.
 - PostgreSQL 17 tests: plan0224 (17 of 17), plan0156 (18 of 18), plan0188-withdrawals (60 of 60), plan0194 (24 of 24), plan0187 (16 of 16), plan0208 (13 of 13), plan0191 (8 of 8), support (7 of 7).
+
+## 2026-12-31 - PLAN-0200 CrimFig rate and withdrawal protection (built, not released)
+
+- 2027-01-01: after 5 days without a new good rate, new payments and withdrawals wait until one arrives, or until one Platform Admin enters a rate and another approves it, each with an authenticator code. Money already paid is still credited. Migration 0083 moved after 0085 (date 1798786800000), adds `billing_rate_proposals` and widens the confirmation kinds.
+
+- One CrimFig rate from Monierate's parallel rate: +1.5% for payments to us, -1.5% for withdrawals. It is asked for about 4 times a day, and an administrator can ask by hand (`POST /admin/exchange-rate/check`, at most once a minute).
+- A rate problem pauses nothing (JED, 2026-12-31). A missing, reversed or out-of-range rate is never used, and the last good one stays, however old. A change over 5% waits for an administrator to confirm; until then withdrawals use the lower rate.
+- Checkouts last 30 minutes; a late payment is credited once and never gains. Limits: $1,000 a deposit, $2,000 in 24 hours.
+- Withdrawals are worked out by replaying the wallet's own rows (`wallet-sources.ts`), used by Billing and by the payout gateway: deposits wait 7 days, earnings are paid first, and an unspent deposit is paid at the lower of its own rate and today's.
+- Unspent international card deposits go back to the same card after an administrator approves. A dispute stops the account's withdrawals until an administrator lifts it.
+- Migration 0083, authority schema 005 and read access for the gateway logins must be in place first: `node scripts/approval-computers-setup.cjs <environment>` checks them and `--apply` adds them. The gateway does not start without them. `MONIERATE_API_KEY` is needed on production BILLING-API. Staging has no key (JED, 2027-01-01) and prices test money from the free official rate; no other environment does.
+- Old requests without the new pricing are asked to confirm again.
 
 ## 2026-12-31 - PLAN-0220 Any Platform Admin can register a computer
 
@@ -198,3 +211,4 @@ Implemented scoped database Platform Admin/staff grants and current-DB authoriza
 2026-12-29 | PLAN-0195 | New admin access requests stay open for 3 days instead of 15 minutes. Migration 0082 changes the default only; existing requests keep their end time. 17 of 17 platform access PostgreSQL cases passed on the second run; the first run had one 403 on an existing case, probably a code changing between steps. Not released.
 2026-12-29 | PLAN-0208 | Staff can finish sign-in with a code emailed to them, or their authenticator app. Staff without an app must now use the emailed code. Migration 0080 adds `auth_sign_in_email_codes` and must run before the new Auth service. Release the frontend first. Money, role and security actions still ask for a fresh app code. 13 of 13 new PostgreSQL tests passed, with the existing sign-in (16) and money action (8) suites.
 2026-12-30 | PLAN-0196 | Withdrawal gaps closed before the first payout: outage stops end by themselves after 5 healthy minutes, the Paystack balance is checked first, clearly refused transfers and failed transfers return the full amount once, clean earnings release after 72 hours, and admins get a security status and log. The Withdrawal approvals permission replaces BILLING_SETTLEMENT_OPERATOR_IDS and BILLING_REFUND_OPERATOR_IDS. Migration 0081 and authority-schema-004-safe-sending.sql must run before the backend. Give the permission to the rewards worker account first, or paid-ad rewards stop. All 74 migrations apply to an empty database. Real Paystack replies and staging not tested.
+2026-12-31 | PLAN-0219 | Customers can pay with their own saved card when adding money: one charge for each request, always looked up after, credited once. No migration and no gateway change. Built on PLAN-0200 and must release after it. With dev at 9d6f724: 412 affected unit tests passed, and the full funding PostgreSQL suite had 139 passed, 4 skipped and 1 failed (PLAN0131 website policy_status audit, in Ads code this plan does not change). No real Paystack payment tested. Not released.

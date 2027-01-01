@@ -119,4 +119,23 @@ run('PLAN0144 real PostgreSQL and HTTP report access', () => {
     const financeReport = await call(finance, 'admin/reports/finance?from=2026-11-20&to=2026-11-20');
     expect((await financeReport.json() as any).data.metrics.posted_ad_spend_cents).toBe('500');
   });
+  it('opens hidden contacts and the access record for a Platform Admin, but not for part of one', async () => {
+    const platform = randomUUID(), parts = { auth: randomUUID(), billing: randomUUID() };
+    for (const [id, scope] of [[platform, 'ads'], [parts.auth, 'auth'], [parts.billing, 'billing']]) {
+      await pool.query("INSERT INTO users VALUES($1,$2,'+2348012345678','ACTIVE')", [id, id + '@example.test']);
+      await pool.query("INSERT INTO platform_user_role_grants(user_id,role_key,scope,state,source) VALUES($1,'super_admin',$2,'active','isolated-fixture')", [id, scope]);
+    }
+    const pages = ['admin/reports/contacts', 'admin/reports/access', 'admin/reports/access/integrity'];
+    for (const page of pages) expect((await call(platform, page)).status).toBe(200);
+    const contacts = await (await call(platform, 'admin/reports/contacts')).text();
+    expect(contacts).toContain('***@example.test'); expect(contacts).not.toContain('private-contact@example.test'); expect(contacts).not.toContain('+2348012345678');
+    // Showing a full contact keeps its own role.
+    expect((await call(platform, 'admin/reports/contacts/' + owner + '/reveal', { field: 'email', reason: 'account_support' })).status).toBe(403);
+    for (const part of Object.values(parts)) for (const page of pages) expect((await call(part, page)).status).toBe(403);
+    for (const page of pages.slice(1)) expect((await call(admin, page)).status).toBe(403);
+    await pool.query("UPDATE platform_user_role_grants SET state='revoked' WHERE user_id=$1", [platform]);
+    for (const page of pages) expect((await call(platform, page)).status).toBe(403);
+    const record = await pool.query("SELECT outcome,count(*)::int AS count FROM report_access_audit WHERE actor_id=$1 GROUP BY outcome ORDER BY outcome", [platform]);
+    expect(record.rows).toEqual([{ outcome: 'allowed', count: 4 }, { outcome: 'denied', count: 4 }]);
+  });
 });

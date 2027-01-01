@@ -10,8 +10,9 @@ export interface WalletBalanceResponse {
   availableUsd: number;
   lockedUsd: number;
   totalUsd: number;
-  estimatedAvailableNgn: number;
-  exchangeRate: number;
+  /** Both are empty while Billing has no safe naira rate. The dollars are always there. */
+  estimatedAvailableNgn: number | null;
+  exchangeRate: number | null;
 }
 
 /** Server-only Billing boundary. Never retry financial writes after ambiguous failures. */
@@ -72,19 +73,18 @@ export class BillingEcosystemClient {
   async getWalletBalance(userId: string): Promise<WalletBalanceResponse> {
     const data = await this.request(userId, 'balance');
     const usd = data?.usd;
-    const ngn = data?.ngnEquivalent;
+    const ngn = data?.ngnEquivalent ?? null;
     const cents = [usd?.availableCents, usd?.lockedCents, usd?.totalCents];
     if (data?.userId !== userId || !cents.every(value => Number.isSafeInteger(value) && value >= 0) ||
         usd.totalCents !== usd.availableCents + usd.lockedCents ||
-        !Number.isFinite(ngn?.availableAmount) || ngn.availableAmount < 0 ||
-        !Number.isFinite(ngn?.exchangeRate) || ngn.exchangeRate <= 0) {
+        (ngn !== null && (!Number.isFinite(ngn.availableAmount) || ngn.availableAmount < 0 || !Number.isFinite(ngn.exchangeRate) || ngn.exchangeRate <= 0))) {
       throw new ServiceUnavailableException('Billing returned an invalid wallet balance');
     }
     return {
       userId, availableUsdCents: usd.availableCents, lockedUsdCents: usd.lockedCents,
       totalUsdCents: usd.totalCents, availableUsd: usd.availableCents / 100,
       lockedUsd: usd.lockedCents / 100, totalUsd: usd.totalCents / 100,
-      estimatedAvailableNgn: ngn.availableAmount, exchangeRate: ngn.exchangeRate,
+      estimatedAvailableNgn: ngn?.availableAmount ?? null, exchangeRate: ngn?.exchangeRate ?? null,
     };
   }
 

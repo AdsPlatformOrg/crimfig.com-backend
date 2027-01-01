@@ -68,7 +68,7 @@ run('PLAN0224 one-step Platform Admin on real PostgreSQL', () => {
     const testing = await Test.createTestingModule({
       imports: [PassportModule.register({ defaultStrategy: 'jwt' }), ThrottlerModule.forRoot([{ name: 'short', ttl: 60000, limit: 10000 }, { name: 'medium', ttl: 60000, limit: 10000 }])],
       controllers: [PlatformAccessController],
-      providers: [JwtStrategy, { provide: ActionConfirmationService, useValue: {} }, { provide: PlatformAccessService, useValue: service }, { provide: ApprovalComputersService, useValue: computers }],
+      providers: [JwtStrategy, { provide: 'DATABASE', useValue: db }, { provide: ActionConfirmationService, useValue: {} }, { provide: PlatformAccessService, useValue: service }, { provide: ApprovalComputersService, useValue: computers }],
     }).overrideGuard(ThrottlerGuard).useValue({ canActivate: () => true }).compile();
     app = testing.createNestApplication({ logger: false }); app.setGlobalPrefix('api'); app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));

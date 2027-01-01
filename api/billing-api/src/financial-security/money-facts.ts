@@ -1,25 +1,50 @@
-/** Read-only money facts, shared by the gateway and the evidence worker so both use one definition of available money. */
-export interface OwnerMoney { balanceUsdCents: number; lockedUsdCents: number; clearedUsdCents: number; thisPendingUsdCents: number; metadata: any }
-interface Reader { query(text: string, values?: unknown[]): Promise<{ rows: any[] }> }
+import { LedgerRow, WalletSources } from '../modules/withdrawals/wallet-sources';
 
-/** Only money with an identified origin counts: deposits confirmed by a signed Paystack notice for this environment, and
- * publisher earnings released by two reviewers. Credits, rewards and refunds do not count. Other waiting withdrawals are taken off. */
-export async function ownerMoney(db: Reader, userId: string, environment: string, reference = ''): Promise<OwnerMoney | null> {
+/** Read-only money facts, shared by Billing, the gateway and the evidence worker so all use one definition of available money. */
+export interface OwnerMoney {
+  balanceUsdCents: number; lockedUsdCents: number; clearedUsdCents: number; thisPendingUsdCents: number; metadata: any;
+  /** A disputed payment stops this account's withdrawals until staff allow them. */
+  held: boolean;
+  /** The wallet now or, for a request already set aside, just before it. */
+  sources: WalletSources;
+}
+export interface Reader { query(text: string, values?: unknown[]): Promise<{ rows: any[] }> }
+
+const parsed = (value: unknown) => { try { return JSON.parse(String(value || '{}')) ?? {}; } catch { return {}; } };
+const whole = (value: unknown) => value === null || value === undefined ? null : Number(value);
+/** Deposits count only with a signed Paystack notice for this environment. */
+export async function ledgerRows(db: Reader, userId: string, environment: string): Promise<LedgerRow[]> {
+  const { rows } = await db.query(`SELECT t.id,t.type::text AS type,t.status::text AS status,t.provider,t.reference,t.amount_usd_cents,t.amount_ngn_kobo,
+    t.exchange_rate_numeric::text AS rate,t.metadata,t.ledger_order::text AS ledger_order,t.ledger_return_order::text AS ledger_return_order,
+    (extract(epoch FROM t.created_at)*1000)::float8 AS created_ms,(extract(epoch FROM t.updated_at)*1000)::float8 AS updated_ms,
+    e.id IS NOT NULL AS proven,e.raw_payload->'data'->>'paid_at' AS paid_at,e.raw_payload->'data'->>'channel' AS channel,
+    e.raw_payload->'data'->'authorization'->>'country_code' AS country,e.raw_payload->'data'->>'fees' AS fees
+    FROM billing_transactions t LEFT JOIN billing_provider_events e ON t.type='wallet_fund' AND e.provider='paystack'
+      AND e.reference='charge.success:'||t.reference AND e.processed AND e.raw_payload->'data'->>'domain'=$2
+    WHERE t.user_id=$1 AND (t.status<>'pending' OR t.type IN ('wallet_withdraw','reversal'))`, [userId, environment]);
+  return rows.map(r => {
+    const paid = Date.parse(r.paid_at ?? ''), fee = Number(r.fees ?? NaN);
+    return { id: r.id, type: r.type, status: r.status, provider: r.provider, reference: r.reference, cents: r.amount_usd_cents, kobo: r.amount_ngn_kobo, rate: r.rate, metadata: parsed(r.metadata),
+      order: whole(r.ledger_order), returnOrder: whole(r.ledger_return_order), createdAt: Number(r.created_ms), updatedAt: Number(r.updated_ms),
+      proof: r.proven ? { paidAt: Number.isFinite(paid) && paid <= Number(r.updated_ms) ? paid : Number(r.updated_ms), channel: r.channel, country: r.country, feeKobo: Number.isSafeInteger(fee) && fee >= 0 ? fee : null } : null };
+  });
+}
+
+/** With `reference`, looks at the wallet as it was just before that request set its money aside. */
+export async function ownerMoney(db: Reader, userId: string, environment: string, reference = '', now = Date.now()): Promise<OwnerMoney | null> {
   const wallet = (await db.query('SELECT balance_usd_cents,locked_usd_cents FROM billing_wallets WHERE user_id=$1', [userId])).rows[0];
   if (!wallet) return null;
-  const ledger = (await db.query(`SELECT
-    COALESCE(sum(t.amount_usd_cents) FILTER (WHERE t.status='completed' AND (t.type='ads_earning' OR (t.type='wallet_fund' AND EXISTS(
-      SELECT 1 FROM billing_provider_events e WHERE e.provider='paystack' AND e.reference='charge.success:'||t.reference AND e.processed
-      AND e.raw_payload->'data'->>'domain'=$3)))),0)::text AS proven,
-    COALESCE(sum(t.amount_usd_cents) FILTER (WHERE t.status='completed' AND (t.type IN ('wallet_withdraw','ads_spend','internal_debit')
-      OR (t.type IN ('subscription_charge','subscription_renewal','one_time_payment') AND t.provider='internal'))),0)::text AS spent,
-    COALESCE(sum(t.amount_usd_cents) FILTER (WHERE t.status='pending' AND t.type='wallet_withdraw' AND t.reference<>$2),0)::text AS other_pending,
-    COALESCE(sum(t.amount_usd_cents) FILTER (WHERE t.status='pending' AND t.type='wallet_withdraw' AND t.reference=$2),0)::text AS this_pending,
-    max(t.metadata) FILTER (WHERE t.type='wallet_withdraw' AND t.reference=$2) AS metadata
-    FROM billing_transactions t WHERE t.user_id=$1`, [userId, reference, environment])).rows[0];
-  let metadata: any; try { metadata = JSON.parse(ledger.metadata || '{}'); } catch { metadata = {}; }
-  return { balanceUsdCents: wallet.balance_usd_cents, lockedUsdCents: wallet.locked_usd_cents, thisPendingUsdCents: Number(ledger.this_pending),
-    clearedUsdCents: Math.max(0, Number(ledger.proven) - Number(ledger.spent) - Number(ledger.other_pending)), metadata };
+  const held = (await db.query('SELECT EXISTS(SELECT 1 FROM billing_withdrawal_holds WHERE user_id=$1 AND lifted_at IS NULL) AS held', [userId])).rows[0].held === true;
+  const rows = await ledgerRows(db, userId, environment);
+  const mine = reference ? rows.find(r => r.type === 'wallet_withdraw' && r.reference === reference) : undefined;
+  const pending = mine?.status === 'pending' ? mine : undefined, sources = new WalletSources(rows, pending?.id), at = pending ? pricedAt(pending.metadata, now) : now;
+  return { balanceUsdCents: wallet.balance_usd_cents, lockedUsdCents: wallet.locked_usd_cents, thisPendingUsdCents: pending?.cents ?? 0,
+    clearedUsdCents: at === null ? 0 : sources.withdrawable(at), metadata: mine?.metadata ?? {}, held, sources };
+}
+/** The moment the wait was checked. A time in the future would skip the wait, so it is refused. */
+export function pricedAt(metadata: any, now: number): number | null {
+  const at = Date.parse(metadata?.payoutQuote?.pricedAt ?? '');
+  return Number.isFinite(at) && at <= now ? at : null;
 }
 /** A waiting request keeps its money set aside until an admin decides. */
 export const WAITING_WITHDRAWALS = `SELECT t.reference FROM billing_transactions t JOIN billing_withdrawal_requests w ON w.transaction_id=t.id

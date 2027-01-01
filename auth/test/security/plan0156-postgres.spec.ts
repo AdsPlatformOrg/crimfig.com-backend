@@ -35,6 +35,8 @@ import { AuthStaffGrants } from "../../src/security/auth-staff-grants";
 import { BillingStaffGrants } from "../../../api/billing-api/src/modules/security/billing-staff-grants";
 const { generateSecret, generateSync } = require("otplib");
 let service: PlatformAccessService, computers: ApprovalComputersService;
+// JwtStrategy reads the account on every call.
+let strategyDb: any;
 @Module({
   imports: [
     PassportModule.register({ defaultStrategy: "jwt" }),
@@ -46,6 +48,7 @@ let service: PlatformAccessService, computers: ApprovalComputersService;
   controllers: [PlatformAccessController],
   providers: [
     JwtStrategy,
+    { provide: "DATABASE", useFactory: () => strategyDb },
     { provide: ThrottlerGuard, useValue: { canActivate: () => true } },
     { provide: ActionConfirmationService, useValue: {} },
     { provide: PlatformAccessService, useFactory: () => service },
@@ -72,7 +75,7 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
       max: 8,
       statement_timeout: 10000,
     });
-    db = drizzle(pool, { schema });
+    strategyDb = db = drizzle(pool, { schema });
     await pool.query(
       "CREATE TABLE users(id uuid PRIMARY KEY,status text NOT NULL,mfa_enabled boolean NOT NULL DEFAULT false,email text,created_at timestamptz DEFAULT now())",
     );

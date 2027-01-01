@@ -4,7 +4,7 @@ import { createPrivateKey, createPublicKey } from 'crypto';
 import { Pool } from 'pg';
 import { FINANCIAL_PRIVATE_ROUTES, FinancialPrivateApi, IndependentWithdrawalExecutor, IsolatedPaystackAdapter, PostgresFinancialAuthority, FINANCIAL_SECURITY_POLICY, ProviderApprovalGate, trustedWorkloads } from '@crimfig/shared';
 import { PostgresQuoteSource } from './financial-security/quote-source';
-import { FinancialIncidentOperations, PaystackProviderBroker } from '@crimfig/shared';
+import { FinancialIncidentOperations, CardReturnExecutor, PaystackProviderBroker } from '@crimfig/shared';
 
 function required(name: string): string { const value = process.env[name]; if (!value) throw new Error(`Missing ${name}`); return value; }
 /** Without this column no computer can be read, so nobody could approve or freeze. The version already running stays in place. */
@@ -17,6 +17,11 @@ export async function requireSafeSending(pool: Pick<Pool, 'query'>) {
   const { rows } = await pool.query("SELECT has_column_privilege('financial_authority.intents',attname,'UPDATE') AS ok FROM pg_attribute WHERE attrelid='financial_authority.intents'::regclass AND attname='refused_at' AND NOT attisdropped");
   if (rows[0]?.ok !== true) throw new Error('Run scripts/approval-computers-setup.cjs for this environment before releasing the gateway');
 }
+/** PLAN-0200: without this a card return could not be recorded before Paystack is asked. */
+export async function requireCardReturns(pool: Pick<Pool, 'query'>) {
+  const { rows } = await pool.query("SELECT has_table_privilege(to_regclass('financial_authority.card_returns'),'INSERT') AS ok");
+  if (rows[0]?.ok !== true) throw new Error('Run scripts/approval-computers-setup.cjs for this environment before releasing the gateway');
+}
 export async function startFinancialAuthority() {
   const authorityUrl = new URL(required('FINANCIAL_AUTHORITY_DATABASE_URL'));
   const sourceUrl = new URL(required('FINANCIAL_READ_MODEL_DATABASE_URL'));
@@ -24,9 +29,11 @@ export async function startFinancialAuthority() {
   const authorityPool = new Pool({ connectionString: authorityUrl.toString(), max: 5, statement_timeout: 5000, connectionTimeoutMillis: 3000 });
   const sourcePool = new Pool({ connectionString: sourceUrl.toString(), max: 3, statement_timeout: 3000, connectionTimeoutMillis: 3000 });
   try {
-    const privilege = await sourcePool.query(`SELECT bool_or(has_table_privilege(current_user,t,'INSERT,UPDATE,DELETE,TRUNCATE')) AS can_write
-      FROM unnest(ARRAY['billing_wallets','billing_transactions','billing_provider_events','billing_bank_accounts','billing_withdrawal_requests','users','auth_financial_identities','auth_financial_destinations']) t`);
+    const privilege = await sourcePool.query(`SELECT bool_or(has_table_privilege(current_user,t,'INSERT,UPDATE,DELETE,TRUNCATE')) AS can_write,
+      has_table_privilege(current_user,'billing_withdrawal_holds','SELECT') AND has_table_privilege(current_user,'billing_card_returns','SELECT') AS can_read
+      FROM unnest(ARRAY['billing_wallets','billing_transactions','billing_provider_events','billing_bank_accounts','billing_withdrawal_requests','billing_exchange_rates','billing_withdrawal_holds','billing_card_returns','users','auth_financial_identities','auth_financial_destinations']) t`);
     if (privilege.rows[0]?.can_write !== false) throw new Error('Financial source credentials must be read-only');
+    if (privilege.rows[0].can_read !== true) throw new Error('Run scripts/approval-computers-setup.cjs for this environment before releasing the gateway');
     const role = await authorityPool.query('SELECT rolsuper,rolcreaterole,rolcreatedb,rolbypassrls FROM pg_roles WHERE rolname=current_user');
     if (!role.rows[0] || Object.values(role.rows[0]).some(Boolean)) throw new Error('Privileged authority runtime role rejected');
     const independent = await authorityPool.query(`SELECT
@@ -39,6 +46,7 @@ export async function startFinancialAuthority() {
     if (!independent.rows[0] || Object.values(independent.rows[0]).some(Boolean)) throw new Error('Independent evidence permissions are required');
     await requireComputerWait(authorityPool);
     await requireSafeSending(authorityPool);
+    await requireCardReturns(authorityPool);
     const store = new PostgresFinancialAuthority(authorityPool);
     const authKeys = JSON.parse(required('FINANCIAL_AUTH_PUBLIC_KEYS'));
     const workloads = JSON.parse(required('FINANCIAL_WORKLOAD_PUBLIC_KEYS'));
@@ -60,8 +68,10 @@ export async function startFinancialAuthority() {
         return !!secret && rows[0]?.ready === true;
       },
     }, authKeys);
-    const api = new FinancialPrivateApi(store, new PostgresQuoteSource(sourcePool), executor, trustedWorkloads(authKeys, workloads), authKeys,
-      required('FINANCIAL_AUTHORITY_SIGNING_KEY_ID'), required('FINANCIAL_AUTHORITY_SIGNING_PRIVATE_KEY'),secret?new PaystackProviderBroker(secret):undefined, new FinancialIncidentOperations(authorityPool));
+    const quotes = new PostgresQuoteSource(sourcePool), broker = secret ? new PaystackProviderBroker(secret) : undefined;
+    const api = new FinancialPrivateApi(store, quotes, executor, trustedWorkloads(authKeys, workloads), authKeys,
+      required('FINANCIAL_AUTHORITY_SIGNING_KEY_ID'), required('FINANCIAL_AUTHORITY_SIGNING_PRIVATE_KEY'),broker, new FinancialIncidentOperations(authorityPool),
+      broker && new CardReturnExecutor(authorityPool, quotes, broker, () => executor.available()));
     const approval = new ProviderApprovalGate(store, authKeys, () => executor.available());
     const server = createServer(async (req, res) => {
       res.setHeader('Cache-Control', 'no-store'); res.setHeader('Content-Type', 'application/json');

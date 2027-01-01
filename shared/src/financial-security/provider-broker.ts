@@ -1,8 +1,10 @@
 import {createHmac,timingSafeEqual} from 'crypto';
+import { clearlyRefused, ProviderRefusedError } from './paystack-adapter';
 export interface ProviderBrokerRequest {path:string;method:'GET'|'POST';body?:unknown}
 /** Fixed read-only operations for the evidence service. */
 export type ProviderObservation = { kind: 'balance' } | { kind: 'verify'; reference: string } | { kind: 'transfers'; from: number; page: number };
-/** No transfer, refund, bulk payout, arbitrary host or arbitrary header operation exists here. */
+export interface ProviderRefund { id: string; amountKobo: number; status: string }
+/** No transfer, bulk payout, arbitrary host or arbitrary header operation exists here. Refunds are only for the card return executor: `call` cannot reach them. */
 export class PaystackProviderBroker {
   constructor(private readonly secret:string,private readonly request:typeof fetch=fetch){
     if(!/^sk_(test|live)_/.test(secret))throw new Error('Provider broker credentials unavailable');
@@ -34,6 +36,43 @@ export class PaystackProviderBroker {
     if (input.kind === 'verify') return transfer(body.data);
     if (!Array.isArray(body.data)) throw new Error('Provider observation unavailable');
     return { transfers: body.data.map(transfer), total: body.meta?.total };
+  }
+  private refundOf(data: any): ProviderRefund {
+    if (!data || !Number.isSafeInteger(data.id) || data.id <= 0 || !Number.isSafeInteger(data.amount) || data.amount <= 0 || data.currency !== 'NGN' || data.domain !== this.domain() || typeof data.status !== 'string') throw new Error('Provider refund unconfirmed');
+    return { id: String(data.id), amountKobo: data.amount, status: data.status };
+  }
+  private async refunds(path: string, body?: object) {
+    const response = await this.request(`https://api.paystack.co/refund${path}`, { method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(10000),
+      headers: { Authorization: `Bearer ${this.secret}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const answer: any = await response.json();
+    if (body && clearlyRefused(response.status, answer)) throw new ProviderRefusedError('Provider refused the refund');
+    if (!response.ok || answer?.status !== true) throw new Error('Provider refund unconfirmed');
+    return answer;
+  }
+  /** Part of one payment, back to the card that made it. The note names our own record, so a lost answer can be found again. */
+  async refund(input: { reference: string; amountKobo: number; note: string }): Promise<ProviderRefund> {
+    if (!/^[a-zA-Z0-9._=-]{1,200}$/.test(input.reference) || !Number.isSafeInteger(input.amountKobo) || input.amountKobo <= 0) throw new Error('Invalid refund');
+    const refund = this.refundOf((await this.refunds('', { transaction: input.reference, amount: input.amountKobo, currency: 'NGN', customer_note: 'CrimFig card return', merchant_note: input.note })).data);
+    if (refund.amountKobo !== input.amountKobo) throw new Error('Provider refund unconfirmed');
+    return refund;
+  }
+  async readRefund(id: string): Promise<ProviderRefund> {
+    if (!/^\d{1,20}$/.test(id)) throw new Error('Invalid refund');
+    const refund = this.refundOf((await this.refunds(`/${id}`)).data);
+    if (refund.id !== id) throw new Error('Provider refund unconfirmed');
+    return refund;
+  }
+  /** Null means it is not in Paystack's list. That is not proof that it was refused. */
+  async findRefund(note: string, since: number): Promise<ProviderRefund | null> {
+    for (let page = 1; page <= 20; page++) {
+      const { data } = await this.refunds(`?perPage=100&page=${page}&from=${encodeURIComponent(new Date(since - 60 * 60_000).toISOString())}`);
+      if (!Array.isArray(data)) throw new Error('Provider refund list unavailable');
+      const found = data.filter((row: any) => row?.merchant_note === note);
+      if (found.length > 1) throw new Error('Provider refund requires reconciliation');
+      if (found.length) return this.refundOf(found[0]);
+      if (data.length < 100) return null;
+    }
+    throw new Error('Provider refund list incomplete');
   }
   async call(input:ProviderBrokerRequest):Promise<{status:number;body:unknown}>{
     const allowed=input.method==='GET'

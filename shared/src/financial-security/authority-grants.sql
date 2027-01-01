@@ -17,6 +17,10 @@ GRANT UPDATE(owner_proof,confirmed_at,reviews,state,provider_receipt,payout,clos
 GRANT UPDATE(active,reason,created_at) ON financial_authority.holds TO crimfig_gateway;
 GRANT UPDATE(state,acknowledged_by,acknowledged_at) ON financial_authority.incidents TO crimfig_gateway;
 GRANT UPDATE(proof,expires_at),DELETE ON financial_authority.pending_admin_actions TO crimfig_gateway;
+-- PLAN-0200. Only when authority-schema-005 has been applied.
+DO $$ BEGIN IF to_regclass('financial_authority.card_returns') IS NOT NULL THEN
+ GRANT INSERT,UPDATE(state,provider_refund_id,updated_at) ON financial_authority.card_returns TO crimfig_gateway;
+END IF; END $$;
 -- Worker: records facts, settles finished transfers and sends alerts and notices. It can never approve, claim or send money.
 GRANT SELECT ON financial_authority.intents,financial_authority.assessments,financial_authority.platform_admins,financial_authority.admin_devices,
  financial_authority.runtime_readiness,financial_authority.service_heartbeats,financial_authority.allocations,

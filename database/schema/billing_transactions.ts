@@ -1,4 +1,4 @@
-import { pgTable, uuid, integer, text, numeric, varchar, timestamp, pgEnum, index } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, integer, bigint, text, numeric, varchar, timestamp, pgEnum, index } from 'drizzle-orm/pg-core';
 import { users } from './users';
 import { billingExchangeRates } from './billing_exchange_rates';
 
@@ -14,6 +14,7 @@ import { billingExchangeRates } from './billing_exchange_rates';
  *
  * Direction of flow is determined by `type`:
  *   - wallet_fund, ads_earning, rewards_credit → credits (positive)
+ *   - reversal → money set aside for, or returned to, the international card that paid it (PLAN-0200)
  *   - wallet_withdraw, ads_spend, subscription_charge → debits (positive amount, negative effect on wallet)
  */
 export const transactionTypeEnum = pgEnum('billing_transaction_type', [
@@ -81,6 +82,10 @@ export const billingTransactions = pgTable(
 
     // Set on failure for display in transaction history
     failureReason: text('failure_reason'),
+
+    // Set by a database trigger while the wallet row is locked: when this row changed the wallet, and when its money came back.
+    ledgerOrder: bigint('ledger_order', { mode: 'number' }),
+    ledgerReturnOrder: bigint('ledger_return_order', { mode: 'number' }),
 
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
