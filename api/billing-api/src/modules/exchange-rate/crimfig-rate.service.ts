@@ -10,10 +10,12 @@ import { buyMicros, CrimfigRate, crimfigRate, providerRate, RATE_CHECK_MS, RATE_
 type Db = Pick<NodePgDatabase<typeof schema>, 'select'>;
 const PROVIDER_URL = 'https://api.monierate.com/core/rates/latest.json?base=USD&quote=NGN&market=parallel';
 const ofProvider = eq(rates.source, 'monierate');
+/** Staging has no key, to save money (JED, 2027-01-01). Test money there is priced from the free official rate. Everywhere else no key means no new rate. */
+const standIn = (official: bigint) => ({ status: 'success', standIn: 'staging', data: { base: 'USD', market: 'parallel', rates: Number(rateText(official)), timestamp: Date.now() } });
 
 /**
  * PLAN-0200. The one rate that prices payments and withdrawals. A rate problem stops neither (JED, 2026-12-31): both go on at the
- * last good rate, and administrators are told. Nothing falls back to another source, and its name stays out of every answer.
+ * last good rate, and administrators are told. In production nothing falls back to another source, and its name stays out of every answer.
  */
 @Injectable()
 export class CrimfigRateService {
@@ -49,7 +51,8 @@ export class CrimfigRateService {
   async refresh(maxAgeMs: number): Promise<boolean> { return await this.ask(maxAgeMs, Math.min(maxAgeMs, RATE_RETRY_MS)) === 'saved'; }
   private async ask(maxAgeMs: number, retryMs: number, requestedBy: string | null = null): Promise<'saved' | 'refused' | 'not_due' | 'off'> {
     const key = process.env.MONIERATE_API_KEY;
-    if (!key || !/^[\x21-\x7e]{8,300}$/.test(key)) return 'off';
+    const free = !key && process.env.RAILWAY_ENVIRONMENT_NAME === 'staging';
+    if (!free && !/^[\x21-\x7e]{8,300}$/.test(key ?? '')) return 'off';
     const [last] = await this.db.select().from(checks).where(eq(checks.source, 'monierate'));
     const due = (check: { attemptedAt: Date; outcome: string }) => Date.now() - check.attemptedAt.getTime() >= (['saved', 'refused'].includes(check.outcome) ? maxAgeMs : retryMs);
     if (last && !due(last)) return 'not_due';
@@ -61,9 +64,7 @@ export class CrimfigRateService {
       .returning({ source: checks.source });
     if (!claimed.length) return 'not_due';
     try {
-      const response = await fetch(PROVIDER_URL, { redirect: 'error', signal: AbortSignal.timeout(5000), headers: { api_key: key, Accept: 'application/json' } });
-      if (!response.ok) throw new Error('Rate provider unavailable');
-      const raw = await response.json(), quote = providerRate(raw);
+      const raw = free ? standIn(official) : await this.fromProvider(key!), quote = providerRate(raw);
       if (!quote) throw new Error('Invalid rate answer');
       const problem = rateProblem(quote, official, await this.lastAcceptedMid(), Date.now());
       await this.db.transaction(async tx => {
@@ -77,6 +78,11 @@ export class CrimfigRateService {
       await this.db.update(checks).set({ outcome: 'failed' }).where(eq(checks.source, 'monierate')).catch(() => undefined);
       throw error;
     }
+  }
+  private async fromProvider(key: string) {
+    const response = await fetch(PROVIDER_URL, { redirect: 'error', signal: AbortSignal.timeout(5000), headers: { api_key: key, Accept: 'application/json' } });
+    if (!response.ok) throw new Error('Rate provider unavailable');
+    return response.json();
   }
   private async lastAcceptedMid() {
     const [row] = await this.db.select({ mid: rates.usdToNgn }).from(rates).where(and(ofProvider, isNull(rates.refusedReason))).orderBy(desc(rates.fetchedAt)).limit(1);

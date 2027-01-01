@@ -67,6 +67,17 @@ run('PLAN-0200 rates, limits and late payments on real PostgreSQL', () => {
     delete process.env.MONIERATE_API_KEY; await rates.forVisitor(); process.env.MONIERATE_API_KEY = KEY; await q("DELETE FROM billing_exchange_rates"); fetcher.mockImplementation(async () => new Response(null, { status: 503 }));
     await rates.forVisitor(); expect(fetcher.mock.calls.filter(([url]) => String(url).includes('monierate'))).toHaveLength(0);
   });
+  test.each(['production', 'Staging', undefined])('without a key, %s never uses the official rate as a price', async name => {
+    delete process.env.MONIERATE_API_KEY; if (name) process.env.RAILWAY_ENVIRONMENT_NAME = name; else delete process.env.RAILWAY_ENVIRONMENT_NAME;
+    try { expect(await rates.forPayer()).toBeNull(); expect(await rates.forVisitor()).toBeNull(); expect(await saved()).toHaveLength(0); await expect(rates.checkNow(admin)).rejects.toThrow('not set up'); } finally { delete process.env.RAILWAY_ENVIRONMENT_NAME; }
+  });
+  test.each(['', undefined])('staging without a key (%p) prices test money from the official rate and makes no paid request', async key => {
+    if (key === undefined) delete process.env.MONIERATE_API_KEY; else process.env.MONIERATE_API_KEY = key; process.env.RAILWAY_ENVIRONMENT_NAME = 'staging';
+    try { expect((await rates.forPayer())!.buy).toBeCloseTo(BUY(1400), 6); expect((await rates.forVisitor())!.sell).toBeCloseTo(1379, 6); await copy().forVisitor(); expect(await saved()).toHaveLength(1);
+      expect(fetcher).not.toHaveBeenCalled(); expect((await q("SELECT raw_main_response->>'standIn' AS s FROM billing_exchange_rates WHERE source='monierate'"))[0].s).toBe('staging');
+      process.env.MONIERATE_API_KEY = KEY; await later(361); await rates.refresh(6 * HOUR); expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally { delete process.env.RAILWAY_ENVIRONMENT_NAME; }
+  });
   test('a failed answer keeps the last good rate, saves nothing and never logs the key', async () => {
     await rates.refresh(0); await later(121);
     for (const bad of [async () => { throw new Error(KEY); }, async () => new Response('', { status: 500 }), async () => new Response('x'), async () => Response.json({ status: 'success', data: {} })]) { fetcher.mockImplementation(bad as any); await copy().refresh(2 * HOUR).catch(() => undefined); await later(121); }
