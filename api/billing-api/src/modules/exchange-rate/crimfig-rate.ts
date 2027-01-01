@@ -41,10 +41,12 @@ export function providerRate(raw: any): { mid: bigint; updatedAt: number } | nul
     || !Number.isSafeInteger(data.timestamp) || data.timestamp <= 0) return null;
   try { return { mid: rateMicros(data.rates), updatedAt: data.timestamp }; } catch { return null; }
 }
-/** What is saved when a Platform Admin sets the rate (JED, 2027-01-01). `previous` is the rate it replaces. */
-export interface ManualRate { setBy: string; requestId: string; rate: string; setAt: number; previous: { rateId: string; rate: string } | null }
+/** A rate entered by hand waits this long for a second Platform Admin. */
+export const RATE_PROPOSAL_MS = 24 * 60 * 60_000;
+/** What is saved when one Platform Admin enters a rate and another approves it (JED, 2027-01-01). `setAt` is the approval. */
+export interface ManualRate { setBy: string; approvedBy: string; proposalId: string; rate: string; setAt: number; previous: { rateId: string; rate: string } | null }
 export function manualRate(raw: any): { mid: bigint; updatedAt: number } | null {
-  if (typeof raw?.setBy !== 'string' || typeof raw.rate !== 'string' || !Number.isSafeInteger(raw.setAt) || raw.setAt <= 0) return null;
+  if (typeof raw?.setBy !== 'string' || typeof raw.approvedBy !== 'string' || raw.setBy === raw.approvedBy || typeof raw.rate !== 'string' || !Number.isSafeInteger(raw.setAt) || raw.setAt <= 0) return null;
   try { return { mid: rateMicros(raw.rate), updatedAt: raw.setAt }; } catch { return null; }
 }
 /** Why a rate typed by hand needs a second look. `refused` means it cannot be used at all. */

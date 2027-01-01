@@ -28,7 +28,7 @@ export const DELETION_TABLES = {
   /** Holds nothing about an account owner. Staff accounts cannot be deleted while they have a role. */
   unrelated: list(`
     admin_action_confirmations ads_cron_job_runs ads_cron_job_state ads_deep_audit_runs ads_house_creatives ads_settlement_batches advertiser_promo_budget approval_computer_job apps
-    billing_exchange_rates billing_rate_checks cfig_conversion_reserve cfig_event_reviews cfig_finalizations cfig_period_budgets cfig_policies crimfig_geo_places error_monitor_groups
+    billing_exchange_rates billing_rate_checks billing_rate_proposals cfig_conversion_reserve cfig_event_reviews cfig_finalizations cfig_period_budgets cfig_policies crimfig_geo_places error_monitor_groups
     error_monitor_ingest_receipts error_monitor_outbox error_monitor_source_actions error_monitor_source_outbox error_monitor_sources monetization_commission_rules monetization_products
     monetization_revenue_policies monetization_tiers platform_operating_reserve platform_reserve_transfers platform_roles program_feature_switch_audit program_feature_switches
     reward_issuance_periods reward_program_allocations reward_reconciliation_approvals reward_reconciliation_reviews rewards_fund rewards_fund_ledger rewards_fund_settings

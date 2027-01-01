@@ -627,13 +627,13 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     await waiting(good * 0.9); expect(await sell()).toBeLessThan(good * 0.9);
     const low = await ask(20); await evidence.tick(); await approve([low]); await worker.tick(); expect(submit).toHaveBeenCalledTimes(2);
   });
-  test('after 5 days without a new rate nothing is priced or sent, and a rate set by hand starts both again', async () => {
+  test('after 5 days without a new rate nothing is priced or sent, and an approved rate entered by hand starts both again', async () => {
     const w = await ask(); await evidence.tick(); await approve([w]); const before = submit.mock.calls.length;
     await q("UPDATE billing_exchange_rates SET provider_updated_at=provider_updated_at-interval '5 days',raw_main_response=jsonb_set(raw_main_response,'{data,timestamp}',to_jsonb((raw_main_response#>>'{data,timestamp}')::bigint-432000000)) WHERE source='monierate'");
     await expect(prepare(20)).rejects.toThrow(); await worker.tick(); expect(submit).toHaveBeenCalledTimes(before); expect(await status(w.reference)).toBe('pending');
     // The gateway decides this from its own read, whatever Billing says.
     expect(await client.availability(owner, 'test')).toMatchObject({ available: false, reason: 'temporarily_unavailable' });
-    const p = providerRow('1450'), at = Date.now(); await q("INSERT INTO billing_exchange_rates(usd_to_ngn,buy_rate,sell_rate,source,provider_updated_at,raw_main_response,accepted_by,fetched_at) VALUES($1,$2,$3,'manual',$4,$5,$6,clock_timestamp())", [p.usdToNgn, p.buyRate, p.sellRate, new Date(at), { setBy: reviewer, requestId: 'r', rate: '1450.000000', setAt: at, previous: null }, reviewer]);
+    const p = providerRow('1450'), at = Date.now(); await q("INSERT INTO billing_exchange_rates(usd_to_ngn,buy_rate,sell_rate,source,provider_updated_at,raw_main_response,accepted_by,requested_by,fetched_at) VALUES($1,$2,$3,'manual',$4,$5,$6,$7,clock_timestamp())", [p.usdToNgn, p.buyRate, p.sellRate, new Date(at), { setBy: owner, approvedBy: reviewer, proposalId: 'p', rate: '1450.000000', setAt: at, previous: null }, reviewer, owner]);
     expect(Number((await prepare(20)).quote.rate)).toBeCloseTo(1450 * 0.985, 6);
   });
   test('requests that arrive together never take more than the money that finished its wait', async () => {

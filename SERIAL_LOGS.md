@@ -4,7 +4,7 @@ Prior historical entries up to 2026-11-03 are archived in `backend/SERIAL_LOGS_A
 
 ## 2026-12-31 - PLAN-0200 CrimFig rate and withdrawal protection (built, not released)
 
-- 2027-01-01: after 5 days without a new good rate, new payments and withdrawals wait until one arrives or a Platform Admin sets one with an authenticator code. Money already paid is still credited. Migration 0083 moved after 0085 (date 1798786800000) and now also widens the confirmation kinds.
+- 2027-01-01: after 5 days without a new good rate, new payments and withdrawals wait until one arrives, or until one Platform Admin enters a rate and another approves it, each with an authenticator code. Money already paid is still credited. Migration 0083 moved after 0085 (date 1798786800000), adds `billing_rate_proposals` and widens the confirmation kinds.
 
 - One CrimFig rate from Monierate's parallel rate: +1.5% for payments to us, -1.5% for withdrawals. It is asked for about 4 times a day, and an administrator can ask by hand (`POST /admin/exchange-rate/check`, at most once a minute).
 - A rate problem pauses nothing (JED, 2026-12-31). A missing, reversed or out-of-range rate is never used, and the last good one stays, however old. A change over 5% waits for an administrator to confirm; until then withdrawals use the lower rate.

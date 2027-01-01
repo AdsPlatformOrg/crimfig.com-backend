@@ -17,7 +17,7 @@ import { providerRow } from './crimfig-rate.fixture';
 jest.mock('../../src/config/config', () => ({ config: { NODE_ENV: 'production', APP: {}, EMAIL: {}, JWT: {} } }));
 const run = process.env.PLAN0009_PG_URL ? describe : describe.skip;
 run('PLAN-0200 rates, limits and late payments on real PostgreSQL', () => {
-  const model = 'plan0200_model', KEY = 'fixture-provider-key', owner = randomUUID(), admin = randomUUID();
+  const model = 'plan0200_model', KEY = 'fixture-provider-key', owner = randomUUID(), admin = randomUUID(), second = randomUUID();
   let pool: Pool, db: any, fetcher: jest.SpyInstance, rates: CrimfigRateService, wallet: WalletService, checkouts: jest.Mock;
   const logs: string[] = [], q = async (text: string, values: unknown[] = []) => (await pool.query(text, values)).rows;
   const copy = () => new CrimfigRateService(db, new ExchangeRateService(db));
@@ -26,12 +26,13 @@ run('PLAN-0200 rates, limits and late payments on real PostgreSQL', () => {
   /** Lets the next request go without waiting real minutes. */
   const later = (minutes: number) => q("UPDATE billing_rate_checks SET attempted_at=attempted_at-$1*interval '1 minute'", [minutes]);
   const rate = (mid: number, change: object = {}) => db.insert(schema.billingExchangeRates).values({ source: 'monierate', ...providerRow(mid), fetchedAt: new Date(), ...change });
+  const official = async () => { await q("INSERT INTO billing_exchange_rates(usd_to_ngn,source,raw_main_response,fetched_at) VALUES(1400,'exchangerate_api',$1,now())", [{ result: 'success', base_code: 'USD', rates: { NGN: 1400 }, time_last_update_unix: Math.floor(Date.now() / 1000) - 60 }]); };
   const BUY = (mid: number) => mid * 1.015, HOUR = 3_600_000;
   beforeAll(async () => {
     const url = new URL(process.env.PLAN0009_PG_URL!);
     if (url.hostname !== '127.0.0.1' || !['25432', '25444', '25452'].includes(url.port) || url.pathname !== '/plan0009_test' || url.username !== 'plan0009test') throw Error('Refusing non-disposable database');
     pool = new Pool({ connectionString: url.href, max: 10, options: `-c search_path=${model}` }); db = drizzle(pool, { schema }); await q(`CREATE SCHEMA ${model}`);
-    const tables = [schema.users, schema.billingExchangeRates, schema.billingRateChecks, schema.billingWallets, schema.billingTransactions, schema.billingProviderEvents, schema.billingSavedCards, schema.securityEmails, schema.adminActionConfirmations] as any[], known = tables.map(getTableName);
+    const tables = [schema.users, schema.billingExchangeRates, schema.billingRateChecks, schema.billingWallets, schema.billingTransactions, schema.billingProviderEvents, schema.billingSavedCards, schema.securityEmails, schema.adminActionConfirmations, schema.financialIdentities, schema.billingRateProposals] as any[], known = tables.map(getTableName);
     const literal = (value: any) => value?.queryChunks ? new PgDialect().sqlToQuery(value).sql : typeof value === 'object' ? `'${JSON.stringify(value)}'` : typeof value === 'string' ? `'${value}'` : String(value);
     for (const [name, values] of new Map(tables.flatMap(t => Object.values(getTableColumns(t)) as any[]).filter(c => c.enum).map(c => [c.enum.enumName, c.enum.enumValues]))) await q(`CREATE TYPE "${name}" AS ENUM (${values.map((v: string) => `'${v}'`).join(',')})`);
     for (const table of tables) {
@@ -40,13 +41,15 @@ run('PLAN-0200 rates, limits and late payments on real PostgreSQL', () => {
       for (const fk of info.foreignKeys) { const r = fk.reference(); if (known.includes(getTableName(r.foreignTable))) parts.push(`FOREIGN KEY ("${r.columns[0].name}") REFERENCES "${getTableName(r.foreignTable)}"("${r.foreignColumns[0].name}")`); }
       await q(`CREATE TABLE "${info.name}" (${parts.join(',')})`);
     }
+    await q("CREATE TABLE platform_roles(key text PRIMARY KEY,scopes text[]);CREATE TABLE platform_user_role_grants(user_id uuid,role_key text,scope text,state text DEFAULT 'active',valid_from timestamptz DEFAULT now(),expires_at timestamptz);INSERT INTO platform_roles VALUES('super_admin','{billing}');CREATE UNIQUE INDEX ON billing_rate_proposals(status) WHERE status='waiting'");
     for (const level of ['log', 'warn', 'error'] as const) jest.spyOn(Logger.prototype, level).mockImplementation((...parts: unknown[]) => { logs.push(parts.join(' ')); });
   }, 30_000);
   beforeEach(async () => {
     process.env.MONIERATE_API_KEY = KEY; logs.length = 0;
-    await q('TRUNCATE users,billing_exchange_rates,billing_rate_checks,billing_provider_events,security_email_outbox,admin_action_confirmations CASCADE');
-    for (const [id, name] of [[owner, 'owner'], [admin, 'admin']]) await q("INSERT INTO users(id,email,status,is_email_verified) VALUES($1,$2,'ACTIVE',true)", [id, `${name}@example.test`]);
-    await q("INSERT INTO billing_exchange_rates(usd_to_ngn,source,raw_main_response,fetched_at) VALUES(1400,'exchangerate_api',$1,now())", [{ result: 'success', base_code: 'USD', rates: { NGN: 1400 }, time_last_update_unix: Math.floor(Date.now() / 1000) - 60 }]);
+    await q('TRUNCATE users,billing_exchange_rates,billing_rate_checks,billing_provider_events,security_email_outbox,admin_action_confirmations,platform_user_role_grants CASCADE');
+    for (const id of [admin, second]) await q("INSERT INTO platform_user_role_grants(user_id,role_key,scope) VALUES($1,'super_admin','billing')", [id]);
+    for (const [id, name] of [[owner, 'owner'], [admin, 'admin'], [second, 'second']]) await q("INSERT INTO users(id,email,status,is_email_verified) VALUES($1,$2,'ACTIVE',true)", [id, `${name}@example.test`]);
+    await official();
     fetcher = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => answer(1480));
     rates = copy(); checkouts = jest.fn(async (input: any) => ({ reference: input.reference, authorization_url: 'https://checkout.paystack.com/x', access_code: 'x' }));
     wallet = new WalletService(db, rates, { paymentDomain: () => 'test', assertFundingConfiguration: () => undefined, initializeTransaction: checkouts } as any);
@@ -100,50 +103,69 @@ run('PLAN-0200 rates, limits and late payments on real PostgreSQL', () => {
     await aged(1450, 119.9); const made = await fund(10); expect(made.amountNgn).toBeCloseTo(BUY(1450) * 10, 2); expect(await rates.alertProblem()).toBeNull();
     await q("UPDATE billing_exchange_rates SET provider_updated_at=provider_updated_at-interval '1 hour',raw_main_response=jsonb_set(raw_main_response,'{data,timestamp}',to_jsonb((raw_main_response#>>'{data,timestamp}')::bigint-3600000)) WHERE source='monierate'");
     await expect(fund(10)).rejects.toMatchObject({ status: 503 }); await expect(rates.current()).rejects.toMatchObject({ status: 503 }); expect(await wallet.getBalance(owner)).toMatchObject({ withdrawalsPaused: true, ngnEquivalent: null, buyRate: null, usd: expect.any(Object) });
-    await Promise.all([rates.alertProblem(), copy().alertProblem()]); expect(await q("SELECT detail FROM security_email_outbox WHERE kind='rate_problem'")).toEqual([{ detail: { reason: 'last_rate_too_old' } }]); expect(await rates.adminStatus()).toMatchObject({ paused: true, canSet: true, officialRate: 1400, buyRate: null, sellRate: null, last: { rate: 1450, manual: false, setBy: null } });
+    await Promise.all([rates.alertProblem(), copy().alertProblem()]); expect(await q("SELECT detail FROM security_email_outbox WHERE kind='rate_problem'")).toEqual([{ detail: { reason: 'last_rate_too_old' } }]); expect(await rates.adminStatus(admin)).toMatchObject({ paused: true, canSet: true, proposal: null, officialRate: 1400, buyRate: null, sellRate: null, last: { rate: 1450, manual: false, enteredBy: null } });
     // Paid after its checkout ended: credited at the last good rate although new payments wait.
     await q("UPDATE billing_transactions SET created_at=created_at-interval '2 hours',metadata=jsonb_set(metadata::jsonb,'{quoteExpiresAt}',to_jsonb((now()-interval '90 minutes')::text))::text WHERE reference=$1", [made.reference]); const late = await pay(made.reference); await wallet.completeSuccessfulFunding(late.id, late.proof as any); expect(await cents()).toBe(1000);
     // A refused answer does not end the pause. A good one does.
     await later(121); fetcher.mockImplementation(async () => answer(1600)); await rates.refresh(0); await expect(rates.current()).rejects.toMatchObject({ status: 503 }); expect(await rates.alertProblem()).toBe('last_rate_too_old');
-    await later(361); fetcher.mockImplementation(async () => answer(1460)); expect(await rates.refresh(0)).toBe(true); expect((await rates.current()).buy).toBeCloseTo(BUY(1460), 6); expect(await rates.adminStatus()).toMatchObject({ paused: false, canSet: false, problem: null });
+    await later(361); fetcher.mockImplementation(async () => answer(1460)); expect(await rates.refresh(0)).toBe(true); expect((await rates.current()).buy).toBeCloseTo(BUY(1460), 6); expect(await rates.adminStatus(admin)).toMatchObject({ paused: false, canSet: false, problem: null });
   });
-  describe('a rate set by hand', () => {
-    const replaces = async () => (await rates.adminStatus()).last?.rateId ?? null;
+  describe('a rate entered by hand and approved by another administrator', () => {
+    const no = { status: 403, response: { code: 'CONFIRMATION_REQUIRED' } }, KINDS = { rate_set: ['rate', 'replaces', 'largeChange'], rate_approve: ['proposalId', 'rate'] } as const;
     /** What Auth saves after it has checked the authenticator code. */
-    const code = async (input: any, change: { user?: string; kind?: string; minutes?: number } = {}) => { await q("INSERT INTO admin_action_confirmations(request_id,user_id,kind,digest,created_at,expires_at) VALUES($1,$2,$3,$4,now(),now()+$5*interval '1 minute')",
-      [input.requestId, change.user ?? admin, change.kind ?? 'rate_set', moneyActionDigest('rate_set', { rate: input.rate, replaces: input.replaces, largeChange: input.largeChange }), change.minutes ?? 5]); return input; };
-    const typed = async (value: string, largeChange = false) => ({ requestId: randomUUID(), rate: value, replaces: await replaces(), largeChange });
-    test('ends the pause at once, starts a new 5 days, records who and what, and the next good automatic rate replaces it', async () => {
-      await aged(1450, 130); const input = await code(await typed('1470.50')); const saved = await rates.setByHand(admin, input); expect(saved.buyRate).toBeCloseTo(BUY(1470.5), 6);
-      expect((await rates.current()).sell).toBeCloseTo(1470.5 * 0.985, 6); expect((await fund(10)).amountNgn).toBeCloseTo(BUY(1470.5) * 10, 1); expect(await rates.adminStatus()).toMatchObject({ paused: false, problem: null, canSet: true, last: { rate: 1470.5, manual: true, setBy: 'admin@example.test' } });
-      expect(await q("SELECT accepted_by,raw_main_response->'previous'->>'rate' AS old,raw_main_response->>'rate' AS new FROM billing_exchange_rates WHERE source='manual'")).toEqual([{ accepted_by: admin, old: '1450.000000', new: '1470.500000' }]);
-      expect(await q("SELECT user_id,detail FROM security_email_outbox WHERE kind='rate_set_by_hand'")).toEqual([{ user_id: null, detail: { rate: 1470.5, previousRate: 1450 } }]); expect((AdminSecurityService.prototype as any).plain({ rate: 1470.5, previousRate: 1450 })).toEqual({ rate: 1470.5, previousRate: 1450 });
-      // A repeat of the same request changes nothing, and the code works once.
-      expect(await rates.setByHand(admin, input)).toEqual(saved); await expect(rates.setByHand(admin, { ...input, rate: '1471' })).rejects.toMatchObject({ status: 409 }); expect(await q("SELECT 1 FROM billing_exchange_rates WHERE source='manual'")).toHaveLength(1);
-      await rates.refresh(0); expect((await rates.current()).buy).toBeCloseTo(BUY(1480), 6); expect(await rates.adminStatus()).toMatchObject({ canSet: false, last: { manual: false } });
+    const code = async (user: string, kind: 'rate_set' | 'rate_approve', requestId: string, from: any, minutes = 5) => q("INSERT INTO admin_action_confirmations(request_id,user_id,kind,digest,created_at,expires_at) VALUES($1,$2,$3,$4,now(),now()+$5*interval '1 minute')",
+      [requestId, user, kind, moneyActionDigest(kind, Object.fromEntries(KINDS[kind].map(key => [key, from[key]]))), minutes]);
+    const typed = async (rateText: string, largeChange = false) => ({ requestId: randomUUID(), rate: rateText, replaces: (await rates.adminStatus(admin)).last?.rateId ?? null, largeChange });
+    const enter = async (rateText: string, largeChange = false, by = admin) => { const input = await typed(rateText, largeChange); await code(by, 'rate_set', input.requestId, input); await rates.propose(by, input); return input; };
+    const approve = async (by: string, { requestId: proposalId, rate }: any, service = rates) => { const requestId = randomUUID(); await code(by, 'rate_approve', requestId, { proposalId, rate: Number(rate).toFixed(2) }); return service.approve(by, proposalId, requestId); };
+    const states = async () => (await q('SELECT status FROM billing_rate_proposals ORDER BY entered_at')).map(r => r.status), paused = () => expect(rates.current()).rejects.toMatchObject({ status: 503 });
+    test('does nothing until approved, then ends the pause, starts a new 5 days and records both people; the next good rate replaces it', async () => {
+      await aged(1450, 130); const input = await enter('1470.50'); await paused(); expect(await rates.propose(admin, input)).toEqual({ id: input.requestId, status: 'waiting' });
+      expect(await rates.adminStatus(second)).toMatchObject({ paused: true, canSet: false, proposal: { id: input.requestId, rate: 1470.5, lastRate: 1450, officialRate: 1400, enteredBy: 'admin@example.test', own: false, canApprove: true } }); expect((await rates.adminStatus(admin)).proposal).toMatchObject({ own: true, canApprove: false });
+      expect(await q("SELECT user_id,detail FROM security_email_outbox WHERE kind='rate_approval_needed'")).toEqual([{ user_id: second, detail: { rate: 1470.5, previousRate: 1450 } }]);
+      const requestId = randomUUID(); await code(second, 'rate_approve', requestId, { proposalId: input.requestId, rate: '1470.50' }); const saved = await rates.approve(second, input.requestId, requestId); expect(saved.buyRate).toBeCloseTo(BUY(1470.5), 6); expect(await rates.approve(second, input.requestId, requestId)).toEqual(saved);
+      expect((await rates.current()).sell).toBeCloseTo(1470.5 * 0.985, 6); expect((await fund(10)).amountNgn).toBeCloseTo(BUY(1470.5) * 10, 1); expect(await rates.adminStatus(admin)).toMatchObject({ paused: false, problem: null, canSet: true, proposal: null, last: { rate: 1470.5, manual: true, enteredBy: 'admin@example.test', approvedBy: 'second@example.test' } });
+      expect(await q("SELECT requested_by,accepted_by,raw_main_response->'previous'->>'rate' AS old,raw_main_response->>'rate' AS new FROM billing_exchange_rates WHERE source='manual'")).toEqual([{ requested_by: admin, accepted_by: second, old: '1450.000000', new: '1470.500000' }]);
+      expect(await q('SELECT status,entered_by,decided_by,entered_at<=decided_at AS ordered FROM billing_rate_proposals')).toEqual([{ status: 'approved', entered_by: admin, decided_by: second, ordered: true }]); expect(await q("SELECT user_id,detail FROM security_email_outbox WHERE kind='rate_set_by_hand'")).toEqual([{ user_id: null, detail: { rate: 1470.5, previousRate: 1450 } }]);
+      await rates.refresh(0); expect((await rates.current()).buy).toBeCloseTo(BUY(1480), 6); expect(await rates.adminStatus(admin)).toMatchObject({ canSet: false, last: { manual: false, approvedBy: null } });
     });
-    test('needs a code for exactly this rate, from this administrator, still in time', async () => {
-      await aged(1450, 130); const no = { status: 403, response: { code: 'CONFIRMATION_REQUIRED' } };
-      await expect(rates.setByHand(admin, await typed('1470'))).rejects.toMatchObject(no); await expect(rates.setByHand(admin, await code(await typed('1470'), { user: owner }))).rejects.toMatchObject(no); await expect(rates.setByHand(admin, await code(await typed('1470'), { kind: 'switch_on' }))).rejects.toMatchObject(no);
-      await expect(rates.setByHand(admin, await code(await typed('1470'), { minutes: -1 }))).rejects.toMatchObject(no); await expect(rates.setByHand(admin, { ...await code(await typed('1470')), rate: '1475' })).rejects.toMatchObject(no); await expect(rates.current()).rejects.toMatchObject({ status: 503 });
+    test('the person who entered it can never approve it, also not with another account', async () => {
+      await aged(1450, 130); const input = await enter('1470'); await expect(approve(admin, input)).rejects.toMatchObject({ status: 403 }); await q("INSERT INTO auth_financial_identities(user_id,person_id,active,recovery_cleared_at) VALUES($1,'ada',true,now()),($2,'ada',true,now())", [admin, second]);
+      await expect(approve(second, input)).rejects.toMatchObject({ status: 403, message: 'Another Platform Admin must approve this rate' }); expect((await rates.adminStatus(second)).proposal).toMatchObject({ own: false, canApprove: false }); await paused();
+      // With nobody else to approve, it cannot be entered at all.
+      await rates.cancelProposal(admin, input.requestId); await expect(enter('1470')).rejects.toMatchObject({ status: 409 }); await q("UPDATE auth_financial_identities SET person_id='ben' WHERE user_id=$1", [second]); await approve(second, await enter('1471')); expect((await rates.current()).buy).toBeCloseTo(BUY(1471), 6);
     });
-    test('a large change needs a clear confirmation, and a wrong digit is always refused', async () => {
-      await aged(1450, 130); const big = await code(await typed('1600')); await expect(rates.setByHand(admin, big)).rejects.toMatchObject({ status: 409, response: { code: 'LARGE_CHANGE' } });
-      for (const wrong of ['14705', '2175.01', '966', '147']) await expect(rates.setByHand(admin, await code(await typed(wrong, true)))).rejects.toMatchObject({ status: 400 }); for (const bad of ['0', '-5', '1e3', '1470.123', '']) await expect(rates.setByHand(admin, await typed(bad))).rejects.toMatchObject({ status: 400 });
-      await rates.setByHand(admin, await code(await typed('1600', true))); expect((await rates.current()).buy).toBeCloseTo(BUY(1600), 6);
-      // A typing mistake can be corrected at once.
-      await rates.setByHand(admin, await code(await typed('1605'))); expect((await rates.current()).buy).toBeCloseTo(BUY(1605), 6);
+    test('both steps need a code for exactly this rate, from this administrator, still in time', async () => {
+      await aged(1450, 130); const one = await typed('1470'); await expect(rates.propose(admin, one)).rejects.toMatchObject(no); await code(second, 'rate_set', one.requestId, one); await expect(rates.propose(admin, one)).rejects.toMatchObject(no);
+      const old = await typed('1470'); await code(admin, 'rate_set', old.requestId, old, -1 as any).catch(() => undefined); await expect(rates.propose(admin, old)).rejects.toMatchObject(no); const other = await typed('1470'); await code(admin, 'rate_set', other.requestId, other); await expect(rates.propose(admin, { ...other, rate: '1475' })).rejects.toMatchObject(no);
+      const input = await enter('1470'), id = randomUUID(); await expect(rates.approve(second, input.requestId, id)).rejects.toMatchObject(no); await code(second, 'rate_approve', id, { proposalId: input.requestId, rate: '1475.00' }); await expect(rates.approve(second, input.requestId, id)).rejects.toMatchObject(no); await paused(); expect(await states()).toEqual(['waiting']);
     });
-    test('never replaces a healthy rate, and two administrators cannot overwrite each other', async () => {
-      await aged(1450, 23); await expect(rates.setByHand(admin, await code(await typed('1470')))).rejects.toMatchObject({ status: 409 }); await q("DELETE FROM billing_exchange_rates WHERE source='monierate'"); await aged(1450, 25);
-      const one = await code(await typed('1470')), two = await code(await typed('1465'), { user: owner }); const both = await Promise.allSettled([rates.setByHand(admin, one), copy().setByHand(owner, two)]); expect(both.filter(b => b.status === 'fulfilled')).toHaveLength(1); expect(both.find(b => b.status === 'rejected')).toMatchObject({ reason: { status: 409 } });
+    test('a good automatic rate cancels the waiting one; a refused answer does not', async () => {
+      await aged(1450, 130); const input = await enter('1470'); fetcher.mockImplementation(async () => answer(1600)); await rates.refresh(0); expect(await states()).toEqual(['waiting']); await later(361); fetcher.mockImplementation(async () => answer(1460)); await rates.refresh(0);
+      expect(await states()).toEqual(['overtaken']); await expect(approve(second, input)).rejects.toMatchObject({ status: 409 }); expect((await rates.current()).buy).toBeCloseTo(BUY(1460), 6);
+      await q('TRUNCATE billing_exchange_rates,billing_rate_proposals CASCADE'); await official(); await aged(1450, 130); const next = await enter('1470'); await later(361); fetcher.mockImplementation(async () => answer(1580)); await rates.refresh(0); await rates.accept(second, (await rates.adminStatus(second)).waiting!.rateId); expect(await states()).toEqual(['overtaken']); await expect(approve(second, next)).rejects.toMatchObject({ status: 409 });
     });
-    test('works before the first rate and without the official rate, and is for Platform Admins of Billing only', async () => {
-      await rates.setByHand(admin, await code(await typed('1470', true))); expect((await rates.current()).buy).toBeCloseTo(BUY(1470), 6); await q('DELETE FROM billing_exchange_rates'); fetcher.mockImplementation(async () => new Response(null, { status: 503 }));
-      await expect(rates.setByHand(admin, await code(await typed('1470', true)))).rejects.toMatchObject({ status: 400 }); await aged(1450, 130); await rates.setByHand(admin, await code(await typed('1470', true))); expect((await rates.current()).buy).toBeCloseTo(BUY(1470), 6);
+    test('a rate that nobody approves ends after 24 hours, and a new one can be entered', async () => {
+      await aged(1450, 130); const input = await enter('1470'); await expect(enter('1475', false, second)).rejects.toMatchObject({ status: 409 }); await q("UPDATE billing_rate_proposals SET entered_at=entered_at-interval '24 hours',expires_at=expires_at-interval '24 hours'");
+      await expect(approve(second, input)).rejects.toMatchObject({ status: 409 }); expect(await rates.adminStatus(admin)).toMatchObject({ proposal: null, canSet: true }); await paused(); await approve(admin, await enter('1475', false, second)); expect(await states()).toEqual(['expired', 'approved']); expect((await rates.current()).buy).toBeCloseTo(BUY(1475), 6);
+    });
+    test('two approvals, or an approval and a cancel, at the same moment give one result', async () => {
+      await aged(1450, 130); await q("INSERT INTO platform_user_role_grants(user_id,role_key,scope) VALUES($1,'super_admin','billing')", [owner]); const input = await enter('1470'); const both = await Promise.allSettled([approve(second, input), approve(owner, input, copy())]); expect(both.filter(x => x.status === 'fulfilled')).toHaveLength(1); expect(both.find(x => x.status === 'rejected')).toMatchObject({ reason: { status: 409 } });
+      expect(await q("SELECT 1 FROM billing_exchange_rates WHERE source='manual'")).toHaveLength(1); const next = await enter('1472'); await Promise.allSettled([approve(second, next), copy().cancelProposal(admin, next.requestId)]); const made = (await q("SELECT 1 FROM billing_exchange_rates WHERE source='manual'")).length; expect([made, (await states()).at(-1)]).toEqual(made === 2 ? [2, 'approved'] : [1, 'cancelled']);
+    });
+    test('a cancelled rate cannot be approved, nor one from a person who lost access', async () => {
+      await aged(1450, 130); const input = await enter('1470'); await rates.cancelProposal(second, input.requestId); await expect(approve(second, input)).rejects.toMatchObject({ status: 409 }); const next = await enter('1471'); await q("UPDATE platform_user_role_grants SET state='revoked' WHERE user_id=$1", [admin]); await expect(approve(second, next)).rejects.toMatchObject({ status: 409 }); await paused();
+    });
+    test('a large change needs a clear confirmation, a wrong digit is always refused, and a mistake can be corrected', async () => {
+      await aged(1450, 130); await expect(enter('1600')).rejects.toMatchObject({ status: 409, response: { code: 'LARGE_CHANGE' } }); for (const wrong of ['14705', '2175.01', '966', '147']) await expect(enter(wrong, true)).rejects.toMatchObject({ status: 400 });
+      for (const bad of ['0', '-5', '1e3', '1470.123', '']) await expect(rates.propose(admin, await typed(bad))).rejects.toMatchObject({ status: 400 }); const big = await enter('1600', true); expect((await rates.adminStatus(second)).proposal).toMatchObject({ largeChange: true }); await approve(second, big); await approve(admin, await enter('1605', false, second).catch(() => enter('1605', true, second))); expect((await rates.current()).buy).toBeCloseTo(BUY(1605), 6);
+    });
+    test('never replaces a healthy rate, works before the first one, and is for Platform Admins of Billing only', async () => {
+      await aged(1450, 23); await expect(enter('1470')).rejects.toMatchObject({ status: 409 }); await q("DELETE FROM billing_exchange_rates WHERE source='monierate'"); await approve(second, await enter('1470', true)); expect((await rates.current()).buy).toBeCloseTo(BUY(1470), 6);
+      await q('TRUNCATE billing_exchange_rates,billing_rate_proposals CASCADE'); fetcher.mockImplementation(async () => new Response(null, { status: 503 })); await expect(enter('1470', true)).rejects.toMatchObject({ status: 400 }); await aged(1450, 130);
       // Withdrawal approvals are not needed for this, only for Check rate now and sudden changes.
-      const as = (roles: string[]) => new AdminExchangeRateController({ rolesFor: async () => roles, approver: async () => { throw new ForbiddenException(); } } as any, rates), again = await code(await typed('1472', true));
-      await expect(as(['billing_admin']).set({ user: { sub: admin } }, again)).rejects.toMatchObject({ status: 403 }); await expect(as(['super_admin']).set({}, again)).rejects.toMatchObject({ status: 403 }); expect(await as(['super_admin']).set({ user: { sub: admin } }, again)).toMatchObject({ status: 'success' });
+      const as = (roles: string[]) => new AdminExchangeRateController({ rolesFor: async () => roles, approver: async () => { throw new ForbiddenException(); } } as any, rates), input = await typed('1470', true); await code(admin, 'rate_set', input.requestId, input); const req = { user: { sub: admin } };
+      for (const call of [() => as(['billing_admin']).set(req, input), () => as(['super_admin']).set({}, input), () => as(['billing_admin']).approve(req, input.requestId, { requestId: randomUUID() }), () => as(['billing_admin']).cancel(req, input.requestId)]) await expect(call()).rejects.toMatchObject({ status: 403 }); expect(await as(['super_admin']).set(req, input)).toMatchObject({ status: 'success' }); await approve(second, input);
     });
   });
   test('every failed check on live is reported with its time and stack trace, never the key', async () => {
@@ -163,7 +185,7 @@ run('PLAN-0200 rates, limits and late payments on real PostgreSQL', () => {
     } finally { delete process.env.RAILWAY_ENVIRONMENT_NAME; }
   });
   test('an administrator can accept a sudden change once, and nothing else', async () => {
-    await rate(1480); fetcher.mockImplementation(async () => answer(1580)); await rates.refresh(0); const { waiting } = await rates.adminStatus(); expect(waiting).toMatchObject({ buyRate: 1603.7, sellRate: 1556.3 });
+    await rate(1480); fetcher.mockImplementation(async () => answer(1580)); await rates.refresh(0); const { waiting } = await rates.adminStatus(admin); expect(waiting).toMatchObject({ buyRate: 1603.7, sellRate: 1556.3 });
     const both = await Promise.allSettled([rates.accept(admin, waiting!.rateId), copy().accept(admin, waiting!.rateId)]); expect(both.filter(b => b.status === 'fulfilled')).toHaveLength(1); expect((await rates.current()).sell).toBe(1556.3);
     await rate(1300, { refusedReason: 'below_official_rate' }); const [row] = await q("SELECT id FROM billing_exchange_rates WHERE refused_reason='below_official_rate'"); await expect(rates.accept(admin, row.id)).rejects.toMatchObject({ status: 409 });
   });

@@ -12,11 +12,11 @@ ALTER TABLE billing_exchange_rates
   ADD COLUMN IF NOT EXISTS requested_by uuid REFERENCES users(id);--> statement-breakpoint
 -- The source is compared as text because a new enum value cannot be used in the transaction that adds it.
 ALTER TABLE billing_exchange_rates ADD CONSTRAINT billing_exchange_rates_crimfig_check CHECK (
-  source::text NOT IN ('monierate', 'manual') OR (provider_updated_at IS NOT NULL AND buy_rate > sell_rate AND sell_rate > 0 AND (source::text <> 'manual' OR accepted_by IS NOT NULL)));--> statement-breakpoint
--- An authenticator code can now also confirm a rate that is set by hand.
+  source::text NOT IN ('monierate', 'manual') OR (provider_updated_at IS NOT NULL AND buy_rate > sell_rate AND sell_rate > 0 AND (source::text <> 'manual' OR (requested_by IS NOT NULL AND accepted_by IS NOT NULL AND requested_by <> accepted_by))));--> statement-breakpoint
+-- An authenticator code can now also confirm a rate that is entered or approved by hand.
 ALTER TABLE admin_action_confirmations DROP CONSTRAINT IF EXISTS admin_action_confirmations_kind_check;--> statement-breakpoint
 ALTER TABLE admin_action_confirmations ADD CONSTRAINT admin_action_confirmations_kind_check CHECK (
-  kind IN ('reserve_transfer', 'seed_commitment', 'operating_proceeds', 'switch_on', 'rate_set'));--> statement-breakpoint
+  kind IN ('reserve_transfer', 'seed_commitment', 'operating_proceeds', 'switch_on', 'rate_set', 'rate_approve'));--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS billing_exchange_rates_source_fetched_idx ON billing_exchange_rates (source, fetched_at DESC);--> statement-breakpoint
 -- One row for each paid rate provider, so many visits at once make one request.
 CREATE TABLE IF NOT EXISTS billing_rate_checks (
@@ -24,6 +24,24 @@ CREATE TABLE IF NOT EXISTS billing_rate_checks (
   attempted_at timestamptz NOT NULL,
   outcome text NOT NULL CHECK (outcome IN ('started', 'saved', 'refused', 'failed'))
 );--> statement-breakpoint
+-- A rate entered by hand prices nothing until a different administrator approves it. One can wait at a time.
+CREATE TABLE IF NOT EXISTS billing_rate_proposals (
+  id uuid PRIMARY KEY,
+  rate numeric(18, 6) NOT NULL CHECK (rate > 0),
+  replaces_rate_id uuid REFERENCES billing_exchange_rates(id),
+  official_rate numeric(18, 6),
+  large_change boolean NOT NULL,
+  status text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'approved', 'cancelled', 'expired', 'overtaken')),
+  entered_by uuid NOT NULL REFERENCES users(id),
+  entered_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL CHECK (expires_at > entered_at),
+  decided_by uuid REFERENCES users(id),
+  decided_at timestamptz,
+  rate_id uuid REFERENCES billing_exchange_rates(id),
+  CHECK ((status = 'waiting') = (decided_at IS NULL)),
+  CHECK (status <> 'approved' OR (decided_by IS NOT NULL AND decided_by <> entered_by AND rate_id IS NOT NULL))
+);--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS billing_rate_proposals_one_waiting_idx ON billing_rate_proposals (status) WHERE status = 'waiting';--> statement-breakpoint
 -- The order in which rows changed the wallet. Times cannot show it, because a transaction's time is when it began.
 CREATE SEQUENCE IF NOT EXISTS billing_ledger_order;--> statement-breakpoint
 ALTER TABLE billing_transactions

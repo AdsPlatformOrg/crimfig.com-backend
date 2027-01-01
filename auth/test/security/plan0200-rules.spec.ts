@@ -26,9 +26,9 @@ describe('PLAN-0200 rate', () => {
     for (const change of [{ sellRate: '1470.000000' }, { buyRate: '1480.000000' }, { usdToNgn: '1481.000000' }, { source: 'exchangerate_api' }, { refusedReason: 'sudden_change' }, { providerUpdatedAt: new Date(NOW) }]) expect(crimfigRate({ ...row, ...change })).toBeNull();
     expect(crimfigRate({ ...row, refusedReason: 'sudden_change' }, true)).not.toBeNull(); expect(crimfigRate({ ...row, refusedReason: 'below_official_rate' }, true)).toBeNull();
   });
-  test('a rate set by hand is read only with its administrator and exact figures', () => {
-    const row = { id: 'm', source: 'manual', refusedReason: null, fetchedAt: new Date(NOW), ...providerRow(1480.25, NOW), rawMainResponse: { setBy: 'a', requestId: 'r', rate: '1480.250000', setAt: NOW, previous: null } }; expect(crimfigRate(row)).toMatchObject({ buy: 1502.45375, manual: true });
-    for (const change of [{ sellRate: '1470.000000' }, { rawMainResponse: providerRow(1480.25, NOW).rawMainResponse }, { rawMainResponse: { ...row.rawMainResponse, setBy: undefined } }, { rawMainResponse: { ...row.rawMainResponse, rate: '1481' } }, { source: 'monierate' }]) expect(crimfigRate({ ...row, ...change })).toBeNull();
+  test('a rate set by hand is read only with its two administrators and exact figures', () => {
+    const row = { id: 'm', source: 'manual', refusedReason: null, fetchedAt: new Date(NOW), ...providerRow(1480.25, NOW), rawMainResponse: { setBy: 'a', approvedBy: 'b', proposalId: 'p', rate: '1480.250000', setAt: NOW, previous: null } }; expect(crimfigRate(row)).toMatchObject({ buy: 1502.45375, manual: true });
+    for (const change of [{ sellRate: '1470.000000' }, { rawMainResponse: providerRow(1480.25, NOW).rawMainResponse }, { rawMainResponse: { ...row.rawMainResponse, setBy: undefined } }, { rawMainResponse: { ...row.rawMainResponse, approvedBy: 'a' } }, { rawMainResponse: { ...row.rawMainResponse, rate: '1481' } }, { source: 'monierate' }]) expect(crimfigRate({ ...row, ...change })).toBeNull();
   });
   test('a good rate is in use for 5 days, also for withdrawals while a lower one waits', () => {
     const good = { ...fixedRate(1500, 1450), providerUpdatedAt: new Date(NOW) }, low = { ...fixedRate(1400, 1350), providerUpdatedAt: new Date(NOW) };
