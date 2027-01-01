@@ -2,7 +2,7 @@ import { BadRequestException, HttpException, HttpStatus, Injectable, Inject, Not
 import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
-import { adsPromoterWebsites, adsPromoterApps, adsPromoters, adsSupplyStateHistory, queueSecurityEmail } from '@crimfig/database/schema';
+import { adsPromoterWebsites, adsPromoters, adsSupplyStateHistory, queueSecurityEmail } from '@crimfig/database/schema';
 import { and, eq, isNull, lte, or, sql } from 'drizzle-orm';
 import * as dns from 'dns/promises';
 import { deadline, fetchWebsiteProof, hasVerificationMeta, websiteTarget } from './website-proof';
@@ -245,32 +245,5 @@ export class VerificationService {
       errorMessage,
       website: updated,
     };
-  }
-
-  /**
-   * Verify mobile app registration
-   */
-  async verifyMobileApp(promoterId: string, appId: string) {
-    const [app] = await this.db
-      .select()
-      .from(adsPromoterApps)
-      .where(and(eq(adsPromoterApps.id, appId), eq(adsPromoterApps.promoterId, promoterId)))
-      .limit(1);
-
-    if (!app) {
-      throw new NotFoundException('App not found');
-    }
-
-    const [updated] = await this.db
-      .update(adsPromoterApps)
-      .set({
-        verificationStatus: 'verified',
-        verifiedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(eq(adsPromoterApps.id, appId))
-      .returning();
-
-    return { isVerified: true, status: 'verified', app: updated };
   }
 }

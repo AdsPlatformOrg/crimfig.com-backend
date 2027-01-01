@@ -26,24 +26,6 @@ export class AddWebsiteDto {
   allowedCategories?: string[];
 }
 
-export class AddMobileAppDto {
-  @IsString()
-  appName: string;
-
-  @IsString()
-  bundleId: string;
-
-  @IsIn(['ios', 'android', 'both'])
-  platform: 'ios' | 'android' | 'both';
-
-  @IsOptional()
-  @IsString()
-  storeUrl?: string;
-
-  @IsOptional()
-  allowedCategories?: string[];
-}
-
 @ApiTags('Promoters')
 @Controller('promoters')
 export class PromotersController {
@@ -107,18 +89,9 @@ export class PromotersController {
   @ApiOperation({ summary: 'List registered mobile apps' })
   async getApps(@Req() req: any) {
     const userId = req.user.sub;
-    const promoter = await this.promotersService.getOrCreatePromoter(userId, 'MOBILE_APP');
-    const apps = await this.promotersService.getMobileApps(promoter.id);
+    // Reading the page must not create a profile or change its type (PLAN-0221).
+    const apps = await this.promotersService.getMobileAppsForUser(userId);
     return { status: 'success', data: apps };
-  }
-
-  @Post('apps')
-  @ApiOperation({ summary: 'Register a mobile app for ad SDK' })
-  async addApp(@Req() req: any, @Body() dto: AddMobileAppDto) {
-    const userId = req.user.sub;
-    const promoter = await this.promotersService.getOrCreatePromoter(userId, 'MOBILE_APP');
-    const app = await this.promotersService.addMobileApp(promoter.id, dto);
-    return { status: 'success', data: app };
   }
 
   @Put('categories')
