@@ -248,13 +248,14 @@ export class EmailService {
       htmlContent: `<div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;"><h2 style="font-weight:700;">${escapeHtml(subject)}</h2><p>${escapeHtml(body)}</p><p><a style="color:#A80F32;font-weight:600;" href="${escapeHtml(url)}">Confirm the request</a></p><p>${escapeHtml(ignore)}</p></div>` });
   }
   private buildSecurityNotice(kind: NoticeKind, detail: Record<string, unknown>, at: Date) {
-    const { subject, body, ignore, link } = securityNoticeText(kind, detail);
+    const { subject, body, ignore, link, code } = securityNoticeText(kind, detail);
     const url = link && new URL(link.path, link.site === 'auth' ? config.APP.AUTH_WEB_URL : config.APP.ADS_WEB_URL).href;
     const when = `Time: ${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
     const lines = [body, when, ...(ignore ? [ignore] : [])];
-    return { subject: `${config.NODE_ENV === 'production' ? '' : '[Test] '}${subject}`, textContent: [...lines, ...(link ? [`${link.label}: ${url}`] : [])].join('\n\n'),
+    return { subject: `${config.NODE_ENV === 'production' ? '' : '[Test] '}${subject}`, textContent: [...lines, ...(code ? [`Stack trace:\n${code}`] : []), ...(link ? [`${link.label}: ${url}`] : [])].join('\n\n'),
       htmlContent: `<div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
         <h2 style="font-weight:700;">${escapeHtml(subject)}</h2>${lines.map(line => `<p>${escapeHtml(line)}</p>`).join('')}${
+        code ? `<p>Stack trace:</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;">${escapeHtml(code)}</pre>` : ''}${
         link ? `<p><a style="color:#A80F32;font-weight:600;" href="${escapeHtml(url!)}">${escapeHtml(link.label)}</a></p>` : ''}</div>` };
   }
 

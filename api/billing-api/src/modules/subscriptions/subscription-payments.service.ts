@@ -6,7 +6,9 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
 import { billingSubscriptions as subscriptions, billingTransactions as transactions, billingSavedCards as cards, billingProviderEvents as events, users } from '@crimfig/database/schema';
 import { DATABASE_TOKEN } from '../database/database.module';
-import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
+import { CrimfigRateService } from '../exchange-rate/crimfig-rate.service';
+import { koboFor, rateText } from '../exchange-rate/crimfig-rate';
+import { CHECKOUT_LIFETIME_MS } from '../wallet/funding-rules';
 import { PaystackService } from '../providers/paystack.service';
 import { matchesSubscriptionPayment, subscriptionEntitled, subscriptionForSale, subscriptionPeriodEnd, subscriptionPrice } from './subscription-contract';
 
@@ -14,7 +16,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 @Injectable()
 export class SubscriptionPaymentsService {
   constructor(@Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>,
-    private readonly fx: ExchangeRateService, private readonly provider: PaystackService) {}
+    private readonly rates: CrimfigRateService, private readonly provider: PaystackService) {}
 
   private reference(userId: string, requestId: string) {
     if (typeof requestId !== 'string' || !uuid.test(requestId)) throw new BadRequestException('A UUID v4 subscription request ID is required');
@@ -37,7 +39,26 @@ export class SubscriptionPaymentsService {
     return { requestId: meta.requestId, reference: row.reference, status: row.status,
       subscriptionId: row.status === 'completed' ? meta.subscriptionId : null,
       amountUsdCents: row.amountUsdCents, amountNgnKobo: row.amountNgnKobo,
-      checkoutUrl: row.status === 'pending' ? meta.checkoutUrl || null : null };
+      checkoutUrl: row.status === 'pending' && !this.expired(row, meta) ? meta.checkoutUrl || null : null,
+      quoteExpiresAt: row.type === 'subscription_charge' ? new Date(this.quoteExpiry(row, meta)).toISOString() : null };
+  }
+  private quoteExpiry(row: any, meta: any) {
+    const saved = Date.parse(meta.quoteExpiresAt ?? '');
+    return Number.isFinite(saved) ? saved : new Date(row.createdAt).getTime() + CHECKOUT_LIFETIME_MS;
+  }
+  private expired(row: any, meta: any) { return row.type === 'subscription_charge' && this.quoteExpiry(row, meta) <= Date.now(); }
+  /** An ended checkout stops blocking a new one only after Paystack says it was not paid. */
+  private async unpaidExpired(userId: string, appSlug: string): Promise<Set<string>> {
+    const rows = await this.db.select().from(transactions).where(and(eq(transactions.userId, userId), eq(transactions.type, 'subscription_charge'), eq(transactions.status, 'pending')));
+    const unpaid = new Set<string>();
+    for (const row of rows) {
+      const meta = this.metadata(row);
+      if (meta.appSlug !== appSlug || !this.expired(row, meta)) continue;
+      const data = await this.provider.verifyTransaction(row.reference!);
+      if (data.status === 'success') { await this.complete(row.reference!, data); throw new ConflictException('Your earlier payment was received. Refresh the page.'); }
+      if (['abandoned', 'failed'].includes(data.status)) unpaid.add(row.id);
+    }
+    return unpaid;
   }
 
   /** New-card checkout purchases one period. Recurring consent is never inferred from a payment. */
@@ -61,11 +82,11 @@ export class SubscriptionPaymentsService {
     if (prior) return sameRequest(prior);
     // Payments already started stay recoverable above. Nothing new is recorded or sent to the provider.
     if (!subscriptionForSale(price.appSlug, price.planId)) throw new ConflictException('This plan is not for sale yet. You have not been charged.');
-    const quote = await this.fx.getUsdToNgnRate();
-    const conversion = await this.fx.convertUsdCentsToNgn(price.cents, quote);
-    if (!quote.rateId || !Number.isSafeInteger(conversion.ngnKobo) || conversion.ngnKobo <= 0 || conversion.ngnKobo > 2147483647) {
-      throw new ServiceUnavailableException('A persisted subscription FX quote is required');
+    const quote = await this.rates.forPayer(), ngnKobo = quote ? koboFor(price.cents, quote.buyMicros) : 0;
+    if (!quote || !Number.isSafeInteger(ngnKobo) || ngnKobo <= 0 || ngnKobo > 2147483647) {
+      throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CrimFig rate is not available, so this payment did not start. You have not been charged.' });
     }
+    const unpaid = await this.unpaidExpired(input.userId, price.appSlug);
     const claim = await this.db.transaction(async tx => {
       await this.lock(tx, input.userId, price.appSlug);
       const [existing] = await tx.select().from(transactions).where(eq(transactions.reference, reference)).for('update');
@@ -78,12 +99,12 @@ export class SubscriptionPaymentsService {
       }
       const pending = await tx.select().from(transactions).where(and(eq(transactions.userId, input.userId),
         eq(transactions.type, 'subscription_charge'), eq(transactions.status, 'pending'))).for('update');
-      if (pending.some(row => this.metadata(row).appSlug === price.appSlug)) throw new ConflictException('Recover the existing subscription payment before starting another');
+      if (pending.some(row => this.metadata(row).appSlug === price.appSlug && !unpaid.has(row.id))) throw new ConflictException('Recover the existing subscription payment before starting another');
       const [row] = await tx.insert(transactions).values({ userId: input.userId, type: 'subscription_charge', status: 'pending',
-        provider: 'paystack', reference, amountUsdCents: price.cents, amountNgnKobo: conversion.ngnKobo, exchangeRateId: quote.rateId,
-        exchangeRateNumeric: quote.rate.toFixed(6),
+        provider: 'paystack', reference, amountUsdCents: price.cents, amountNgnKobo: ngnKobo, exchangeRateId: quote.rateId,
+        exchangeRateNumeric: rateText(quote.buyMicros),
         metadata: JSON.stringify({ subscriptionVersion: 2, subscriptionId: randomUUID(), requestId: input.requestId.toLowerCase(),
-          ...price, expectedEmail: owner.email.toLowerCase().trim(), domain, callbackUrl: callback.href, dispatch: 'started', autoRenew: false }),
+          ...price, expectedEmail: owner.email.toLowerCase().trim(), domain, callbackUrl: callback.href, dispatch: 'started', autoRenew: false, quoteExpiresAt: new Date(Date.now() + CHECKOUT_LIFETIME_MS).toISOString() }),
       }).returning();
       return { created: true, row };
     });
@@ -247,8 +268,9 @@ export class SubscriptionPaymentsService {
       const data = await this.provider.verifyTransaction(reference);
       return data.status === 'success' ? this.complete(reference, data) : this.view(prior);
     }
-    const quote = await this.fx.getUsdToNgnRate();
-    const conversion = await this.fx.convertUsdCentsToNgn(found.priceUsdCents, quote);
+    const quote = await this.rates.payment();
+    if (!quote) throw new ServiceUnavailableException('CrimFig rate unavailable for this renewal');
+    const ngnKobo = koboFor(found.priceUsdCents, quote.buyMicros);
     const domain = this.provider.paymentDomain();
     const claim = await this.db.transaction(async tx => {
       await this.lock(tx, found.userId, found.appSlug);
@@ -262,13 +284,13 @@ export class SubscriptionPaymentsService {
       const meta = this.metadata(receipt), consent = meta.renewalConsent;
       const [owner] = await tx.select({ status: users.status }).from(users).where(eq(users.id, sub.userId)).for('share');
       if (owner?.status !== 'ACTIVE' || !consent || consent.savedCardId !== sub.savedCardId || consent.amountUsdCents !== sub.priceUsdCents ||
-        consent.interval !== sub.plan || meta.domain !== domain || !quote.rateId || !Number.isSafeInteger(conversion.ngnKobo) ||
-        conversion.ngnKobo <= 0 || conversion.ngnKobo > consent.maxNgnKobo) throw new ConflictException('Renewal requires current consent within the agreed charge limit');
+        consent.interval !== sub.plan || meta.domain !== domain || !Number.isSafeInteger(ngnKobo) ||
+        ngnKobo <= 0 || ngnKobo > consent.maxNgnKobo) throw new ConflictException('Renewal requires current consent within the agreed charge limit');
       const [card] = await tx.select().from(cards).where(and(eq(cards.id, sub.savedCardId!), eq(cards.userId, sub.userId))).for('share');
       if (!card || card.provider !== 'paystack' || card.billingEmail?.toLowerCase().trim() !== meta.expectedEmail) throw new ConflictException('Renewal card unavailable');
       const [row] = await tx.insert(transactions).values({ userId: sub.userId, type: 'subscription_renewal', status: 'pending', provider: 'paystack', reference,
-        amountUsdCents: sub.priceUsdCents, amountNgnKobo: conversion.ngnKobo, exchangeRateId: quote.rateId,
-        exchangeRateNumeric: quote.rate.toFixed(6),
+        amountUsdCents: sub.priceUsdCents, amountNgnKobo: ngnKobo, exchangeRateId: quote.rateId,
+        exchangeRateNumeric: rateText(quote.buyMicros),
         metadata: JSON.stringify({ subscriptionVersion: 2, subscriptionId: sub.id, requestId: randomUUID(), appSlug: sub.appSlug,
           planId: meta.planId, interval: sub.plan, expectedEmail: meta.expectedEmail, domain, renewalConsent: consent,
           expectedPeriodEnd: sub.currentPeriodEnd.toISOString(), renewalBaseReference: sub.lastPaymentReference, dispatch: 'started' }) }).returning();

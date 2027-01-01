@@ -25,7 +25,7 @@ export async function createWithdrawalChecks(): Promise<WithdrawalChecks> {
   const close = () => Promise.allSettled([authority.end(), alerts.end(), sourcePool.end()]);
   try {
     await assertLimitedRole(authority, ['intents', 'used_nonces', 'admin_devices', 'admin_action_receipts', 'workload_nonces'].map(t => [`financial_authority.${t}`, WRITE] as const));
-    await assertLimitedRole(sourcePool, ['users', 'auth_financial_identities', 'platform_user_role_grants', 'billing_wallets', 'billing_transactions', 'billing_provider_events', 'billing_bank_accounts', 'billing_exchange_rates'].map(t => [t, WRITE] as const));
+    await assertLimitedRole(sourcePool, ['users', 'auth_financial_identities', 'platform_user_role_grants', 'billing_wallets', 'billing_transactions', 'billing_provider_events', 'billing_bank_accounts', 'billing_exchange_rates', 'billing_withdrawal_holds'].map(t => [t, WRITE] as const));
     const source = new PostgresEvidenceSource(sourcePool);
     const evidence = new FinancialEvidenceService(authority, new PostgresFinancialAuthority(authority), source,
       new GatewayEvidenceProvider(gateway.origin, financialKeyId(privateKey), privateKey, keys, environment), environment);

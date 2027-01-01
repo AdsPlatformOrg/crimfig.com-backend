@@ -13,11 +13,14 @@ import { WithdrawalPayoutWorker } from './withdrawal-payout.worker';
 import { WithdrawalIncidentsController } from './withdrawal-incidents.controller';
 import { AdminSecurityController } from './admin-security.controller';
 import { AdminSecurityService } from './admin-security.service';
+import { CardReturnApprovalsController, CardReturnsController } from './card-returns.controller';
+import { CardReturnsService } from './card-returns.service';
+import { WithdrawalHoldsService } from './withdrawal-holds.service';
 
 @Module({
   imports: [WalletModule, ExchangeRateModule, ProvidersModule],
-  controllers: [WithdrawalsController, WithdrawalApprovalsController, WithdrawalIncidentsController, AdminSecurityController],
-  providers: [BillingStaffGrants, WithdrawalsService, WithdrawalLedgerService, WithdrawalDispatchService, WithdrawalAuthorityClient, WithdrawalPayoutWorker, AdminSecurityService],
-  exports: [WithdrawalsService, WithdrawalLedgerService, WithdrawalDispatchService],
+  controllers: [WithdrawalsController, WithdrawalApprovalsController, WithdrawalIncidentsController, AdminSecurityController, CardReturnsController, CardReturnApprovalsController],
+  providers: [BillingStaffGrants, WithdrawalsService, WithdrawalLedgerService, WithdrawalDispatchService, WithdrawalAuthorityClient, WithdrawalPayoutWorker, AdminSecurityService, CardReturnsService, WithdrawalHoldsService],
+  exports: [WithdrawalsService, WithdrawalLedgerService, WithdrawalDispatchService, CardReturnsService, WithdrawalHoldsService],
 })
 export class WithdrawalsModule {}

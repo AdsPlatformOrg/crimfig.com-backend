@@ -5,7 +5,7 @@ import { queueSecurityEmail, withdrawalApproverIds } from '@crimfig/database/sch
 import { FINANCIAL_SECURITY_POLICY as policy } from '@crimfig/shared';
 import { sql } from 'drizzle-orm';
 import { DATABASE_TOKEN } from '../database/database.module';
-import { ExchangeRateService } from '../exchange-rate/exchange-rate.service';
+import { CardReturnsService } from './card-returns.service';
 import { WithdrawalAuthorityClient } from './withdrawal-authority.client';
 import { WithdrawalDispatchService } from './withdrawal-dispatch.service';
 import { WithdrawalLedgerService } from './withdrawal-ledger.service';
@@ -21,7 +21,7 @@ export class WithdrawalPayoutWorker implements OnModuleInit, OnModuleDestroy {
   private readonly startedAt = Date.now();
   private readonly retryAt = new Map<string, number>();
   constructor(@Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>, private readonly authority: WithdrawalAuthorityClient,
-    private readonly ledger: WithdrawalLedgerService, private readonly payouts: WithdrawalDispatchService, private readonly fx: ExchangeRateService) {}
+    private readonly ledger: WithdrawalLedgerService, private readonly payouts: WithdrawalDispatchService, private readonly cardReturns: CardReturnsService) {}
   onModuleInit() {
     if (!policy.executionEnabled) return;
     this.timer = setInterval(() => void this.tick(), TICK_MS); this.timer.unref();
@@ -33,10 +33,10 @@ export class WithdrawalPayoutWorker implements OnModuleInit, OnModuleDestroy {
     this.busy = true;
     try {
       let approved: string[] = [], checksSeenAt = null as string | null;
+      await this.step('Older requests', () => this.ledger.askAgainForOldRequests());
       await this.step('Approved withdrawals', async () => {
         const status = await this.authority.ready(); ({ approved, checksSeenAt } = status);
         const due = status.ready.filter(item => (this.retryAt.get(item.reference) ?? 0) <= Date.now());
-        if (due.length) await this.fx.getUsdToNgnRate();
         for (const { ownerId, reference } of due) await this.step('Payout', async () => {
           // Wait before retrying a payout that was held, so one bad request cannot fill the audit log.
           this.retryAt.set(reference, Date.now() + HOLD_RETRY_MS);
@@ -44,6 +44,7 @@ export class WithdrawalPayoutWorker implements OnModuleInit, OnModuleDestroy {
         });
       });
       for (const { userId, reference } of await this.ledger.unfinishedPayouts(UNFINISHED_MS)) await this.step('Payout result', () => this.payouts.settle(userId, reference));
+      await this.step('Card returns', () => this.cardReturns.settleUnfinished());
       await this.step('Approval reminder', () => this.remind(approved));
       const seen = checksSeenAt as string | null;
       if (Date.now() - Math.max(this.startedAt, seen ? Date.parse(seen) : 0) > CHECKS_STOPPED_MS) await this.step('Checks warning', () =>

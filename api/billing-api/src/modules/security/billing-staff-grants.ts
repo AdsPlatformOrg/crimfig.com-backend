@@ -1,10 +1,11 @@
 import {
+  ForbiddenException,
   Inject,
   Injectable,
   SetMetadata,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { readPlatformRoles } from "@crimfig/database/schema";
+import { readPlatformRoles, withdrawalApproverIds } from "@crimfig/database/schema";
 export const BILLING_ROLES_KEY = "billing:roles";
 export const BILLING_STAFF_ROLES = [
   "super_admin",
@@ -19,6 +20,13 @@ export const BillingRoles = (...roles: BillingStaffRole[]) =>
 @Injectable()
 export class BillingStaffGrants {
   constructor(@Inject("DATABASE_CONNECTION") private readonly db: any) {}
+  /** Money decisions need the "Withdrawal approvals" permission, not only Billing access. */
+  async approver(id: string | undefined): Promise<string> {
+    if (!id || !(await this.rolesFor(id)).includes("super_admin") || !(await withdrawalApproverIds(this.db, null)).includes(id)) {
+      throw new ForbiddenException("This needs the Withdrawal approvals permission");
+    }
+    return id;
+  }
   async rolesFor(id: string, conn: any = this.db): Promise<BillingStaffRole[]> {
     try {
       return (

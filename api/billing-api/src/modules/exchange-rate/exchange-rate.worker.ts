@@ -1,15 +1,17 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { RATE_CHECK_MS } from './crimfig-rate';
+import { CrimfigRateService } from './crimfig-rate.service';
 import { ExchangeRateService } from './exchange-rate.service';
 
 const FIRST_RUN_MS = 10_000, TICK_MS = 5 * 60_000;
-/** Keeps the dollar to naira rate about an hour old at most, so withdrawals do not stop for want of a visitor. A failure is tried again on the next tick. */
+/** Keeps the official rate about an hour old at most and asks for a CrimFig rate about 4 times a day. A failure is tried again later. */
 @Injectable()
 export class ExchangeRateWorker implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ExchangeRateWorker.name);
   private first?: ReturnType<typeof setTimeout>;
   private timer?: ReturnType<typeof setInterval>;
   private busy = false;
-  constructor(private readonly rates: ExchangeRateService) {}
+  constructor(private readonly rates: ExchangeRateService, private readonly crimfig: CrimfigRateService) {}
   onModuleInit() {
     this.first = setTimeout(() => void this.tick(), FIRST_RUN_MS); this.first.unref();
     this.timer = setInterval(() => void this.tick(), TICK_MS); this.timer.unref();
@@ -22,6 +24,11 @@ export class ExchangeRateWorker implements OnModuleInit, OnModuleDestroy {
       const quote = await this.rates.refreshIfDue();
       if (quote) this.logger.log(`Exchange rate saved at ${quote.fetchedAt.toISOString()}`);
     } catch { this.logger.warn('Exchange rate was not refreshed; the last good rate is unchanged and it will be tried again in 5 minutes'); }
+    try { await this.crimfig.refresh(RATE_CHECK_MS); } catch { this.logger.warn('CrimFig rate was not refreshed; the last good rate is unchanged'); }
+    try {
+      const problem = await this.crimfig.alertProblem();
+      if (problem) this.logger.error(`CrimFig rate problem: ${problem}`);
+    } catch { this.logger.warn('CrimFig rate could not be checked for problems'); }
     finally { this.busy = false; }
   }
 }
