@@ -95,7 +95,7 @@ export class AdminSecurityService {
     for (const key of ['amountUsdCents', 'count', 'held'] as const) if (Number.isSafeInteger(detail?.[key])) out[key] = detail[key];
     for (const key of ['rate', 'previousRate'] as const) if (Number.isFinite(detail?.[key])) out[key] = detail[key];
     if (['ads', 'auth', 'billing', 'auth_finance'].includes(detail?.scope)) out.scope = detail.scope;
-    for (const [key, most] of [['reason', 60], ['reference', 200], ['resolution', 60], ['failedAt', 40], ['stack', 4000]] as const) if (typeof detail?.[key] === 'string') out[key] = detail[key].slice(0, most);
+    for (const [key, most] of [['reason', 60], ['reference', 200], ['resolution', 60], ['access', 120], ['role', 80], ['failedAt', 40], ['stack', 4000]] as const) if (typeof detail?.[key] === 'string') out[key] = detail[key].slice(0, most);
     return out;
   }
   /** The marker only moves forward and never past now. */

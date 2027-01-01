@@ -18,6 +18,7 @@ import {
 } from "@crimfig/database/schema";
 import { FINANCIAL_SECURITY_POLICY } from "@crimfig/shared";
 import { MfaService } from "../mfa/mfa.service";
+import { ADMIN_PAGES, type AdminPage, pageGrants, pageNeeds } from "./admin-pages";
 /** 3 days. Must match the expires_at default in migration 0082. */
 const PROPOSAL_VALIDITY_MINUTES = 3 * 24 * 60;
 const rows = (r: any): any[] => r.rows ?? r;
@@ -93,6 +94,28 @@ export class PlatformAccessService {
         );
       throw error;
     }
+  }
+  /** What this person can open in Ads, Billing and Account. Someone who is not staff learns nothing else. */
+  async me(actor: string) {
+    const held = new Set<string>();
+    for (const scope of ["ads", "billing", "auth", "auth_finance"] as const)
+      for (const role of await readPlatformRoles(this.db, actor, scope)) held.add(`${role}:${scope}`);
+    if (!held.size) return { staff: false, open: [], needs: {}, givers: [] };
+    const pages = Object.keys(ADMIN_PAGES) as AdminPage[];
+    const open = pages.filter((id) => pageGrants(id).some((grant) => held.has(grant)));
+    const givers = rows(
+      await this.db.execute(
+        sql`SELECT COALESCE(NULLIF(TRIM(p.full_name),''),NULLIF(TRIM(p.display_name),'')) AS name FROM platform_user_role_grants g JOIN users u ON u.id=g.user_id JOIN individual_profiles p ON p.user_id=u.id
+          WHERE g.role_key='super_admin' AND g.scope='auth' AND g.state='active' AND g.valid_from<=clock_timestamp() AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp())
+          AND u.status='ACTIVE' AND u.id<>${actor}::uuid ORDER BY name`,
+      ),
+    );
+    return {
+      staff: true,
+      open,
+      needs: Object.fromEntries(pages.filter((id) => !open.includes(id)).map((id) => [id, pageNeeds(id)])),
+      givers: [...new Set(givers.map((row) => row.name as string | null))].filter(Boolean).slice(0, 3) as string[],
+    };
   }
   async overview(actor: string) {
     return this.transaction(async (tx) => {
@@ -270,11 +293,15 @@ export class PlatformAccessService {
     });
   }
   /** Saved with the change: one email for the account and one for the security addresses. */
-  private async announceAdministrator(tx: any, proposal: any) {
+  private async announce(tx: any, proposal: any) {
     const kind =
       proposal.action === "grant" ? "admin_access_given" : "admin_access_removed";
+    // Independent roles are named. Older single requests for an administrator name the area.
+    const role = !proposal.access && proposal.role_key !== "super_admin"
+      ? (rows(await tx.execute(sql`SELECT label FROM platform_roles WHERE key=${proposal.role_key}`))[0].label as string)
+      : undefined;
     const detail = {
-      ...(proposal.access ? { access: proposal.access as string } : { scope: proposal.scope as string }),
+      ...(proposal.access ? { access: proposal.access as string } : role ? { role } : { scope: proposal.scope as string }),
       ...(proposal.action === "grant" && proposal.grant_expires_at
         ? { expiresAt: new Date(proposal.grant_expires_at).toISOString() }
         : {}),
@@ -536,8 +563,8 @@ export class PlatformAccessService {
             advanced.some((row) => ends(row.expires_at) > limit))
         )
           throw new ConflictException("Assignment changed; create a new request");
-        const names = CHOICES.filter((choice) => choices.includes(choice)).map((choice) => ACCESS_CHOICES[choice].label);
-        await this.announceAdministrator(tx, { ...proposal, id, access: names.join(", ") });
+        const names = [...ADVANCED, "platform_admin" as const].filter((choice) => choices.includes(choice)).map((choice) => ACCESS_CHOICES[choice].label);
+        await this.announce(tx, { ...proposal, id, access: names.join(", ") });
       }
       return { id, state: input.decision === "approve" ? "approved" : "rejected", choices };
     });
@@ -606,10 +633,9 @@ export class PlatformAccessService {
         await this.requireTwoAccessManagers(tx);
       if (
         !proposal.group_id &&
-        proposal.role_key === "super_admin" &&
         (proposal.action === "grant" || prior?.state === "active")
       )
-        await this.announceAdministrator(tx, proposal);
+        await this.announce(tx, proposal);
     }
     const result = rows(
       await tx.execute(

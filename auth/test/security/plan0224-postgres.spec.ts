@@ -115,7 +115,7 @@ run('PLAN0224 one-step Platform Admin on real PostgreSQL', () => {
   it('gives both Advanced powers in the same request', async () => {
     const target = await user(); await change(target, ['approve_withdrawals', 'platform_admin', 'manage_access']);
     expect(await has(target)).toEqual([...MANAGER, 'super_admin:auth_finance'].sort());
-    expect((await q('SELECT detail FROM security_email_outbox WHERE user_id IS NULL'))[0].detail.access).toBe('Platform Admin, Manage admin access, Approve withdrawals');
+    expect((await q('SELECT detail FROM security_email_outbox WHERE user_id IS NULL'))[0].detail.access).toBe('Manage admin access, Approve withdrawals, Platform Admin');
   });
   it('refuses an Advanced power for someone who is not a Platform Admin, and uses no code', async () => {
     const actor = await user(...MANAGER), target = await user('super_admin:ads', 'super_admin:billing');
@@ -241,6 +241,25 @@ run('PLAN0224 one-step Platform Admin on real PostgreSQL', () => {
     const withdraw = (id: string) => billing.refuse({ user: { sub: id } }, 'wd_' + 'a'.repeat(40), { reason: 'Made-up reason' });
     await expect(withdraw(admin)).rejects.toThrow('Withdrawal approvals'); expect(refuse).not.toHaveBeenCalled();
     await give(admin, 'super_admin', 'auth_finance'); await withdraw(admin); expect(refuse).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells each person what they can open, and names who can give the rest to staff only', async () => {
+    const me = async (id: string) => (await (await http(id, '/me')).json() as any).data;
+    expect((await http(null, '/me')).status).toBe(401);
+    expect(await me(await user())).toEqual({ staff: false, open: [], needs: {}, givers: [] });
+    await q("UPDATE platform_user_role_grants SET state='revoked' WHERE role_key='super_admin' AND scope='auth'");
+    const ada = await user(...MANAGER), ben = await user(...MANAGER), gone = await user(...MANAGER), admin = await user(...FULL), support = await user('ads_support:ads');
+    await q("INSERT INTO individual_profiles(user_id,full_name) VALUES($1,'Ada'),($2,' '),($3,'Gone')", [ada, ben, gone]);
+    await q("UPDATE individual_profiles SET display_name='Ben' WHERE user_id=$1", [ben]); await q("UPDATE users SET status='SUSPENDED' WHERE id=$1", [gone]);
+    const plain = await me(admin);
+    expect(plain.givers).toEqual(['Ada', 'Ben']); expect((await me(ada)).givers).toEqual(['Ben']);
+    for (const open of ['admin_overview', 'billing_admin', 'admin_support', 'error_monitor', 'email_templates', 'report_access']) expect(plain.open).toContain(open);
+    expect(plain.needs).toEqual({ report_contact_reveal: 'Report Contact Reviewer', platform_access: 'Manage admin access', approve_withdrawals: 'Approve withdrawals' });
+    // Ads Support alone does not open the support requests. Account answers those.
+    const ads = await me(support);
+    expect(ads.open).toContain('moderation'); expect(ads.open).not.toContain('admin_support'); expect(ads.needs.admin_support).toBe('Platform Admin or Support Agent');
+    await q("UPDATE platform_user_role_grants SET state='revoked' WHERE user_id=$1", [support]);
+    expect((await me(support)).staff).toBe(false);
   });
 
   const script = (...args: string[]) => {
