@@ -4,6 +4,7 @@ import { DatabaseModule } from './modules/database/database.module';
 import { ExchangeRateModule } from './modules/exchange-rate/exchange-rate.module';
 import { ProvidersModule } from './modules/providers/providers.module';
 import { WalletModule } from './modules/wallet/wallet.module';
+import { AccountDeletionModule } from './modules/account-deletion/account-deletion.module';
 import { CardsModule } from './modules/cards/cards.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 import { BankAccountsModule } from './modules/bank-accounts/bank-accounts.module';
@@ -26,6 +27,7 @@ import { BillingAccessGuard } from './modules/security/billing-access.guard';
     ProvidersModule,
     WalletModule,
     CardsModule,
+    AccountDeletionModule,
     SubscriptionsModule,
     BankAccountsModule,
     WithdrawalsModule,

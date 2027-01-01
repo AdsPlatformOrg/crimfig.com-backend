@@ -96,7 +96,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     }
     await q(`CREATE TABLE platform_roles(key text PRIMARY KEY,scopes text[]);
       CREATE TABLE platform_user_role_grants(user_id uuid,role_key text,scope text,state text DEFAULT 'active',valid_from timestamptz DEFAULT now()-interval '30 days',expires_at timestamptz,version integer DEFAULT 1)`);
-    for (const file of ['0027_financial_auth_challenges.sql', '0070_withdrawal_requests.sql', '0081_admin_security_reads.sql', '0083_crimfig_rates_and_holds.sql']) await q(readFileSync(resolve(__dirname, '../../../database/migrations', file), 'utf8').replace(/public\./g, `${model}.`));
+    for (const file of ['0027_financial_auth_challenges.sql', '0070_withdrawal_requests.sql', '0071_admin_action_confirmations.sql', '0081_admin_security_reads.sql', '0083_crimfig_rates_and_holds.sql']) await q(readFileSync(resolve(__dirname, '../../../database/migrations', file), 'utf8').replace(/public\./g, `${model}.`));
     for (const name of ['gateway', 'worker', 'provisioner', 'reader']) {
       await q(`DROP ROLE IF EXISTS p188_${name}; CREATE ROLE p188_${name} LOGIN`);
       await q(name === 'reader' ? `GRANT USAGE ON SCHEMA ${model} TO p188_reader; GRANT SELECT ON ALL TABLES IN SCHEMA ${model} TO p188_reader` : `GRANT crimfig_${name} TO p188_${name}`);
@@ -617,15 +617,24 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     expect((await prepare(50)).quote.split).toEqual([{ depositId: null, amountUsdCents: 2000, rate: expect.stringMatching(/^1443\.0|^1442\.99/) }, { depositId: expect.any(String), amountUsdCents: 3000, rate: '1396.690000' }]);
   });
   const waiting = async (mid: number, reason = 'sudden_change') => { const p = providerRow(mid.toFixed(6)); await q('INSERT INTO billing_exchange_rates(usd_to_ngn,buy_rate,sell_rate,source,provider_updated_at,raw_main_response,refused_reason,fetched_at) VALUES($1,$2,$3,\'monierate\',$4,$5,$6,clock_timestamp())', [p.usdToNgn, p.buyRate, p.sellRate, p.providerUpdatedAt, p.rawMainResponse, reason]); };
-  test('a rate problem never stops withdrawals, and Billing and the gateway use the lower rate while a sudden change waits', async () => {
+  test('a refused answer does not stop withdrawals, and Billing and the gateway use the lower rate while a sudden change waits', async () => {
     const w = await ask(); await evidence.tick(); await approve([w]);
     const sell = async () => Number((await prepare(20)).quote.rate), good = await sell();
-    // Old, missing or refused answers leave the last good rate in use, and the approved payout is sent.
+    // Refused answers leave the last good rate in use, and the approved payout is sent.
     await q("UPDATE billing_exchange_rates SET fetched_at=fetched_at-interval '9 days'"); await waiting(good * 1.2); await waiting(good * 0.5, 'below_official_rate'); expect(await sell()).toBe(good);
     await worker.tick(); expect(submit).toHaveBeenCalledTimes(1); expect(await status(w.reference)).toBe('processing');
     // A sudden fall is used at once for withdrawals, before anyone accepts it.
     await waiting(good * 0.9); expect(await sell()).toBeLessThan(good * 0.9);
     const low = await ask(20); await evidence.tick(); await approve([low]); await worker.tick(); expect(submit).toHaveBeenCalledTimes(2);
+  });
+  test('after 5 days without a new rate nothing is priced or sent, and a rate set by hand starts both again', async () => {
+    const w = await ask(); await evidence.tick(); await approve([w]); const before = submit.mock.calls.length;
+    await q("UPDATE billing_exchange_rates SET provider_updated_at=provider_updated_at-interval '5 days',raw_main_response=jsonb_set(raw_main_response,'{data,timestamp}',to_jsonb((raw_main_response#>>'{data,timestamp}')::bigint-432000000)) WHERE source='monierate'");
+    await expect(prepare(20)).rejects.toThrow(); await worker.tick(); expect(submit).toHaveBeenCalledTimes(before); expect(await status(w.reference)).toBe('pending');
+    // The gateway decides this from its own read, whatever Billing says.
+    expect(await client.availability(owner, 'test')).toMatchObject({ available: false, reason: 'temporarily_unavailable' });
+    const p = providerRow('1450'), at = Date.now(); await q("INSERT INTO billing_exchange_rates(usd_to_ngn,buy_rate,sell_rate,source,provider_updated_at,raw_main_response,accepted_by,fetched_at) VALUES($1,$2,$3,'manual',$4,$5,$6,clock_timestamp())", [p.usdToNgn, p.buyRate, p.sellRate, new Date(at), { setBy: reviewer, requestId: 'r', rate: '1450.000000', setAt: at, previous: null }, reviewer]);
+    expect(Number((await prepare(20)).quote.rate)).toBeCloseTo(1450 * 0.985, 6);
   });
   test('requests that arrive together never take more than the money that finished its wait', async () => {
     await fresh(); await deposit(9000); await deposit(41000, { days: 1 });

@@ -10,10 +10,12 @@ export const RATE_RETRY_MS = 2 * 60 * 60_000;
 export const RATE_MANUAL_MS = 60_000;
 /** Judged by the provider's own time, so an old answer is never saved as a new rate. */
 export const RATE_LIFETIME_MS = 24 * 60 * 60_000;
-/** A saved good rate older than this is too old (JED, 2027-01-01). */
+/** After this long without a new rate, new payments and withdrawals wait until a good rate arrives or a Platform Admin sets one (JED, 2027-01-01). */
 export const RATE_MAX_AGE_MS = 5 * 24 * 60 * 60_000;
 export const RATE_MAX_ABOVE_OFFICIAL_BPS = 1_500;
 export const RATE_MAX_CHANGE_BPS = 500;
+/** A rate set by hand can be at most this many times above or below the last one. This catches a wrong digit. */
+export const RATE_MANUAL_MAX_TIMES = 1.5;
 
 const MICRO = 1_000_000n;
 /** Rates are held as whole millionths of a naira, as the database does. */
@@ -39,6 +41,19 @@ export function providerRate(raw: any): { mid: bigint; updatedAt: number } | nul
     || !Number.isSafeInteger(data.timestamp) || data.timestamp <= 0) return null;
   try { return { mid: rateMicros(data.rates), updatedAt: data.timestamp }; } catch { return null; }
 }
+/** What is saved when a Platform Admin sets the rate (JED, 2027-01-01). `previous` is the rate it replaces. */
+export interface ManualRate { setBy: string; requestId: string; rate: string; setAt: number; previous: { rateId: string; rate: string } | null }
+export function manualRate(raw: any): { mid: bigint; updatedAt: number } | null {
+  if (typeof raw?.setBy !== 'string' || typeof raw.rate !== 'string' || !Number.isSafeInteger(raw.setAt) || raw.setAt <= 0) return null;
+  try { return { mid: rateMicros(raw.rate), updatedAt: raw.setAt }; } catch { return null; }
+}
+/** Why a rate typed by hand needs a second look. `refused` means it cannot be used at all. */
+export function manualConcern(mid: bigint, last: bigint | null, official: bigint | null): 'refused' | 'large_change' | null {
+  const base = last ?? official, times = BigInt(RATE_MANUAL_MAX_TIMES * 10);
+  if (!base || mid * 10n > base * times || mid * times < base * 10n) return 'refused';
+  const change = last === null ? 0n : mid > last ? mid - last : last - mid;
+  return last === null || change * 10_000n > last * BigInt(RATE_MAX_CHANGE_BPS) || !official || mid < official || mid * 10_000n > official * BigInt(10_000 + RATE_MAX_ABOVE_OFFICIAL_BPS) ? 'large_change' : null;
+}
 const current = (updatedAt: number, now: number) => updatedAt <= now + 60_000 && now - updatedAt < RATE_LIFETIME_MS;
 /** Why this rate must not be used, or null when it is safe. `lastAccepted` is null only before the first rate. */
 export function rateProblem(quote: { mid: bigint; updatedAt: number }, official: bigint | null, lastAccepted: bigint | null, now: number): RateProblem | null {
@@ -52,22 +67,24 @@ export function rateProblem(quote: { mid: bigint; updatedAt: number }, official:
   return null;
 }
 
-export interface CrimfigRate { rateId: string; buy: number; sell: number; buyMicros: bigint; sellMicros: bigint; fetchedAt: Date; providerUpdatedAt: Date }
-/** Accepts a saved row only when every figure still follows from the provider's own answer. A good rate stays usable however old it is.
+export interface CrimfigRate { rateId: string; buy: number; sell: number; buyMicros: bigint; sellMicros: bigint; fetchedAt: Date; providerUpdatedAt: Date; manual?: boolean }
+/** Accepts a saved row only when every figure still follows from the provider's own answer, or from what the administrator typed. It does not look at the age; `inUse` does.
  * `sudden` also allows a rate that waits only because it moved more than 5%. */
 export function crimfigRate(row: any, sudden = false): CrimfigRate | null {
   const refused = row?.refusedReason ?? null;
-  if (!row?.id || row.source !== 'monierate' || (refused !== null && !(sudden && refused === 'sudden_change'))) return null;
-  const proof = providerRate(row.rawMainResponse), saved = new Date(row.providerUpdatedAt).getTime(), fetched = new Date(row.fetchedAt).getTime();
+  if (!row?.id || !['monierate', 'manual'].includes(row.source) || (refused !== null && !(sudden && refused === 'sudden_change'))) return null;
+  const manual = row.source === 'manual', proof = (manual ? manualRate : providerRate)(row.rawMainResponse), saved = new Date(row.providerUpdatedAt).getTime(), fetched = new Date(row.fetchedAt).getTime();
   if (!proof || saved !== proof.updatedAt || !Number.isFinite(fetched)) return null;
   try {
     const buy = buyMicros(proof.mid), sell = sellMicros(proof.mid);
     if (rateMicros(String(row.usdToNgn)) !== proof.mid || rateMicros(String(row.buyRate)) !== buy || rateMicros(String(row.sellRate)) !== sell || buy <= sell) return null;
-    return { rateId: row.id, buy: Number(rateText(buy)), sell: Number(rateText(sell)), buyMicros: buy, sellMicros: sell, fetchedAt: new Date(fetched), providerUpdatedAt: new Date(saved) };
+    return { rateId: row.id, buy: Number(rateText(buy)), sell: Number(rateText(sell)), buyMicros: buy, sellMicros: sell, fetchedAt: new Date(fetched), providerUpdatedAt: new Date(saved), manual };
   } catch { return null; }
 }
-/** Withdrawals never wait for a rate (JED, 2026-12-31). While a sudden change waits for an administrator, they use the lower rate, so CrimFig never overpays. */
-export const withdrawalRate = (accepted: CrimfigRate | null, waiting: CrimfigRate | null) => accepted && waiting && waiting.sellMicros < accepted.sellMicros ? waiting : accepted;
+/** The rate while it may still price new payments and withdrawals, or null. */
+export const inUse = (rate: CrimfigRate | null, now = Date.now()) => rate && now - rate.providerUpdatedAt.getTime() < RATE_MAX_AGE_MS ? rate : null;
+/** While a sudden change waits for an administrator, they use the lower rate, so CrimFig never overpays. */
+export const withdrawalRate = (accepted: CrimfigRate | null, waiting: CrimfigRate | null, now = Date.now()) => inUse(accepted, now) && waiting && waiting.sellMicros < accepted!.sellMicros ? waiting : inUse(accepted, now);
 /** The same row as read by a plain SQL query. */
 export const crimfigRateFromSql = (row: any, sudden = false) => crimfigRate(row && { id: row.id, source: row.source, usdToNgn: row.usd_to_ngn, buyRate: row.buy_rate,
   sellRate: row.sell_rate, refusedReason: row.refused_reason, providerUpdatedAt: row.provider_updated_at, rawMainResponse: row.raw_main_response, fetchedAt: row.fetched_at }, sudden);

@@ -1,23 +1,26 @@
-import { ConflictException, HttpException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { moneyActionDigest } from '@crimfig/shared';
 import * as schema from '@crimfig/database/schema';
-import { billingExchangeRates as rates, billingRateChecks as checks, queueSecurityEmail } from '@crimfig/database/schema';
-import { and, desc, eq, isNull, or, sql } from 'drizzle-orm';
+import { adminActionConfirmations as confirmations, billingExchangeRates as rates, billingRateChecks as checks, queueSecurityEmail, users } from '@crimfig/database/schema';
+import { and, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DATABASE_TOKEN } from '../database/database.module';
 import { ExchangeRateService } from './exchange-rate.service';
-import { buyMicros, CrimfigRate, crimfigRate, providerRate, RATE_CHECK_MS, RATE_MANUAL_MS, RATE_MAX_AGE_MS, RATE_RETRY_MS, rateMicros, rateProblem, rateText, sellMicros, withdrawalRate } from './crimfig-rate';
+import { buyMicros, CrimfigRate, crimfigRate, inUse, ManualRate, manualConcern, providerRate, RATE_CHECK_MS, RATE_LIFETIME_MS, RATE_MANUAL_MAX_TIMES, RATE_MANUAL_MS, RATE_RETRY_MS, rateMicros, rateProblem, rateText, sellMicros, withdrawalRate } from './crimfig-rate';
 
 type Db = Pick<NodePgDatabase<typeof schema>, 'select'>;
 const PROVIDER_URL = 'https://api.monierate.com/core/rates/latest.json?base=USD&quote=NGN&market=parallel';
-const ofProvider = eq(rates.source, 'monierate');
+/** Rates from the provider, and rates set by a Platform Admin. The newest good one counts. */
+const ofProvider = inArray(rates.source, ['monierate', 'manual']);
 /** Staging has no key, to save money (JED, 2027-01-01). Test money there is priced from the free official rate. Everywhere else no key means no new rate. */
 const onStaging = () => process.env.RAILWAY_ENVIRONMENT_NAME === 'staging';
 const standIn = (official: bigint) => ({ status: 'success', standIn: 'staging', data: { base: 'USD', market: 'parallel', rates: Number(rateText(official)), timestamp: Date.now() } });
 
 /**
- * PLAN-0200. The one rate that prices payments and withdrawals. A rate problem stops neither (JED, 2026-12-31): both go on at the
- * last good rate, and administrators are told. In production nothing falls back to another source, and its name stays out of every answer.
+ * PLAN-0200. The one rate that prices payments and withdrawals. After a rate problem both go on at the last good rate for 5 days. Then
+ * new ones wait until a good rate arrives or a Platform Admin sets one (JED, 2027-01-01). Administrators are told. In production nothing
+ * falls back to another source, and its name stays out of every answer.
  */
 @Injectable()
 export class CrimfigRateService {
@@ -25,9 +28,9 @@ export class CrimfigRateService {
   constructor(@Inject(DATABASE_TOKEN) private readonly db: NodePgDatabase<typeof schema>, private readonly official: ExchangeRateService) {}
 
   private async newest(db: Db) { return (await db.select().from(rates).where(ofProvider).orderBy(desc(rates.fetchedAt)).limit(1))[0]; }
-  /** For withdrawals and the naira shown for a wallet. Null only before the first good rate. Never calls the provider, so it is safe inside a transaction. */
+  /** For withdrawals and the naira shown for a wallet. Null before the first good rate and after 5 days without a new one. Never calls the provider, so it is safe inside a transaction. */
   async currentOrNull(db: Db = this.db): Promise<CrimfigRate | null> {
-    const accepted = await this.payment(db);
+    const accepted = await this.lastGood(db);
     const [row] = await db.select().from(rates).where(and(ofProvider, or(isNull(rates.refusedReason), eq(rates.refusedReason, 'sudden_change')))).orderBy(desc(rates.fetchedAt)).limit(1);
     return withdrawalRate(accepted, crimfigRate(row, true));
   }
@@ -36,16 +39,18 @@ export class CrimfigRateService {
     if (!rate) throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CrimFig rate is not available right now. Try again later.' });
     return rate;
   }
-  /** For payments to CrimFig, however old the last good rate is. Null only before the first good rate. */
-  async payment(db: Db = this.db): Promise<CrimfigRate | null> {
+  /** For new payments to CrimFig. Null before the first good rate and after 5 days without a new one. */
+  async payment(db: Db = this.db): Promise<CrimfigRate | null> { return inUse(await this.lastGood(db)); }
+  /** However old it is. Only to credit money that is already paid, and to show administrators. */
+  async lastGood(db: Db = this.db): Promise<CrimfigRate | null> {
     const [row] = await db.select().from(rates).where(and(ofProvider, isNull(rates.refusedReason))).orderBy(desc(rates.fetchedAt)).limit(1);
     return crimfigRate(row);
   }
-  /** The same two for a customer who is here now. Only a customer who finds no rate at all makes a request. */
+  /** The same two for a customer who is here now. Only a customer who finds no usable rate makes a request. */
   async forPayer(): Promise<CrimfigRate | null> { return await this.payment() ?? this.first(() => this.payment()); }
   async forVisitor(): Promise<CrimfigRate | null> { return await this.currentOrNull() ?? this.first(() => this.currentOrNull()); }
   private async first(read: () => Promise<CrimfigRate | null>) {
-    try { await this.refresh(RATE_CHECK_MS); } catch { this.logger.warn('The first CrimFig rate could not be loaded'); }
+    try { await this.refresh(RATE_CHECK_MS); } catch { this.logger.warn('A CrimFig rate could not be loaded for a waiting customer'); }
     return read();
   }
 
@@ -105,31 +110,69 @@ export class CrimfigRateService {
 
   /** Why the newest answer is not in use, or that the last good rate is old. Null when all is well. */
   private async problem(): Promise<string | null> {
-    const newest = await this.newest(this.db), last = await this.payment();
-    if (newest?.refusedReason) return newest.refusedReason;
-    return !last ? 'no_rate' : Date.now() - last.providerUpdatedAt.getTime() >= RATE_MAX_AGE_MS ? 'last_rate_too_old' : null;
+    const newest = await this.newest(this.db), last = await this.lastGood();
+    return newest?.refusedReason ?? (!last ? 'no_rate' : !inUse(last) ? 'last_rate_too_old' : null);
   }
-  /** The worker calls this, so administrators hear once a day when there is no usable rate at all. Every failed check has its own notice. */
+  /** The worker calls this, so administrators hear once a day while payments and withdrawals are paused. Every failed check has its own notice. */
   async alertProblem(): Promise<string | null> {
-    const reason = await this.problem();
-    if (!onStaging() && (reason === 'no_rate' || reason === 'last_rate_too_old')) await queueSecurityEmail(this.db, { key: `rate-problem:${reason}:${new Date().toISOString().slice(0, 10)}`, kind: 'rate_problem', userId: null, detail: { reason } });
+    const last = await this.lastGood(), paused = !last ? 'no_rate' : !inUse(last) ? 'last_rate_too_old' : null, reason = paused ?? await this.problem();
+    if (!onStaging() && paused) await queueSecurityEmail(this.db, { key: `rate-problem:${reason}:${new Date().toISOString().slice(0, 10)}`, kind: 'rate_problem', userId: null, detail: { reason: paused } });
     return reason;
   }
 
   async adminStatus() {
-    const newest = await this.newest(this.db), pay = await this.payment(), withdraw = await this.currentOrNull();
+    const newest = await this.newest(this.db), last = await this.lastGood(), pay = inUse(last), withdraw = await this.currentOrNull();
     const [check] = await this.db.select().from(checks).where(eq(checks.source, 'monierate'));
-    return { problem: await this.problem(), buyRate: pay?.buy ?? null, sellRate: withdraw?.sell ?? null, providerUpdatedAt: pay?.providerUpdatedAt ?? null, lastCheckedAt: check?.attemptedAt ?? null,
+    return { problem: await this.problem(), buyRate: pay?.buy ?? null, sellRate: withdraw?.sell ?? null, providerUpdatedAt: last?.providerUpdatedAt ?? null, lastCheckedAt: check?.attemptedAt ?? null,
       // Only a sudden change can be accepted by a person. The other limits have no exception.
       waiting: newest?.refusedReason === 'sudden_change' ? { rateId: newest.id, buyRate: Number(newest.buyRate), sellRate: Number(newest.sellRate), officialRate: Number(newest.officialRate),
-        lastBuyRate: pay?.buy ?? null, lastSellRate: pay?.sell ?? null } : null };
+        lastBuyRate: last?.buy ?? null, lastSellRate: last?.sell ?? null } : null,
+      paused: !pay, canSet: this.canSet(last), officialRate: this.canSet(last) ? await this.official.getUsdToNgnRate().then(quote => quote.rate, () => null) : null, last: last && await this.described(last) };
+  }
+  /** A healthy rate is never replaced by hand: only a missing one, one over a day old, or one that was set by hand. */
+  private canSet(last: CrimfigRate | null) { return !last || last.manual === true || Date.now() - last.providerUpdatedAt.getTime() >= RATE_LIFETIME_MS; }
+  private async described(rate: CrimfigRate) {
+    const [row] = await this.db.select({ mid: rates.usdToNgn, setBy: users.email }).from(rates).leftJoin(users, and(eq(users.id, rates.acceptedBy), eq(rates.source, 'manual'))).where(eq(rates.id, rate.rateId));
+    return { rateId: rate.rateId, rate: Number(row.mid), buyRate: rate.buy, sellRate: rate.sell, at: rate.providerUpdatedAt, manual: rate.manual === true, setBy: row.setBy ?? null };
+  }
+  /**
+   * One Platform Admin sets the rate alone, with an authenticator code for exactly this rate (JED, 2027-01-01). It counts as the newest rate,
+   * so the 5 days start again, and the next good automatic rate replaces it. Sending the same request again changes nothing.
+   */
+  async setByHand(actorId: string, input: { requestId: string; rate: string; replaces: string | null; largeChange: boolean }) {
+    const digest = moneyActionDigest('rate_set', { rate: input.rate, replaces: input.replaces, largeChange: input.largeChange });
+    if (!digest) throw new BadRequestException('Enter a rate in naira for $1, with at most 2 decimals');
+    const mid = rateMicros(input.rate), official = await this.official.getUsdToNgnRate().then(quote => rateMicros(quote.rate), () => null);
+    return this.db.transaction(async tx => {
+      await tx.execute(sql`set local lock_timeout = '5s'`);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('crimfig-rate-accept', 0))`);
+      const [done] = await tx.select().from(rates).where(and(eq(rates.source, 'manual'), eq(rates.acceptedBy, actorId), sql`${rates.rawMainResponse}->>'requestId' = ${input.requestId}`));
+      if (done) {
+        if (rateMicros(done.usdToNgn) !== mid) throw new ConflictException('This request was already used. Start again.');
+        return { rateId: done.id, buyRate: Number(done.buyRate), sellRate: Number(done.sellRate) };
+      }
+      const last = await this.lastGood(tx), [lastRow] = last ? await tx.select({ mid: rates.usdToNgn }).from(rates).where(eq(rates.id, last.rateId)) : [];
+      if ((last?.rateId ?? null) !== input.replaces) throw new ConflictException('The rate changed while you were typing. Refresh the page.');
+      if (!this.canSet(last)) throw new ConflictException('The automatic rate is less than a day old, so it stays in use');
+      const concern = manualConcern(mid, lastRow ? rateMicros(lastRow.mid) : null, official);
+      if (concern === 'refused') throw new BadRequestException(last || official ? `This rate is more than ${RATE_MANUAL_MAX_TIMES} times above or below the last one. Check the number.` : 'There is no other rate to compare this with yet. Try again later.');
+      if (concern && !input.largeChange) throw new ConflictException({ statusCode: 409, code: 'LARGE_CHANGE', message: 'This rate is far from the last one or from the official rate. Check it, then confirm it.' });
+      const [used] = await tx.update(confirmations).set({ usedAt: sql`clock_timestamp()` }).where(and(eq(confirmations.requestId, input.requestId), eq(confirmations.userId, actorId),
+        eq(confirmations.kind, 'rate_set'), eq(confirmations.digest, digest), isNull(confirmations.usedAt), gt(confirmations.expiresAt, sql`clock_timestamp()`))).returning({ id: confirmations.requestId });
+      if (!used) throw new ForbiddenException({ statusCode: 403, code: 'CONFIRMATION_REQUIRED', message: 'Confirm this rate with a new code from your authenticator app.' });
+      const now = new Date(), raw: ManualRate = { setBy: actorId, requestId: input.requestId, rate: rateText(mid), setAt: now.getTime(), previous: last && { rateId: last.rateId, rate: lastRow.mid } };
+      const [saved] = await tx.insert(rates).values({ source: 'manual', usdToNgn: rateText(mid), buyRate: rateText(buyMicros(mid)), sellRate: rateText(sellMicros(mid)), officialRate: official === null ? null : rateText(official),
+        providerUpdatedAt: now, rawMainResponse: raw, acceptedBy: actorId, requestedBy: actorId, fetchedAt: now }).returning();
+      if (!onStaging()) await queueSecurityEmail(tx, { key: `rate-set:${input.requestId}`, kind: 'rate_set_by_hand', userId: null, detail: { rate: Number(saved.usdToNgn), ...(lastRow ? { previousRate: Number(lastRow.mid) } : {}) } });
+      return { rateId: saved.id, buyRate: Number(saved.buyRate), sellRate: Number(saved.sellRate) };
+    });
   }
   /** One paid request made by an administrator. The new rate must pass the same checks as an automatic one. */
   async checkNow(actorId: string) {
     const before = await this.payment();
     let outcome: Awaited<ReturnType<CrimfigRateService['ask']>>;
     try { outcome = await this.ask(RATE_MANUAL_MS, RATE_MANUAL_MS, actorId); }
-    catch { this.logger.warn(`A rate check by administrator ${actorId} failed`); throw new ServiceUnavailableException('A new rate could not be loaded. The last good rate stays in use. Try again in a minute.'); }
+    catch { this.logger.warn(`A rate check by administrator ${actorId} failed`); throw new ServiceUnavailableException('A new rate could not be loaded, so nothing changed. Try again in a minute.'); }
     if (outcome === 'off') throw new ServiceUnavailableException('Rate checks are not set up yet.');
     if (outcome === 'not_due') throw new HttpException('The rate was checked less than a minute ago. Wait a minute, then try again.', 429);
     return { before: before && { buyRate: before.buy, sellRate: before.sell }, status: await this.adminStatus() };

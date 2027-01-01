@@ -23,7 +23,7 @@ export class PostgresEvidenceSource implements EvidenceFactSource {
   /** Only turns the Paystack balance into dollars for the exposure limits. It never prices a payment, and an old rate does not stop withdrawals. */
   async nairaPerUsd() {
     const { rows } = await this.pool.query(`SELECT usd_to_ngn FROM billing_exchange_rates WHERE refused_reason IS NULL
-      AND source::text IN ('monierate','exchangerate_api') ORDER BY (source::text='monierate') DESC,fetched_at DESC LIMIT 1`);
+      AND source::text IN ('monierate','manual','exchangerate_api') ORDER BY (source::text<>'exchangerate_api') DESC,fetched_at DESC LIMIT 1`);
     const rate = Number(rows[0]?.usd_to_ngn);
     if (!Number.isFinite(rate) || rate <= 0) throw new Error('Exchange rate unavailable');
     // Balance is in kobo and limits are in cents, so naira per dollar equals kobo per cent.

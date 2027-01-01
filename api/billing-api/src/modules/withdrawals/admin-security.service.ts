@@ -25,7 +25,7 @@ export class AdminSecurityService {
         WHEN 'withdrawal_checks_stopped' THEN e.created_at>clock_timestamp()-interval '70 minutes' ELSE false END AS open
       FROM (SELECT min(o.id::text) AS id,o.kind,max(o.created_at) AS created_at,min(o.event_key) AS event_key,(array_agg(o.detail))[1] AS detail,bool_or(o.user_id IS NOT NULL) AS own,
         count(*) FILTER (WHERE o.state='sent')::integer AS sent,count(*) FILTER (WHERE o.state='failed')::integer AS failed,count(*) FILTER (WHERE o.state IN ('queued','sending'))::integer AS waiting
-      FROM security_email_outbox o WHERE (o.user_id IS NULL AND (o.kind LIKE 'admin\_%' OR o.kind IN ('withdrawal_checks_stopped','rate_problem','rate_check_failed','dispute_opened','dispute_closed')))
+      FROM security_email_outbox o WHERE (o.user_id IS NULL AND (o.kind LIKE 'admin\_%' OR o.kind IN ('withdrawal_checks_stopped','rate_problem','rate_check_failed','rate_set_by_hand','dispute_opened','dispute_closed')))
         OR (o.user_id=${userId}::uuid AND o.kind IN ('card_return_needed','approval_needed','approval_reminder','computer_waiting','computer_refused','computer_expired','computer_failed'))
       GROUP BY o.kind,CASE WHEN o.kind='withdrawal_checks_stopped' THEN (o.created_at AT TIME ZONE 'UTC')::date::text ELSE o.id::text END) e`;
   }
@@ -80,7 +80,7 @@ export class AdminSecurityService {
       AND (${filter}='all' OR (${filter}='action' AND open) OR (${filter}='failed' AND failed>0)) ORDER BY created_at DESC LIMIT ${PAGE + 1}`));
     let remote: { entries: SecurityEntry[]; more: boolean } | null = null;
     try { remote = await this.authority.securityHistory({ before, filter, limit: PAGE }); } catch { /* Reported as incomplete. */ }
-    const mine = local.map(r => ({ id: r.id as string, kind: r.kind as string, at: r.at as string, severity: ['withdrawal_checks_stopped', 'rate_problem', 'rate_check_failed', 'dispute_opened', 'admin_password_changed', 'admin_access_given'].includes(r.kind) ? 'important' : 'info',
+    const mine = local.map(r => ({ id: r.id as string, kind: r.kind as string, at: r.at as string, severity: ['withdrawal_checks_stopped', 'rate_problem', 'rate_check_failed', 'rate_set_by_hand', 'dispute_opened', 'admin_password_changed', 'admin_access_given'].includes(r.kind) ? 'important' : 'info',
       actorId: null, detail: this.plain(r.detail), open: r.open === true, people: r.own ? [userId] : [], securityAddresses: r.own ? 0 : policy.recipients.length, sent: r.sent, failed: r.failed, waiting: r.waiting }));
     const all = [...mine, ...(remote?.entries ?? [])].sort((a, b) => a.at < b.at ? 1 : -1), page = all.slice(0, PAGE);
     const names = await this.names(page.flatMap(e => [e.actorId, ...e.people]));
@@ -92,6 +92,7 @@ export class AdminSecurityService {
   private plain(detail: any) {
     const out: Record<string, string | number> = {};
     for (const key of ['amountUsdCents', 'count', 'held'] as const) if (Number.isSafeInteger(detail?.[key])) out[key] = detail[key];
+    for (const key of ['rate', 'previousRate'] as const) if (Number.isFinite(detail?.[key])) out[key] = detail[key];
     if (['ads', 'auth', 'billing', 'auth_finance'].includes(detail?.scope)) out.scope = detail.scope;
     for (const [key, most] of [['reason', 60], ['reference', 200], ['resolution', 60], ['failedAt', 40], ['stack', 4000]] as const) if (typeof detail?.[key] === 'string') out[key] = detail[key].slice(0, most);
     return out;

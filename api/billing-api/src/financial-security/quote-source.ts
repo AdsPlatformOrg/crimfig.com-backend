@@ -21,9 +21,9 @@ export class PostgresQuoteSource implements IndependentQuoteSource {
       const result = await work(db); await db.query('COMMIT'); return result;
     } catch (error) { await db.query('ROLLBACK'); throw error; } finally { db.release(); }
   }
-  /** The rate for withdrawals now, worked out as Billing does. Null only before the first good rate. */
+  /** The rate for withdrawals now, worked out as Billing does. Null before the first good rate and after 5 days without a new one. */
   private async currentRate(db: PoolClient) {
-    const newest = async (allowed: string) => (await db.query(`SELECT ${RATE} FROM billing_exchange_rates WHERE source='monierate' AND (${allowed}) ORDER BY fetched_at DESC LIMIT 1`)).rows[0];
+    const newest = async (allowed: string) => (await db.query(`SELECT ${RATE} FROM billing_exchange_rates WHERE source::text IN ('monierate','manual') AND (${allowed}) ORDER BY fetched_at DESC LIMIT 1`)).rows[0];
     return withdrawalRate(crimfigRateFromSql(await newest('refused_reason IS NULL')), crimfigRateFromSql(await newest("refused_reason IS NULL OR refused_reason='sudden_change'"), true));
   }
   /** The rate a quote names. Any but the current one must be a good rate from the last day, or a lower one, so Billing cannot pick an old high rate. */

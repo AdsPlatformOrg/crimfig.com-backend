@@ -20,12 +20,13 @@ export const adminSecurityReads = pgTable('admin_security_reads', {
 });
 export type SecurityEmailKind = 'password_changed' | 'admin_password_changed' | 'admin_access_given' | 'admin_access_removed' | 'two_step_on' | 'two_step_off' | 'two_step_reset' | 'admin_two_step_on' | 'admin_two_step_off' | 'admin_two_step_reset'
   | 'bank_added' | 'bank_removed' | 'withdrawal_received' | 'withdrawal_sent' | 'withdrawal_paid' | 'withdrawal_refused' | 'withdrawal_returned' | 'withdrawal_confirm_again'
-  | 'rate_problem' | 'rate_check_failed' | 'dispute_opened' | 'dispute_closed' | 'withdrawals_held' | 'withdrawals_released' | 'card_return_received' | 'card_return_needed' | 'card_return_sent' | 'card_return_failed' | 'card_return_refused'
+  | 'rate_problem' | 'rate_check_failed' | 'rate_set_by_hand' | 'dispute_opened' | 'dispute_closed' | 'withdrawals_held' | 'withdrawals_released' | 'card_return_received' | 'card_return_needed' | 'card_return_sent' | 'card_return_failed' | 'card_return_refused'
   | 'computer_waiting' | 'computer_refused' | 'computer_expired' | 'computer_failed'
   | 'approval_needed' | 'approval_reminder' | 'withdrawal_checks_stopped'
   | 'review_requested' | 'campaign_approved' | 'campaign_rejected' | 'new_ads_reviewed' | 'website_approved' | 'website_rejected' | 'website_proof_lost'
-  // Auth adds the link when it sends this one, so no token is ever saved.
-  | 'confirm_email';
+  | 'deletion_received' | 'deletion_refused' | 'deletion_due' | 'deletion_done' | 'deletion_recorded'
+  // Auth adds the link when it sends these, so no token is ever saved.
+  | 'confirm_email' | 'deletion_confirm';
 /** Call inside the transaction that makes the change. The same event key is only ever sent once. */
 export async function queueSecurityEmail(tx: { insert: (table: any) => any }, email: { key: string; kind: SecurityEmailKind; userId: string | null; detail?: Record<string, string | number> }) {
   await tx.insert(securityEmails).values({ eventKey: email.key, kind: email.kind, userId: email.userId, detail: email.detail ?? {} }).onConflictDoNothing();

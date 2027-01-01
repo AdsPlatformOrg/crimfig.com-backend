@@ -72,9 +72,9 @@ describe('PLAN-0052 independent read model', () => {
     expect(await payout({}, 2)).toBeNull(); expect(await payout()).toEqual({ amountKobo: netKobo, feeKobo: totalFeeKobo, exchangeRateId: RATE });
     Object.assign(b, { minimumKobo: netKobo + 1 }); expect(await payout({ metadata: JSON.stringify({ ...meta, authorityDigest: withdrawalDigest(b) }) })).toBeNull();
   });
-  test('the last good rate is used however old it is', async () => {
-    const s = setup(), p = providerRow('1025.380711', Date.now() - 9 * 86_400_000); Object.assign(s.rate, { provider_updated_at: p.providerUpdatedAt, raw_main_response: p.rawMainResponse, fetched_at: p.providerUpdatedAt });
-    expect(await s.source.binding(input)).toMatchObject({ reference });
+  test('the last good rate is used for 5 days and then nothing is priced', async () => {
+    const aged = (days: number) => { const s = setup(), p = providerRow('1025.380711', Date.now() - days * 86_400_000); Object.assign(s.rate, { provider_updated_at: p.providerUpdatedAt, raw_main_response: p.rawMainResponse, fetched_at: p.providerUpdatedAt }); return s.source.binding(input); };
+    expect(await aged(4.9)).toMatchObject({ reference }); await expect(aged(5)).rejects.toThrow();
   });
   test('current owned quote produces canonical destination and exact amount using read-only transaction', async () => {
     const s = setup(); const binding = await s.source.binding(input);

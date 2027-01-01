@@ -1,4 +1,4 @@
-import { buyMicros, crimfigRate, koboFor, providerRate, rateMicros, rateProblem, rateText, sellMicros } from '../../../api/billing-api/src/modules/exchange-rate/crimfig-rate';
+import { buyMicros, crimfigRate, inUse, koboFor, manualConcern, withdrawalRate, providerRate, rateMicros, rateProblem, rateText, sellMicros } from '../../../api/billing-api/src/modules/exchange-rate/crimfig-rate';
 import { lateCredit, paidAt } from '../../../api/billing-api/src/modules/wallet/funding-rules';
 import { cardReturnAmount, DEPOSIT_WAIT_MS, LedgerRow, priceWithdrawal, WalletSources } from '../../../api/billing-api/src/modules/withdrawals/wallet-sources';
 import { fixedRate, providerRow } from './crimfig-rate.fixture';
@@ -25,6 +25,17 @@ describe('PLAN-0200 rate', () => {
     const row = { id: 'r', source: 'monierate', refusedReason: null, fetchedAt: new Date(NOW), ...providerRow(1480.25, NOW - 1000) }; expect(crimfigRate(row)).toMatchObject({ buy: 1502.45375, sell: 1458.04625 });
     for (const change of [{ sellRate: '1470.000000' }, { buyRate: '1480.000000' }, { usdToNgn: '1481.000000' }, { source: 'exchangerate_api' }, { refusedReason: 'sudden_change' }, { providerUpdatedAt: new Date(NOW) }]) expect(crimfigRate({ ...row, ...change })).toBeNull();
     expect(crimfigRate({ ...row, refusedReason: 'sudden_change' }, true)).not.toBeNull(); expect(crimfigRate({ ...row, refusedReason: 'below_official_rate' }, true)).toBeNull();
+  });
+  test('a rate set by hand is read only with its administrator and exact figures', () => {
+    const row = { id: 'm', source: 'manual', refusedReason: null, fetchedAt: new Date(NOW), ...providerRow(1480.25, NOW), rawMainResponse: { setBy: 'a', requestId: 'r', rate: '1480.250000', setAt: NOW, previous: null } }; expect(crimfigRate(row)).toMatchObject({ buy: 1502.45375, manual: true });
+    for (const change of [{ sellRate: '1470.000000' }, { rawMainResponse: providerRow(1480.25, NOW).rawMainResponse }, { rawMainResponse: { ...row.rawMainResponse, setBy: undefined } }, { rawMainResponse: { ...row.rawMainResponse, rate: '1481' } }, { source: 'monierate' }]) expect(crimfigRate({ ...row, ...change })).toBeNull();
+  });
+  test('a good rate is in use for 5 days, also for withdrawals while a lower one waits', () => {
+    const good = { ...fixedRate(1500, 1450), providerUpdatedAt: new Date(NOW) }, low = { ...fixedRate(1400, 1350), providerUpdatedAt: new Date(NOW) };
+    expect(inUse(good, NOW + 5 * DAY - 1)).toBe(good); expect(inUse(good, NOW + 5 * DAY)).toBeNull(); expect(withdrawalRate(good, low, NOW)).toBe(low); expect(withdrawalRate(good, low, NOW + 5 * DAY)).toBeNull(); expect(withdrawalRate(null, low, NOW)).toBeNull();
+  });
+  test.each([[1500, 1450, 1400, null], [1523, 1450, 1400, 'large_change'], [1390, 1400, 1400, 'large_change'], [1611, 1600, 1400, 'large_change'], [1500, null, 1400, 'large_change'], [1500, 1450, null, 'large_change'], [2176, 1450, 1400, 'refused'], [966, 1450, 1400, 'refused'], [1500, null, null, 'refused'], [2175, 1450, 1400, 'large_change']] as const)('typed %s after %s with official %s: %s', (value, last, official, concern) => {
+    expect(manualConcern(rateMicros(value), last && rateMicros(last), official && rateMicros(official))).toBe(concern);
   });
 });
 describe('PLAN-0200 late payments', () => {

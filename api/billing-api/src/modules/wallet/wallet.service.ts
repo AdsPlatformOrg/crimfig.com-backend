@@ -296,7 +296,7 @@ export class WalletService {
       await tx.insert(billingWallets).values({ userId: intent.userId, balanceUsdCents: 0, lockedUsdCents: 0 }).onConflictDoNothing({ target: billingWallets.userId });
       const [wallet] = await tx.select().from(billingWallets).where(eq(billingWallets.userId, intent.userId)).for('update');
       const now = Date.now(), paid = paidAt(data, now);
-      const late = paid > this.quoteExpiry(intent, metadata) ? lateCredit(data.amount, intent.amountUsdCents, await this.rates.payment(tx)) : null;
+      const late = paid > this.quoteExpiry(intent, metadata) ? lateCredit(data.amount, intent.amountUsdCents, await this.rates.lastGood(tx)) : null;
       const credited = late?.amountUsdCents ?? intent.amountUsdCents;
       const balance = wallet?.balanceUsdCents + credited;
       if (!wallet || !Number.isInteger(wallet.balanceUsdCents) || wallet.balanceUsdCents < 0 || !Number.isSafeInteger(balance) || balance > 2147483647) {

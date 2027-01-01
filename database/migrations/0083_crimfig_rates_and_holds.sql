@@ -1,6 +1,7 @@
 -- PLAN-0200: CrimFig buy and sell rates, the order of wallet money rows, dispute holds and card returns.
--- Only new, empty columns and tables. No existing row is changed.
+-- Only new, empty columns and tables, and one wider check. No existing row is changed.
 ALTER TYPE exchange_rate_source ADD VALUE IF NOT EXISTS 'monierate';--> statement-breakpoint
+ALTER TYPE exchange_rate_source ADD VALUE IF NOT EXISTS 'manual';--> statement-breakpoint
 ALTER TABLE billing_exchange_rates
   ADD COLUMN IF NOT EXISTS buy_rate numeric(18, 6),
   ADD COLUMN IF NOT EXISTS sell_rate numeric(18, 6),
@@ -11,7 +12,11 @@ ALTER TABLE billing_exchange_rates
   ADD COLUMN IF NOT EXISTS requested_by uuid REFERENCES users(id);--> statement-breakpoint
 -- The source is compared as text because a new enum value cannot be used in the transaction that adds it.
 ALTER TABLE billing_exchange_rates ADD CONSTRAINT billing_exchange_rates_crimfig_check CHECK (
-  source::text <> 'monierate' OR (provider_updated_at IS NOT NULL AND buy_rate > sell_rate AND sell_rate > 0));--> statement-breakpoint
+  source::text NOT IN ('monierate', 'manual') OR (provider_updated_at IS NOT NULL AND buy_rate > sell_rate AND sell_rate > 0 AND (source::text <> 'manual' OR accepted_by IS NOT NULL)));--> statement-breakpoint
+-- An authenticator code can now also confirm a rate that is set by hand.
+ALTER TABLE admin_action_confirmations DROP CONSTRAINT IF EXISTS admin_action_confirmations_kind_check;--> statement-breakpoint
+ALTER TABLE admin_action_confirmations ADD CONSTRAINT admin_action_confirmations_kind_check CHECK (
+  kind IN ('reserve_transfer', 'seed_commitment', 'operating_proceeds', 'switch_on', 'rate_set'));--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS billing_exchange_rates_source_fetched_idx ON billing_exchange_rates (source, fetched_at DESC);--> statement-breakpoint
 -- One row for each paid rate provider, so many visits at once make one request.
 CREATE TABLE IF NOT EXISTS billing_rate_checks (

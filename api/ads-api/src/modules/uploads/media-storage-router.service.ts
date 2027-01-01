@@ -129,6 +129,13 @@ export class MediaStorageRouter implements MediaStorageAdapter {
     ]);
   }
 
+  /** Deletes the file everywhere it may be and fails unless every place confirms. Used when an account is deleted. */
+  async removeEverywhere(key: string, savedIn: string[]): Promise<void> {
+    const places = [this.r2Storage, this.firebaseStorage].filter(place => place.isConfigured());
+    if (!places.length || savedIn.some(name => !places.some(place => place.provider === name))) throw new Error('A storage provider that holds this file is not set up');
+    for (const place of places) await place.deleteObject(key);
+  }
+
   publicUrl(key: string): string | null {
     if (this.r2Storage.isConfigured() && this.r2Storage.publicUrl) {
       const r2Url = this.r2Storage.publicUrl(key);

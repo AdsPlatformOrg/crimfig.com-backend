@@ -16,6 +16,7 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { HealthModule } from './modules/health/health.module';
 import { BillingModule } from './modules/billing/billing.module';
 import { ModerationModule } from './modules/moderation/moderation.module';
+import { AccountDeletionModule } from './modules/account-deletion/account-deletion.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
 import { ConversionsModule } from './modules/conversions/conversions.module';
 import { DisputesModule } from './modules/disputes/disputes.module';
@@ -43,6 +44,7 @@ import { ReportAuditInterceptor } from './modules/report-access/report-audit.int
     BillingModule,
     ModerationModule,
     UploadsModule,
+    AccountDeletionModule,
     ConversionsModule,
     DisputesModule,
     EcosystemModule,
