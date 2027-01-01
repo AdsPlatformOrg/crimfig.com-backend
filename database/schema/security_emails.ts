@@ -23,8 +23,9 @@ export type SecurityEmailKind = 'password_changed' | 'admin_password_changed' | 
   | 'computer_waiting' | 'computer_refused' | 'computer_expired' | 'computer_failed'
   | 'approval_needed' | 'approval_reminder' | 'withdrawal_checks_stopped'
   | 'review_requested' | 'campaign_approved' | 'campaign_rejected' | 'new_ads_reviewed' | 'website_approved' | 'website_rejected' | 'website_proof_lost'
-  // Auth adds the link when it sends this one, so no token is ever saved.
-  | 'confirm_email';
+  | 'deletion_received' | 'deletion_refused' | 'deletion_due' | 'deletion_done' | 'deletion_recorded'
+  // Auth adds the link when it sends these, so no token is ever saved.
+  | 'confirm_email' | 'deletion_confirm';
 /** Call inside the transaction that makes the change. The same event key is only ever sent once. */
 export async function queueSecurityEmail(tx: { insert: (table: any) => any }, email: { key: string; kind: SecurityEmailKind; userId: string | null; detail?: Record<string, string | number> }) {
   await tx.insert(securityEmails).values({ eventKey: email.key, kind: email.kind, userId: email.userId, detail: email.detail ?? {} }).onConflictDoNothing();
