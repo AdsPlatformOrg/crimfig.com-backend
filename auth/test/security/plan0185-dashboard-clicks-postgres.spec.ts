@@ -154,7 +154,7 @@ run('PLAN-0185 dashboard totals on real PostgreSQL', () => {
     await event({ at, type: 'impression' });
     await earn(250, at);
     const { timeseries, performance, earnings, startDate, endDate } = await new AnalyticsService(db).getPromoterDashboardSummary(promoter, owner, '7d');
-    expect(performance).toMatchObject({ impressions: 1, clicks: 1 });
+    expect(performance).toMatchObject({ impressions: 1, clicks: 1, acquisitionsSupported: false });
     expect(earnings.netEarnedUsd).toBe(2.5);
     expect([sum(timeseries, 'impressions'), sum(timeseries, 'clicks'), sum(timeseries, 'earningsUsd')]).toEqual([1, 1, 2.5]);
     expect(timeseries).toHaveLength(8);

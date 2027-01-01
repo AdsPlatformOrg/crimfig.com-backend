@@ -148,6 +148,9 @@ export const adsCampaigns = pgTable(
     category: varchar("category", { length: 80 }),
     channels: text("channels"), // JSON stringified string[] (metadata; not a delivery filter)
 
+    // Adds the cf_click ID to this campaign's ad links. Off until conversion tracking is turned on for it.
+    conversionTrackingEnabled: boolean("conversion_tracking_enabled").notNull().default(false),
+
     // Legacy targeting metadata retained for backwards compatibility
     targeting: text("targeting"),
 

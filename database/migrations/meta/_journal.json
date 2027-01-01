@@ -526,6 +526,13 @@
       "when": 1798633800000,
       "tag": "0082_access_requests_three_days",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1798680000000,
+      "tag": "0084_campaign_conversion_tracking",
+      "breakpoints": true
     }
   ]
 }
