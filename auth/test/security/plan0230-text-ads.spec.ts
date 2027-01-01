@@ -104,6 +104,8 @@ describe('PLAN-0230 drawing a text ad', () => {
     const { card, close } = await draw({});
     for (const words of ['Ad', 'bola.com', 'Fresh bread', 'Order by noon.', 'Order now']) expect(card.textContent).toContain(words);
     expect(card.querySelector('[data-cf-ad-label]').textContent).toBe('Ad');
+    // Browsers underline an <ins>, and that would underline every word.
+    expect(card.parentElement.style.textDecoration).toBe('none');
     const links = card.querySelectorAll('a');
     expect(links).toHaveLength(1);
     expect(links[0].rel).toBe('sponsored noopener noreferrer');

@@ -644,6 +644,8 @@ export class DeliveryService {
     var card = textAd ? textAd.card : document.createElement('div');
     if (textAd) {
       // Drawn above, with its own label, border and link.
+      // The ad tag is an <ins>, which browsers underline.
+      container.style.textDecoration = 'none';
     } else if (ad.adType === 'image') {
       // Frameless, clean image serving without dark backgrounds, borders, or redundant text overlays
       var cardMaxWidth = (bounds.width || limits.width) + 'px';
