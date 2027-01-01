@@ -1,6 +1,5 @@
-import { availablePublisherAdTypes } from '../../../../billing-api/src/modules/ecosystem/creative-slot-policy';
 import { readinessReport, websiteReadiness, installationReadiness } from '../delivery/readiness-report';
-import { paidAdsSwitchedOn } from '@crimfig/shared';
+import { openAdTypes, paidAdsSwitchedOn } from '@crimfig/shared';
 import { paidDeliveryReadiness, slotDeliveryDiagnostics } from '../delivery/paid-delivery-policy';
 import { Injectable, Inject, NotFoundException, BadRequestException, ForbiddenException, ConflictException } from '@nestjs/common';
 import { DATABASE_TOKEN } from '../database/database.module';
@@ -64,7 +63,7 @@ async function assertNoDirectCommitments(tx: any, slot: typeof adstationSlots.$i
 }
 
 function slotTypesForWrite(types: string[] | undefined): string {
-  const available = availablePublisherAdTypes();
+  const available = openAdTypes();
   if (types !== undefined && (!Array.isArray(types) || types.some(type =>
     !available.some(item => item === type)
   ))) throw new BadRequestException('Select only currently available ad types.');

@@ -188,21 +188,17 @@ describe("PLAN-0035 ad stacks and geography", () => {
       {} as any,
       {} as any,
     );
-    process.env.CREATIVE_VIDEO_AUTHORING_ENABLED = "false";
-    expect((service as any).allowedAdTypes("in_content_mid")).toEqual([
-      "text",
-      "image",
-    ]);
-    process.env.CREATIVE_VIDEO_AUTHORING_ENABLED = "true";
-    expect((service as any).allowedAdTypes("in_content_mid")).toEqual([
-      "text",
-      "image",
-      "video",
-    ]);
-    expect((service as any).allowedAdTypes("banner_top")).toEqual([
-      "text",
-      "image",
-    ]);
+    const databaseUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = "postgresql://localhost/plan0035";
+    try {
+      process.env.CREATIVE_VIDEO_AUTHORING_ENABLED = "false";
+      expect((service as any).allowedAdTypes("in_content_mid")).toEqual(["image"]);
+      process.env.CREATIVE_VIDEO_AUTHORING_ENABLED = "true";
+      expect((service as any).allowedAdTypes("in_content_mid")).toEqual(["image", "video"]);
+      expect((service as any).allowedAdTypes("banner_top")).toEqual(["image"]);
+    } finally {
+      if (databaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = databaseUrl;
+    }
 
     const script = service.getEmbedScript();
     expect(script).toContain("ad.adType === 'video'");

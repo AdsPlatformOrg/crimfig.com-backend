@@ -1,3 +1,4 @@
+import { adTypeOpen } from "@crimfig/shared";
 import { billedClick, observedClickRows } from '../analytics/observed-clicks';
 import { eventCampaignId } from '../analytics/event-attribution';
 import { readinessReport } from '../delivery/readiness-report';
@@ -103,13 +104,6 @@ export interface CreativeInput {
 
 function advertiserCanAuthorType(type: AdType): boolean {
   return type === "image";
-}
-
-function videoAuthoringEnabled(): boolean {
-  return (
-    (process.env.CREATIVE_VIDEO_AUTHORING_ENABLED || "false").toLowerCase() ===
-    "true"
-  );
 }
 
 function parseJsonArray<T>(
@@ -695,7 +689,7 @@ export class CampaignsService {
     if (!advertiserCanAuthorType(adType)) throw new BadRequestException("Replace legacy ads with an image before saving or submitting.");
     if (!AD_TYPES.includes(adType))
       throw new BadRequestException("Unsupported ad type.");
-    if (adType === "video" && !videoAuthoringEnabled()) {
+    if (adType === "video" && !adTypeOpen("video")) {
       throw new BadRequestException("Video authoring is not available yet.");
     }
 
@@ -1000,7 +994,7 @@ export class CampaignsService {
     return this.replaceCreative(creativeId,owner,input,input,true);
   }
 
-  /** Wording and sizes go live at once. Images and links go through a reviewed replacement instead. */
+  /** Wording and sizes go live at once. Images, links and the words of a text ad go through a reviewed replacement instead. */
   async updateLiveCreativeContent(id: string, creativeId: string, owner: string, input: any) {
     return this.workflow.mutate(id,owner,'live_creative_content',input,{creativeId,...input},async tx => {
       const fields = ['headline','bodyText','ctaText','sizePolicy','allowedPresetIds'];
@@ -1009,15 +1003,12 @@ export class CampaignsService {
       const [creative] = await tx.select().from(adsCreatives).where(and(eq(adsCreatives.id,creativeId),eq(adsCreatives.campaignId,id))).limit(1);
       if (!creative || creative.status === 'archived') throw new NotFoundException('Current creative not found.');
       if (creative.reviewStatus !== 'approved') throw new ConflictException('Only an approved ad can change without a review.');
+      if (creative.adType === 'text') throw new BadRequestException('The words are the whole ad here, so a change needs a review. Use Replace creative.');
       const update: Partial<typeof adsCreatives.$inferInsert> = { updatedAt: new Date() };
       const text = (value: string, label: string, max: number) => value.trim() ? cleanString(value, label, max) : null;
       if (input.headline !== undefined) update.headline = text(input.headline, 'Headline', 100);
       if (input.bodyText !== undefined) update.bodyText = text(input.bodyText, 'Body text', 2000);
       if (input.ctaText !== undefined) update.ctaText = text(input.ctaText, 'Call to action', 50);
-      if (creative.adType === 'text') {
-        if (update.headline === null) throw new BadRequestException('A headline is required for text ads.');
-        if (update.ctaText === null) update.ctaText = 'Learn More';
-      }
       if (input.sizePolicy !== undefined || input.allowedPresetIds !== undefined) {
         const policy = input.sizePolicy ?? creative.sizePolicy;
         if (creative.adType !== 'image') throw new BadRequestException('Sizes can be chosen only for image ads.');

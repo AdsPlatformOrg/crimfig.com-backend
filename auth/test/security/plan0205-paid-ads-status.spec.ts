@@ -64,7 +64,7 @@ describe('PLAN-0205 one switch for paid ads, refusals first', () => {
 
   it('Billing reports its own missing evidence key', async () => {
     delete process.env.ADS_EVIDENCE_HASH_SECRET;
-    expect(await new AdOpportunityService(on()).status()).toEqual({ ready: false, reasonCodes: ['EVIDENCE_KEY_MISSING'], rulesVersion: AUCTION_RULES.version });
+    expect(await new AdOpportunityService(on()).status()).toEqual({ ready: false, reasonCodes: ['EVIDENCE_KEY_MISSING'], rulesVersion: AUCTION_RULES.version, adTypes: ['image'] });
   });
 
   it('the charging job starts without any setting', () => {

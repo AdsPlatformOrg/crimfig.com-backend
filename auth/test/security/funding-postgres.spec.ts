@@ -166,7 +166,8 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const key = 'plan0096-isolated-authority';
     // House ads read this switch. No reward program is part of this test.
     await pool.query("insert into program_feature_switches(key, enabled) values('house_cfig_earning', false) on conflict (key) do update set enabled = false");
-    Object.assign(process.env, { INTERNAL_ECOSYSTEM_KEY:key,
+    // Text ads open only on a local database (PLAN-0230), and Ads must hear from Billing that they are open there too.
+    Object.assign(process.env, { INTERNAL_ECOSYSTEM_KEY:key, ADS_PUBLISHER_TEXT_DELIVERY_ENABLED:'true', DATABASE_URL:'postgresql://localhost/plan0096',
       ADS_IMPRESSION_SIGNING_KEY:'plan0096-local-impression-secret-32-bytes', ADS_EVIDENCE_HASH_SECRET:'plan0096-local-evidence-secret-32-bytes' });
     const f = await settlementFixture();
     await pool.query("update ads_campaigns set target_devices='[\"desktop\",\"mobile\"]',cost_per_click_usd_cents=10,cost_per_impression_usd_cents=50 where id=$1",[f.campaign.id]);
@@ -229,6 +230,16 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
         expect(trace?.excludedCandidates).toEqual(expect.arrayContaining([expect.objectContaining({reasonCode:reason,campaignId:f.campaign.id,creativeId:f.creative.id})]));
         expect(trace?.billingPriceNanos).toBe('0');
         fs.writeFileSync(path.resolve(__dirname,'../../../../docs/reviews/plan-0096/fallback-contract.json'),JSON.stringify({evaluatedCandidates:trace?.evaluatedCandidates,excludedCandidates:trace?.excludedCandidates},null,2));
+      }
+      // PLAN-0230: a fitting text ad is never sold into a slot with no saved choice, or while text ads are switched off.
+      const picture = await db.insert(schema.adsHouseCreatives).values({title:'House picture',headline:'House picture',bodyText:'Local test',adType:'image',imageUrl:'https://media.example.test/house.png',format:'banner'}).returning();
+      await pool.query("update ads_campaigns set target_devices='[\"mobile\"]',cost_per_click_usd_cents=10 where id=$1",[f.campaign.id]);
+      await pool.query("update ads_creatives set ad_format='banner' where campaign_id=$1",[f.campaign.id]);
+      for (const [choice,open] of [[null,'true'],['["image","text"]','false']] as const) {
+        await pool.query('update adstation_slots set allowed_ad_types=$2 where id=$1',[slot.id,choice]);
+        process.env.ADS_PUBLISHER_TEXT_DELIVERY_ENABLED = open;
+        const response = await fetch(deliveryOrigin+'/api/v1/delivery/ad/'+slot.slotTagId+'?domain=mobile.example.test',{headers:{'user-agent':agents[0],origin:'https://mobile.example.test'}});
+        expect(await response.json()).toMatchObject({data:{isHouseAd:true,adType:'image',headline:picture[0].headline}});
       }
       expect((await pool.query('select count(*)::int n from ads_opportunity_reservations')).rows[0].n).toBe(reservationsBefore);
       expect((await pool.query('select count(*)::int n from billing_transactions')).rows[0].n).toBe(ledgerBefore);
@@ -1234,7 +1245,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       slotType: 'network', format: 'banner', lifecycleStatus: 'testing', isActive: true,
     }).returning();
     await db.insert(schema.adsHouseCreatives).values({
-      title: 'House fixture', headline: 'House fixture', bodyText: 'Local test', adType: 'text', format: 'banner',
+      title: 'House fixture', headline: 'House fixture', bodyText: 'Local test', adType: 'image', imageUrl: 'https://media.example.test/house.png', format: 'banner',
     });
     const tokens = { assertConfigured: () => undefined, hashIp: () => 'fixture-ip-hash', generateToken: () => 'fixture-token' };
     const delivery = new DeliveryService(db, tokens as any, new AuctionEngineService(), new FraudRulesService());
@@ -4056,7 +4067,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
         status: 'active',
         reviewStatus: 'approved',
         adFormat: 'banner',
-        adType: 'text',
+        adType: 'image',
       }).returning();
       const [site] = await db.insert(schema.adsPromoterWebsites).values({
         promoterId: promoter.id,
@@ -4078,7 +4089,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
         format: 'banner',
         lifecycleStatus: 'active',
         installationStatus: 'verified',
-        allowedAdTypes: '["text"]',
+        allowedAdTypes: '["image"]',
         isActive: true,
       }).returning();
 
