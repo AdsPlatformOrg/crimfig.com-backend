@@ -73,9 +73,10 @@ Before adding any new table or running `drizzle-kit generate`:
 
 ## 3. Internal Serial Numbers (PLAN-0226)
 
-`users`, `ads_campaigns`, `ads_promoter_websites`, `billing_transactions`, `billing_withdrawal_requests` and `support_tickets` have a `serial_no` column, so a database administrator can check them by eye.
+`users`, `ads_campaigns`, `ads_promoter_websites`, `billing_transactions`, `billing_withdrawal_requests`, `support_tickets` and `audit_logs` have a `serial_no` column, so a database administrator can check them by eye.
 
 - The UUID `id` is the primary key. Never use `serial_no` in code, links, foreign keys, exports or replies.
-- PostgreSQL fills it in. Gaps are normal, and the highest number is not a row count.
+- PostgreSQL fills it in. Gaps are normal, and the highest number is not a row count. A gap in `audit_logs` does not prove that a row was deleted.
+- `platform_role_audit` has no number, because its append-only trigger refuses changes to existing rows. Sort it by `created_at`.
 - It is left out of the Drizzle schema on purpose, so `select()` and `returning()` never read it. In raw SQL on these tables, name the columns instead of using `*`.
 - `drizzle-kit generate` does not look at the database, so it will not try to drop the column. Never run `drizzle-kit push` (`db:push`) on staging or production: it would drop this column and everything else that only the migrations know about.

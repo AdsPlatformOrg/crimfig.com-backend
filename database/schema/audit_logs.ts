@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, text, timestamp, jsonb } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, timestamp, jsonb, index } from 'drizzle-orm/pg-core';
 import { users } from './users';
 import { organizations } from './organizations';
 
@@ -31,7 +31,7 @@ export const auditLogs = pgTable('audit_logs', {
   errorCode: varchar('error_code', { length: 100 }),
 
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [index('audit_logs_created_at_idx').on(t.createdAt)]);
 
 export type AuditLog = typeof auditLogs.$inferSelect;
 export type NewAuditLog = typeof auditLogs.$inferInsert;

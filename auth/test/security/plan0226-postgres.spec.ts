@@ -19,7 +19,7 @@ import { SupportService } from '../../src/modules/support/support.service';
 const run = process.env.PLAN0226_PG_URL ? describe : describe.skip;
 const root = resolve(__dirname, '../../..');
 const migration = '0087_internal_serial_numbers';
-const tables = ['users', 'ads_campaigns', 'ads_promoter_websites', 'billing_transactions', 'billing_withdrawal_requests', 'support_tickets'];
+const tables = ['users', 'ads_campaigns', 'ads_promoter_websites', 'billing_transactions', 'billing_withdrawal_requests', 'support_tickets', 'audit_logs'];
 
 /** Real migrations on a temporary local database: made-up rows first, then the PLAN-0226 migration. */
 run('PLAN-0226 serial numbers on PostgreSQL', () => {
@@ -31,7 +31,7 @@ run('PLAN-0226 serial numbers on PostgreSQL', () => {
   const withoutNumber = (table: string) => rows(`SELECT id, to_jsonb(t) - 'serial_no' AS data FROM ${table} t ORDER BY id`);
   const person = async (target: any = db, createdAt?: Date) => (await target.insert(schema.users).values({ email: `${randomUUID()}@example.test`, status: 'ACTIVE', isEmailVerified: true, ...(createdAt && { createdAt }) }).returning())[0];
 
-  /** One row in each of the six tables, added through Drizzle exactly as the services do. */
+  /** One row in each of the seven tables, added through Drizzle exactly as the services do. */
   const add = async (createdAt?: Date, target: any = db) => {
     const at = createdAt ? { createdAt, updatedAt: createdAt } : {};
     const user = await person(target, createdAt);
@@ -44,7 +44,8 @@ run('PLAN-0226 serial numbers on PostgreSQL', () => {
     const [transaction] = await target.insert(schema.billingTransactions).values({ userId: user.id, type: 'wallet_fund', status: 'completed', amountUsdCents: 500, reference: randomUUID(), ...at }).returning();
     const [withdrawal] = await target.insert(schema.billingWithdrawalRequests).values({ userId: user.id, amountUsdCents: 500, amountNgnKobo: 500000, exchangeRateId: rate.id, bankAccountId: bank.id, transactionId: transaction.id, ...at }).returning();
     const [ticket] = await target.insert(schema.supportTickets).values({ ticketNumber: randomUUID().slice(0, 30), userId: user.id, category: 'technical', subject: 'Fixture', ...at }).returning();
-    return { user, promoter, campaign, website, transaction, withdrawal, ticket, bank, rate };
+    const [log] = await target.insert(schema.auditLogs).values({ userId: user.id, action: 'FIXTURE', metadata: { note: 'kept' }, ...(createdAt && { createdAt }) }).returning();
+    return { user, promoter, campaign, website, transaction, withdrawal, ticket, log, bank, rate };
   };
   const numbers = (table: string) => rows(`SELECT id, serial_no::int AS n FROM ${table} ORDER BY serial_no`);
 
@@ -114,14 +115,15 @@ run('PLAN-0226 serial numbers on PostgreSQL', () => {
     }
     expect(await rows("SELECT 1 FROM pg_constraint WHERE contype = 'f' AND pg_get_constraintdef(oid) LIKE '%serial_no%'")).toEqual([]);
     expect(await rows("SELECT 1 FROM pg_indexes WHERE tablename = 'users' AND indexname = 'users_created_at_idx'")).toHaveLength(1);
+    expect(await rows("SELECT 1 FROM pg_indexes WHERE tablename = 'audit_logs' AND indexname = 'audit_logs_created_at_idx'")).toHaveLength(1);
     for (const service of ['ads', 'billing', 'auth'] as const) await expect(requireServiceSchema(db, service)).resolves.toBeUndefined();
   });
 
   test('the same service code adds rows before and after, and new rows continue the count', async () => {
     const added = await add();
-    for (const row of [added.user, added.campaign, added.website, added.transaction, added.withdrawal, added.ticket]) expect(Object.keys(row)).not.toContain('serialNo');
+    for (const row of [added.user, added.campaign, added.website, added.transaction, added.withdrawal, added.ticket, added.log]) expect(Object.keys(row)).not.toContain('serialNo');
     const ids: Record<string, string> = { users: added.user.id, ads_campaigns: added.campaign.id, ads_promoter_websites: added.website.id,
-      billing_transactions: added.transaction.id, billing_withdrawal_requests: added.withdrawal.id, support_tickets: added.ticket.id };
+      billing_transactions: added.transaction.id, billing_withdrawal_requests: added.withdrawal.id, support_tickets: added.ticket.id, audit_logs: added.log.id };
     for (const table of tables) expect((await numbers(table)).at(-1)).toEqual({ id: ids[table], n: 6 });
     await expect(pool.query("INSERT INTO users(email, serial_no) VALUES('chosen@example.test', 1)")).rejects.toMatchObject({ code: '428C9' });
   });
@@ -153,6 +155,7 @@ run('PLAN-0226 serial numbers on PostgreSQL', () => {
       await writer.insert(schema.adsPromoterWebsites).values({ promoterId: promoter.id, domain: 'role.example.test', url: 'https://role.example.test', verificationToken: 'x', verificationMethod: 'dns_txt' });
       await writer.insert(schema.supportTickets).values({ ticketNumber: 'role', userId: user.id, category: 'technical', subject: 'Role' });
       await writer.insert(schema.billingWithdrawalRequests).values({ userId: user.id, amountUsdCents: 500, amountNgnKobo: 1, exchangeRateId: rate.id, bankAccountId: bank.id });
+      await writer.insert(schema.auditLogs).values({ userId: user.id, action: 'ROLE' });
       // PLAN-0200 gives transactions their own order from a sequence of its own, which its release must allow.
       await client.query("RESET ROLE; DO $$ BEGIN IF to_regclass('billing_ledger_order') IS NOT NULL THEN GRANT USAGE ON SEQUENCE billing_ledger_order TO p226_writer; END IF; END $$; SET ROLE p226_writer");
       await writer.insert(schema.billingTransactions).values({ userId: user.id, type: 'wallet_fund', status: 'completed', amountUsdCents: 1 });
@@ -164,6 +167,9 @@ run('PLAN-0226 serial numbers on PostgreSQL', () => {
 
   test('the protections on these tables still work', async () => {
     const { user, campaign } = await add();
+    // The access history is append-only, so it was left without a number.
+    expect(await rows("SELECT 1 FROM information_schema.columns WHERE table_name = 'platform_role_audit' AND column_name = 'serial_no'")).toEqual([]);
+    await expect(pool.query("UPDATE platform_role_audit SET reason = 'changed'")).rejects.toMatchObject({ code: '55000' });
     await pool.query("UPDATE users SET password_hash = 'changed' WHERE id = $1", [user.id]);
     expect(await rows('SELECT user_id FROM auth_security_changes')).toEqual([{ user_id: user.id }]);
     const name = () => rows('SELECT report_pseudonym FROM ads_campaigns WHERE id = $1', [campaign.id]);
@@ -191,7 +197,7 @@ run('PLAN-0226 serial numbers on PostgreSQL', () => {
       staffTickets: await support.list(user.id, {} as any, true), staffTicketDetail: await support.detail(user.id, ticket.id, true),
       review: await operations.reviewWebsitePolicy(website.id, 'rejected', 'Not enough content', user.id),
     };
-    for (const table of [schema.users, schema.adsCampaigns, schema.adsPromoterWebsites, schema.billingTransactions, schema.billingWithdrawalRequests, schema.supportTickets]) {
+    for (const table of [schema.users, schema.adsCampaigns, schema.adsPromoterWebsites, schema.billingTransactions, schema.billingWithdrawalRequests, schema.supportTickets, schema.auditLogs]) {
       replies[`whole row ${Object.keys(replies).length}`] = await db.select().from(table).limit(1);
     }
     expect(JSON.stringify(replies.campaigns)).toContain(campaign.id);

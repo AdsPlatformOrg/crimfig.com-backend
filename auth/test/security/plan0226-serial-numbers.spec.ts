@@ -4,7 +4,7 @@ import { getTableConfig, PgTable } from 'drizzle-orm/pg-core';
 import * as schema from '@crimfig/database/schema';
 
 const root = resolve(__dirname, '../../..');
-const tables = ['users', 'ads_campaigns', 'ads_promoter_websites', 'billing_transactions', 'billing_withdrawal_requests', 'support_tickets'];
+const tables = ['users', 'ads_campaigns', 'ads_promoter_websites', 'billing_transactions', 'billing_withdrawal_requests', 'support_tickets', 'audit_logs'];
 const files = (folder: string): string[] => readdirSync(join(root, folder), { withFileTypes: true }).flatMap(entry =>
   ['node_modules', 'dist', 'test', '.turbo'].includes(entry.name) ? [] : entry.isDirectory() ? files(join(folder, entry.name)) : [join(folder, entry.name)]);
 const code = ['api', 'auth', 'audit', 'shared', 'scripts', 'contracts', 'database/schema', 'database/src'].flatMap(files)
@@ -13,7 +13,7 @@ const code = ['api', 'auth', 'audit', 'shared', 'scripts', 'contracts', 'databas
 
 /** serial_no is for a database administrator only. Leaving it out of Drizzle means select() and returning() never read it. */
 describe('PLAN-0226 serial numbers stay inside the database', () => {
-  test('the six tables do not have the number in the Drizzle schema', () => {
+  test('the seven tables do not have the number in the Drizzle schema', () => {
     const found = Object.values(schema).flatMap(value => value instanceof PgTable ? [getTableConfig(value)] : []).filter(table => tables.includes(table.name));
     expect(found.map(table => table.name).sort()).toEqual([...tables].sort());
     for (const table of found) expect(table.columns.map(column => column.name)).not.toContain('serial_no');
