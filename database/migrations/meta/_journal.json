@@ -533,6 +533,13 @@
       "when": 1798680000000,
       "tag": "0084_campaign_conversion_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798813800000,
+      "tag": "0087_internal_serial_numbers",
+      "breakpoints": true
     }
   ]
 }
