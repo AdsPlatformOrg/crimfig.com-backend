@@ -165,6 +165,12 @@ describe("PLAN0064 masked diagnostics", () => {
       else process.env.ERROR_MONITOR_CAPTURE_ENABLED = previous;
     }
   });
+  it("never keeps what someone searched for", () => {
+    const query = { search: "Ada Obi", q: "ada-typed", status: "open", page: "2" };
+    const { request } = captureDiagnostics({ headers: {}, query }, { statusCode: 500 });
+    expect(request.query).toEqual({ search: "[REDACTED]", q: "[REDACTED]", status: "open", page: "2" });
+    expect(query.search).toBe("Ada Obi");
+  });
   it("keeps concurrent scoped buffers isolated and records dropped logs", () => {
     diagnosticScope(() => {
       for (let i = 0; i < 120; i++) appendDiagnosticLog({ message: "first" });

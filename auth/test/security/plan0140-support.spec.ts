@@ -61,7 +61,9 @@ describe('Support policy & service negative-first checks', () => {
     expect(reply.textContent).toContain('support@crimfig.com');
     expect(reply.textContent).not.toContain('/admin/support');
 
-    expect(staff.textContent).toContain('/admin/support?ticket=' + ticket.id);
+    expect(staff.textContent).toContain('/admin/support/' + ticket.id);
+    for (const customer of [ack, reply]) expect(customer.textContent).toContain('/support/' + ticket.id);
+    for (const mail of [ack, reply, staff]) expect(mail.textContent).not.toContain('?');
   });
 
   test('worker stays disabled in test mode and handles dispatch failure gracefully', async () => {
