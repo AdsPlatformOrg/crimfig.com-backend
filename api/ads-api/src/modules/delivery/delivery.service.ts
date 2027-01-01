@@ -3,6 +3,7 @@ import { resolveSlotCreativeTypes } from '../../../../billing-api/src/modules/ec
 import { cpcVisitorContinuity } from './cpc-visitor-continuity';
 import { matchesDeviceTarget } from './device-targeting';
 import { responsiveImageBounds } from './image-sizing';
+import { pageIsDark, textAdCard, textAdSize } from './text-ad-card';
 import { APPROVED_IMAGE_AD_PRESETS, selectGeneralSlotImage } from '../uploads/image-ad-presets';
 import { intersectCreativeSlotSizes } from '../uploads/creative-size-policy';
 import { adsPublicOrigin } from '@crimfig/shared';
@@ -11,7 +12,7 @@ import { assertEventReplay, assertInstanceBinding } from './interaction-binding'
 import { DeliveryDeadlineError, DELIVERY_RUNTIME, requireDeliveryTime, withinDeliveryBudget } from './delivery-budgets';
 import { EvidenceService } from './evidence.service';
 import { OpportunityClient, OpportunityConflictError, OpportunityHttpError } from '../billing/opportunity-client';
-import { adDigest, adTypeOpen, AUCTION_RULES, openAdTypes, paidAdsSwitchedOn, stableAdValue, type AdCreativeType } from '@crimfig/shared';
+import { adDigest, adSiteName, adTypeOpen, AUCTION_RULES, openAdTypes, paidAdsSwitchedOn, stableAdValue, type AdCreativeType } from '@crimfig/shared';
 import { currentApproval } from '../campaigns/campaign-workflow';
 import { paidDeliveryReadiness } from './paid-delivery-policy';
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
@@ -616,6 +617,8 @@ export class DeliveryService {
   }
 
   var imageBounds = ${responsiveImageBounds.toString()};
+  var textCard = ${textAdCard.toString()};
+  var darkPage = ${pageIsDark.toString()};
   var imageFormats = ${JSON.stringify(Object.fromEntries([...APPROVED_IMAGE_AD_PRESETS.map(p => [p.id, { width: p.width, height: p.height }]), ['banner', { width: 728, height: 250 }], ['card', { width: 336, height: 280 }], ['sidebar_sticky', { width: 300, height: 600 }]]))};
   function renderAdCard(container, ad, mode, slotApiBase, state) {
     var activeBase = slotApiBase || apiBase;
@@ -637,8 +640,11 @@ export class DeliveryService {
         state.assetCancel=function(){cleanup();reject(new Error('Creative disposed'));};
       }));
     }
-    var card = document.createElement('div');
-    if (ad.adType === 'image') {
+    var textAd = ad.adType === 'text' ? textCard(document, ad, darkPage(container, window)) : null;
+    var card = textAd ? textAd.card : document.createElement('div');
+    if (textAd) {
+      // Drawn above, with its own label, border and link.
+    } else if (ad.adType === 'image') {
       // Frameless, clean image serving without dark backgrounds, borders, or redundant text overlays
       var cardMaxWidth = (bounds.width || limits.width) + 'px';
       card.style.cssText = "background:transparent;border:0;padding:0;margin:0 auto;box-shadow:none;position:relative;overflow:hidden;box-sizing:border-box;display:block;max-width:" + cardMaxWidth + ";text-align:center;";
@@ -747,8 +753,7 @@ export class DeliveryService {
       }
     }
 
-    // Only render text overlays (headline, body, CTA button) for text-only ads
-    if (ad.adType !== 'image') {
+    if (ad.adType === 'video') {
       if (ad.headline) {
         var headline = document.createElement('h4');
         headline.style.cssText = 'margin:0 0 6px 0;font-size:16px;font-weight:700;color:#FFFFFF;line-height:1.3;';
@@ -974,6 +979,7 @@ export class DeliveryService {
     attachRatingOverlay(card, ad, activeBase);
     container.innerHTML = '';
     container.appendChild(card);
+    if (textAd) textAd.fit();
     function engagement(type){sendBeaconPost(activeBase+'/api/v1/delivery/interaction',withClaims(ad,{eventId:eventIdentity(),occurredAt:new Date().toISOString(),impToken:ad.impToken,type:type,source:'embed'}));}
     card.addEventListener('pointerenter',function(){engagement('hover');},{once:true});
     card.addEventListener('pointerdown',function(event){if(event.pointerType==='touch')engagement('touch');},{once:true});
@@ -1584,6 +1590,7 @@ export class DeliveryService {
       let activeHouseCreative = CRIMFIG_HOUSE_CREATIVE;
       let chosenHouseCreativeId: string | null = null;
       let chosenHouseCreativeVersion = 1;
+      let houseTextSize: ReturnType<typeof textAdSize> = textAdSize(null, params.format, params.containerWidth);
 
       {
         const dbHouseCreatives = await tx
@@ -1621,10 +1628,12 @@ export class DeliveryService {
               .where(eq(adstationSlots.id, params.slotId))
               .limit(1);
 
+            houseTextSize = textAdSize(slotRecord, params.format, params.containerWidth);
             if (params.format === 'general') {
               const allowed = resolveSlotCreativeTypes(slotRecord?.allowedAdTypes);
               preferred = candidateCreatives.find(candidate => {
                 if (!allowed.types.includes(candidate.adType as 'text' | 'image' | 'video')) return false;
+                if (candidate.adType === 'text') return houseTextSize !== null;
                 if (candidate.adType !== 'image') return true;
                 const preset = APPROVED_IMAGE_AD_PRESETS.find(item => item.id === candidate.targetPreset);
                 const width = candidate.renditionWidth ?? candidate.width;
@@ -1675,8 +1684,8 @@ export class DeliveryService {
               imageUrl: preferred.imageUrl || null,
               videoUrl: preferred.videoUrl || null,
               posterUrl: preferred.posterUrl || null,
-              width: preferred.renditionWidth || preferred.width || 300,
-              height: preferred.renditionHeight || preferred.height || 250,
+              width: (preferred.adType === 'text' && houseTextSize?.width) || preferred.renditionWidth || preferred.width || 300,
+              height: (preferred.adType === 'text' && houseTextSize?.height) || preferred.renditionHeight || preferred.height || 250,
               durationSeconds: null,
               destinationUrl: resolveSafeHouseDestinationUrl(preferred.destinationUrl),
             };
@@ -1825,6 +1834,7 @@ export class DeliveryService {
       headline: activeHouseCreative.headline,
       bodyText: activeHouseCreative.bodyText,
       ctaText: activeHouseCreative.ctaText,
+      ...(activeHouseCreative.adType === 'text' ? { siteName: adSiteName(activeHouseCreative.destinationUrl) } : {}),
       imageUrl: activeHouseCreative.imageUrl,
       videoUrl: activeHouseCreative.videoUrl,
       posterUrl: activeHouseCreative.posterUrl,
@@ -2348,8 +2358,15 @@ export class DeliveryService {
           return false;
         };
         if (!allowedTypes.has(candidate.adType || 'text')) return reject('CREATIVE_TYPE_NOT_ALLOWED');
-        if (requestedLayout !== 'general' && candidate.format !== requestedLayout && (canonicalSlot || candidate.adType !== 'video'))
+        if (requestedLayout !== 'general' && candidate.format !== requestedLayout && !(canonicalSlot && candidate.adType === 'text') && (canonicalSlot || candidate.adType !== 'video'))
           return reject('CREATIVE_FORMAT_MISMATCH');
+        if (candidate.adType === 'text') {
+          const size = textAdSize(canonicalSlot, requestedLayout, containerWidth);
+          if (!size) return reject('CREATIVE_SIZE_POLICY_MISMATCH');
+          candidate.renderPresetId = size.presetId;
+          candidate.width = size.width;
+          candidate.height = size.height;
+        }
         if (candidate.adType === 'image') {
           const measuredSlot = canonicalSlot?.format === 'general' && containerWidth !== undefined
             ? { ...canonicalSlot, width: Math.min(canonicalSlot.width ?? containerWidth, containerWidth) } : canonicalSlot;
@@ -2681,6 +2698,7 @@ export class DeliveryService {
         headline: winningCreative.headline,
         bodyText: winningCreative.bodyText,
         ctaText: winningCreative.ctaText,
+        ...(adType === 'text' ? { siteName: adSiteName((winningCreative as any).destinationUrl) } : {}),
         imageUrl: this.absoluteMediaUrl(winningCreative.imageUrl),
         videoUrl: this.absoluteMediaUrl((winningCreative as any).videoUrl),
         posterUrl: this.absoluteMediaUrl((winningCreative as any).posterUrl),

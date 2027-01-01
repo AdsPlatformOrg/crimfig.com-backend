@@ -173,6 +173,7 @@ describe("PLAN-0035 ad stacks and geography", () => {
       scheduleVersion: 1,
       imagePreparationEnabled: true,
       supportedAdTypes: ["image"],
+      textAds: null,
     });
     process.env.CREATIVE_VIDEO_AUTHORING_ENABLED = "true";
     const enabled = service.creationCapabilities();

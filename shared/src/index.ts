@@ -149,4 +149,5 @@ export { isStagingEnvironment, stagingOnlyLock } from './config/staging-only';
 
 // Which ad types are open (PLAN-0230)
 export { adTypeOpen, openAdTypes } from './config/ad-types';
+export { TEXT_AD_RULES, adSiteName, cleanAdText, countLetters } from './config/text-ads';
 export type { AdCreativeType } from './config/ad-types';
