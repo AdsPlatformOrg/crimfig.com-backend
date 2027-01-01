@@ -93,3 +93,4 @@ export * from './program_controls';
 export * from './mfa_recovery';
 export * from './security_emails';
 export * from './approval_computers';
+export * from './account_deletion';
