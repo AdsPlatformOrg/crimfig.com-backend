@@ -2,6 +2,7 @@ import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import * as schema from '@crimfig/database/schema';
 import { ProviderRefusedError } from '@crimfig/shared';
+import { fundingCallback } from '../../../api/billing-api/src/modules/wallet/funding-callback';
 import { WalletService } from '../../../api/billing-api/src/modules/wallet/wallet.service';
 import { WebhooksService } from '../../../api/billing-api/src/modules/webhooks/webhooks.service';
 import { PaystackService } from '../../../api/billing-api/src/modules/providers/paystack.service';
@@ -347,6 +348,7 @@ test('PLAN0219 a bank check keeps the Paystack page and stays open after a faile
   const store = cardStore(), paystack = cardProvider('failed', input => ({ reference: input.reference, paused: true, authorization_url: 'https://checkout.paystack.com/resume/fixture' }));
   const wallet = new WalletService(store.db, fx as any, paystack), first = await wallet.initializeFunding(cardInput);
   expect(first).toMatchObject({ status: 'pending', bankCheck: true, authorizationUrl: 'https://checkout.paystack.com/resume/fixture' });
+  expect(paystack.chargeAuthorization.mock.calls[0][0].callbackUrl).toBe(fundingCallback());
   expect(await wallet.verifyFunding(first.reference, owner)).toMatchObject({ status: 'pending' });
   expect(await wallet.recoverFundingRequest(owner, requestId)).toMatchObject({ bankCheck: true });
 });
@@ -373,6 +375,15 @@ test('PLAN0219 saving a card again updates it, and an older notice does not', as
     await new WalletService(store.db, fx as any, provider() as any).completeSuccessfulFunding(intent.id, { ...proof(), authorization: card });
     expect(store.state().cards).toHaveLength(1); expect(store.state().cards[0].expYear).toBe(expected);
   }
+});
+test('PLAN0219 a saved card charge tells Paystack to return to Billing after a bank check', async () => {
+  const mode = process.env.PAYSTACK_MODE, node = process.env.RAILWAY_ENVIRONMENT_NAME; process.env.PAYSTACK_MODE = 'test'; process.env.RAILWAY_ENVIRONMENT_NAME = 'staging';
+  try {
+    const service = new PaystackService(), callbackUrl = 'https://staging-billing.crimfig.com/';
+    const request = jest.spyOn((service as any).broker, 'request').mockResolvedValue(new Response(JSON.stringify({ status: true, data: {} }), { status: 200 }));
+    await service.chargeAuthorization({ email: 'a@example.test', amountKobo: 100, authorizationCode: code, reference: 'crimfig-fund-x', callbackUrl });
+    expect(request).toHaveBeenCalledTimes(1); expect(JSON.stringify(request.mock.calls[0])).toContain('callback_url'); expect(JSON.stringify(request.mock.calls[0])).toContain(callbackUrl);
+  } finally { jest.restoreAllMocks(); for (const [key, value] of [['PAYSTACK_MODE', mode], ['RAILWAY_ENVIRONMENT_NAME', node]] as const) if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 });
 test('PLAN0219 only a clear Paystack refusal counts as refused', async () => {
   const mode = process.env.PAYSTACK_MODE, node = process.env.RAILWAY_ENVIRONMENT_NAME; process.env.PAYSTACK_MODE = 'test'; process.env.RAILWAY_ENVIRONMENT_NAME = 'staging';
