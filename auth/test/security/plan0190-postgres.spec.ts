@@ -140,13 +140,25 @@ run('PLAN-0190 click protection on PostgreSQL', () => {
     await expect(show(s, c, '203.0.113.80')).resolves.toMatchObject({ serveId: expect.any(String) });
   }, 30000);
 
+  test('the click ID in a tracked campaign link is the one saved with the click; other campaigns get a clean link', async () => {
+    const s = await site(), tracked = await campaign(), plain = await campaign();
+    await pool.query('update ads_campaigns set conversion_tracking_enabled = true where id = $1', [tracked.id]);
+    const ads = [await show(s, tracked, '203.0.113.31'), await show(s, plain, '203.0.113.32')];
+    await wait(350);
+    const page = await click(ads[0]);
+    const saved = await one('select click_id from ads_clicks where campaign_id = $1', [tracked.id]);
+    expect(page).toBe(`https://advertiser.example.test/?cf_click=${saved.click_id}`);
+    expect(await click(ads[1])).toBe('https://advertiser.example.test/');
+    expect(await one('select count(*)::int n from ads_clicks where campaign_id = $1', [plain.id])).toEqual({ n: 1 });
+  });
+
   test('5 devices on one router: only 1 is paid, even at the same moment on different servers', async () => {
     const s = await site(), c = await campaign();
     const ads = [];
     for (let i = 0; i < 5; i++) ads.push(await show(s, c, '203.0.113.9'));
     await wait(350);
     const pages = await Promise.all(ads.map((ad) => click(ad)));
-    expect(pages.every((page) => page.startsWith('https://advertiser.example.test/?cf_click='))).toBe(true);
+    expect(pages.every((page) => page === 'https://advertiser.example.test/')).toBe(true);
     const rows = await clicksOn(s);
     expect(rows).toHaveLength(5);
     expect(rows.filter((row) => row.is_valid)).toHaveLength(1);
