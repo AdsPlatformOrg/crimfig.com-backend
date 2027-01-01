@@ -16,8 +16,9 @@ export class FundWalletDto {
   @IsBoolean()
   saveCard?: boolean;
 
+  /** The customer's own saved card. Without it, the payment goes through Paystack checkout. */
   @IsOptional()
-  @IsString()
+  @IsUUID()
   savedCardId?: string;
 
   @IsOptional()
@@ -46,7 +47,7 @@ export class WalletController {
   }
 
   @Post('fund')
-  @ApiOperation({ summary: 'Initialize wallet funding (USD -> NGN via Paystack)' })
+  @ApiOperation({ summary: 'Add money through Paystack checkout, or by charging a saved card of the owner once' })
   async fundWallet(@Req() req: any, @Body() dto: FundWalletDto) {
     const userId = req.user.sub;
     const userEmail = req.user.email;

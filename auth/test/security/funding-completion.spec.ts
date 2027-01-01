@@ -1,6 +1,7 @@
 import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import * as schema from '@crimfig/database/schema';
+import { ProviderRefusedError } from '@crimfig/shared';
 import { WalletService } from '../../../api/billing-api/src/modules/wallet/wallet.service';
 import { WebhooksService } from '../../../api/billing-api/src/modules/webhooks/webhooks.service';
 import { PaystackService } from '../../../api/billing-api/src/modules/providers/paystack.service';
@@ -25,7 +26,7 @@ function database(balance = 0) {
   let fail: string | undefined;
   const match = (row: any, predicate: any) => {
     const query = dialect.sqlToQuery(predicate); queries.push(query);
-    const fields: Record<string, string> = { id: 'id', campaign_id: 'campaignId', advertiser_id: 'advertiserId', user_id: 'userId', idempotency_key: 'idempotencyKey', reference: 'reference', provider: 'provider', type: 'type', signature: 'signature' };
+    const fields: Record<string, string> = { id: 'id', campaign_id: 'campaignId', advertiser_id: 'advertiserId', user_id: 'userId', idempotency_key: 'idempotencyKey', reference: 'reference', provider: 'provider', type: 'type', signature: 'signature', status: 'status' };
     const names = [...query.sql.matchAll(/"([a-z_]+)" = \$[0-9]+/g)].map(found => fields[found[1]]);
     return names.every((name, index) => row[name] === query.params[index]);
   };
@@ -178,7 +179,7 @@ test('ambiguous initialization stays pending; no saved-card fallback or automati
   paystack.initializeTransaction.mockRejectedValue(new Error('network timeout'));
   await expect(wallet.initializeFunding({ requestId, userId: owner, userEmail: 'owner@example.test', amountUsd: 5 })).rejects.toBeInstanceOf(ServiceUnavailableException);
   expect(store.state().intents.at(-1).status).toBe('pending'); expect(paystack.initializeTransaction).toHaveBeenCalledTimes(1);
-  await expect(wallet.initializeFunding({ requestId, userId: owner, userEmail: 'owner@example.test', amountUsd: 5, savedCardId: 'saved' })).rejects.toBeInstanceOf(ServiceUnavailableException);
+  await expect(wallet.initializeFunding({ requestId, userId: owner, userEmail: 'owner@example.test', amountUsd: 5, savedCardId: '12345678-1234-4234-8234-1234567890aa' })).rejects.toBeInstanceOf(ConflictException);
   expect(paystack.chargeAuthorization).not.toHaveBeenCalled(); expect(store.state().wallets[0].balanceUsdCents).toBe(0);
 });
 test.each([NaN, Infinity, -1, 0.99, 1.001, 21474836.48])('invalid USD amount %s never initializes a payment', async amountUsd => {
@@ -267,4 +268,120 @@ test('PLAN0210 a payment already started can still be found and finished without
   expect((await wallet.initializeFunding(initializeInput)).reference).toBe(first.reference);
   expect((await wallet.recoverFundingRequest(owner, requestId)).checkoutReady).toBe(true);
   await wallet.completeSuccessfulFunding(intent.id, proof()); expect(store.state().wallets[0].balanceUsdCents).toBe(500);
+});
+
+const cardId = '12345678-1234-4234-8234-1234567890aa', code = 'AUTH_fixture_only';
+const savedCard = { id: cardId, userId: owner, provider: 'paystack', providerToken: code, signature: 'fixture-fingerprint', last4: '4081', expMonth: '12', expYear: '2099', cardBrand: 'visa', billingEmail: 'old@example.test' };
+const cardInput = { ...initializeInput, savedCardId: cardId };
+/** Stands in for Paystack: remembers each charge, and answers lookups with `status`. */
+function cardProvider(status: string, charge: (input: any) => any = input => ({ reference: input.reference, status })) {
+  const paystack: any = provider(); let sent: any;
+  paystack.chargeAuthorization.mockImplementation(async (input: any) => { sent = input; return charge(input); });
+  paystack.verifyTransaction.mockImplementation(async (reference: string) => ({ reference, status, currency: 'NGN', domain: 'test', amount: sent.amountKobo, metadata: sent.metadata, customer: { email: sent.email }, gateway_response: 'Declined' }));
+  return paystack;
+}
+function cardStore(patch: any = {}) { const store = database(); store.state().intents = []; store.state().cards = [{ ...savedCard, ...patch }]; return store; }
+const busyId = '12345678-1234-4234-8234-123456789077';
+
+test('PLAN0219 a saved card pays once for repeated and concurrent clicks, and its code is never kept or returned', async () => {
+  const store = cardStore(), paystack = cardProvider('success'), wallet = new WalletService(store.db, fx as any, paystack);
+  const results = await Promise.all([1, 2, 3].map(() => wallet.initializeFunding({ ...cardInput, saveCard: true, cardReturnTerms: '2026-12-31' })));
+  results.push(await wallet.initializeFunding(cardInput));
+  expect(paystack.chargeAuthorization).toHaveBeenCalledTimes(1); expect(paystack.initializeTransaction).not.toHaveBeenCalled();
+  expect(paystack.chargeAuthorization.mock.calls[0][0]).toMatchObject({ email: 'old@example.test', amountKobo: 50000, authorizationCode: code });
+  expect(results.at(-1)).toMatchObject({ status: 'completed', savedCard: true, checkoutReady: false, bankCheck: false });
+  expect(store.state().wallets[0]).toMatchObject({ balanceUsdCents: 500, version: 1 });
+  expect(JSON.parse(store.state().intents[0].metadata)).toMatchObject({ cardReturnTerms: '2026-12-31', saveCard: false });
+  expect(JSON.stringify([results, store.state().intents])).not.toContain(code);
+});
+test.each([['someone else', { userId: 'other' }, 'SAVED_CARD_UNAVAILABLE'], ['no email', { billingEmail: null }, 'SAVED_CARD_UNAVAILABLE'], ['another provider', { provider: 'stripe' }, 'SAVED_CARD_UNAVAILABLE'], ['expired', { expMonth: '11', expYear: '2026' }, 'SAVED_CARD_EXPIRED']])('PLAN0219 a card that is not usable (%s) saves and charges nothing', async (_name, patch, expected) => {
+  const store = cardStore(patch), paystack = cardProvider('success');
+  await expect(new WalletService(store.db, fx as any, paystack).initializeFunding(cardInput)).rejects.toMatchObject({ response: { code: expected, fundingOutcome: 'not_started' } });
+  expect(store.state().intents).toHaveLength(0); expect(paystack.chargeAuthorization).not.toHaveBeenCalled();
+});
+test('PLAN0219 a missing or malformed card ID gets the same answer as another person\'s card', async () => {
+  for (const savedCardId of [busyId, 'saved', '']) await expect(new WalletService(cardStore().db, fx as any, cardProvider('success')).initializeFunding({ ...cardInput, savedCardId })).rejects.toMatchObject({ response: { code: 'SAVED_CARD_UNAVAILABLE' } });
+});
+test('PLAN0219 the deposit limits and confirmed email still apply to saved cards', async () => {
+  const store = cardStore(), paystack = cardProvider('success'), wallet = new WalletService(store.db, fx as any, paystack);
+  await expect(wallet.initializeFunding({ ...cardInput, amountUsd: 1000.01 })).rejects.toMatchObject({ response: { code: 'FUNDING_LIMIT' } });
+  store.state().users[0].confirmed = false;
+  await expect(wallet.initializeFunding(cardInput)).rejects.toMatchObject({ response: { code: 'EMAIL_NOT_CONFIRMED' } });
+  expect(paystack.chargeAuthorization).not.toHaveBeenCalled(); expect(store.state().intents).toHaveLength(0);
+});
+test('PLAN0219 a saved card is not charged while the CrimFig rate is stopped', async () => {
+  const store = cardStore(), paystack = cardProvider('success');
+  await expect(new WalletService(store.db, fixedRates(null), paystack).initializeFunding(cardInput)).rejects.toMatchObject({ response: { code: 'FUNDING_QUOTE_UNAVAILABLE', fundingOutcome: 'not_started' } });
+  expect(store.state().intents).toHaveLength(0); expect(paystack.chargeAuthorization).not.toHaveBeenCalled();
+});
+test('PLAN0219 a declined card is failed, credits nothing, is not sent again, and another try can follow', async () => {
+  const store = cardStore(), paystack = cardProvider('failed'), wallet = new WalletService(store.db, fx as any, paystack);
+  const first = await wallet.initializeFunding(cardInput);
+  expect(first).toMatchObject({ status: 'failed', message: expect.stringContaining('did not accept') });
+  expect(await wallet.initializeFunding(cardInput)).toMatchObject({ status: 'failed' });
+  expect(await wallet.verifyFunding(first.reference, owner)).toMatchObject({ status: 'failed' });
+  expect(paystack.chargeAuthorization).toHaveBeenCalledTimes(1); expect(store.state().wallets[0].balanceUsdCents).toBe(0);
+  await wallet.initializeFunding({ ...cardInput, requestId: busyId }); expect(paystack.chargeAuthorization).toHaveBeenCalledTimes(2);
+});
+test('PLAN0219 an unclear answer stays pending, is only looked up, and blocks that card until it is known', async () => {
+  const store = cardStore(), paystack = cardProvider('success', () => { throw new Error('timeout'); }), wallet = new WalletService(store.db, fx as any, paystack);
+  const answer = paystack.verifyTransaction.getMockImplementation();
+  paystack.verifyTransaction.mockRejectedValue(new Error('timeout'));
+  const first = await wallet.initializeFunding(cardInput);
+  expect(first).toMatchObject({ status: 'pending', checkoutReady: false });
+  expect(await wallet.initializeFunding(cardInput)).toMatchObject({ status: 'pending' });
+  await expect(wallet.initializeFunding({ ...cardInput, requestId: busyId })).rejects.toMatchObject({ response: { code: 'SAVED_CARD_BUSY', fundingOutcome: 'not_started' } });
+  paystack.verifyTransaction.mockImplementation(answer);
+  expect((await wallet.verifyFunding(first.reference, owner)).status).toBe('completed'); await wallet.verifyFunding(first.reference, owner);
+  expect(paystack.chargeAuthorization).toHaveBeenCalledTimes(1); expect(store.state().wallets[0]).toMatchObject({ balanceUsdCents: 500, version: 1 });
+});
+test('PLAN0219 a clear refusal is failed even without a lookup, but a lookup that found the money wins', async () => {
+  for (const found of [false, true]) {
+    const store = cardStore(), paystack = cardProvider('success', () => { throw new ProviderRefusedError('no'); });
+    if (!found) paystack.verifyTransaction.mockRejectedValue(new Error('not found'));
+    expect(await new WalletService(store.db, fx as any, paystack).initializeFunding(cardInput)).toMatchObject({ status: found ? 'completed' : 'failed' });
+    expect(store.state().wallets[0].balanceUsdCents).toBe(found ? 500 : 0);
+  }
+});
+test('PLAN0219 a bank check keeps the Paystack page and stays open after a failed try there', async () => {
+  const store = cardStore(), paystack = cardProvider('failed', input => ({ reference: input.reference, paused: true, authorization_url: 'https://checkout.paystack.com/resume/fixture' }));
+  const wallet = new WalletService(store.db, fx as any, paystack), first = await wallet.initializeFunding(cardInput);
+  expect(first).toMatchObject({ status: 'pending', bankCheck: true, authorizationUrl: 'https://checkout.paystack.com/resume/fixture' });
+  expect(await wallet.verifyFunding(first.reference, owner)).toMatchObject({ status: 'pending' });
+  expect(await wallet.recoverFundingRequest(owner, requestId)).toMatchObject({ bankCheck: true });
+});
+test('PLAN0219 a bank check page outside Paystack is never offered', async () => {
+  const store = cardStore(), paystack = cardProvider('failed', input => ({ reference: input.reference, paused: true, authorization_url: 'https://checkout.paystack.com.example.test/x' }));
+  expect(await new WalletService(store.db, fx as any, paystack).initializeFunding(cardInput)).toMatchObject({ status: 'pending', checkoutReady: false });
+});
+test('PLAN0219 one request ID cannot move to another card or to checkout', async () => {
+  const store = cardStore(), paystack = cardProvider('success'), wallet = new WalletService(store.db, fx as any, paystack);
+  await wallet.initializeFunding(cardInput);
+  for (const savedCardId of [busyId, undefined]) await expect(wallet.initializeFunding({ ...cardInput, savedCardId })).rejects.toBeInstanceOf(ConflictException);
+  expect(paystack.chargeAuthorization).toHaveBeenCalledTimes(1);
+});
+test('PLAN0219 proof that the money arrived after a failed result still credits once', async () => {
+  const store = cardStore(), paystack = cardProvider('failed'), wallet = new WalletService(store.db, fx as any, paystack);
+  const first = await wallet.initializeFunding(cardInput), data = { ...await paystack.verifyTransaction(first.reference), status: 'success' };
+  await wallet.completeSuccessfulFunding(first.transactionId, data); await wallet.completeSuccessfulFunding(first.transactionId, data);
+  expect(store.state().wallets[0]).toMatchObject({ balanceUsdCents: 500, version: 1 }); expect(store.state().intents[0]).toMatchObject({ status: 'completed', failureReason: null });
+});
+test('PLAN0219 saving a card again updates it, and an older notice does not', async () => {
+  for (const [updatedAt, expected] of [[new Date(0), '2030'], [new Date(Date.now() + 60_000), '2020']] as const) {
+    const store = database(); store.state().cards = [{ ...savedCard, expYear: '2020', updatedAt }];
+    store.state().intents[0].metadata = JSON.stringify({ fundingVersion: 2, expectedEmail: 'owner@example.test', saveCard: true });
+    await new WalletService(store.db, fx as any, provider() as any).completeSuccessfulFunding(intent.id, { ...proof(), authorization: card });
+    expect(store.state().cards).toHaveLength(1); expect(store.state().cards[0].expYear).toBe(expected);
+  }
+});
+test('PLAN0219 only a clear Paystack refusal counts as refused', async () => {
+  const mode = process.env.PAYSTACK_MODE, node = process.env.RAILWAY_ENVIRONMENT_NAME; process.env.PAYSTACK_MODE = 'test'; process.env.RAILWAY_ENVIRONMENT_NAME = 'staging';
+  try {
+    const service = new PaystackService(), input = { email: 'a@example.test', amountKobo: 100, authorizationCode: code, reference: 'crimfig-fund-x' };
+    for (const [status, body, refused] of [[400, { status: false, message: 'Invalid authorization' }, true], [400, { status: false, message: 'Duplicate Transaction Reference' }, false], [500, { status: false }, false], [429, { status: false }, false]] as const) {
+      jest.spyOn((service as any).broker, 'request').mockResolvedValue(new Response(JSON.stringify(body), { status }));
+      const error = await service.chargeAuthorization(input).catch(e => e);
+      expect(error).toBeInstanceOf(Error); expect(error instanceof ProviderRefusedError).toBe(refused);
+    }
+  } finally { jest.restoreAllMocks(); for (const [key, value] of [['PAYSTACK_MODE', mode], ['RAILWAY_ENVIRONMENT_NAME', node]] as const) if (value === undefined) delete process.env[key]; else process.env[key] = value; }
 });
