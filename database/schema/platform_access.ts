@@ -10,6 +10,13 @@ import {
 } from "drizzle-orm/pg-core";
 import { users } from "./users";
 export type PlatformScope = "ads" | "auth" | "billing" | "auth_finance";
+/** PLAN-0224. What an admin picks on the access page. Each pick is saved as ordinary role rows, so every service keeps its own check. */
+export const ACCESS_CHOICES = {
+  platform_admin: { label: "Platform Admin", rows: [["super_admin", "ads"], ["super_admin", "billing"], ["platform_admin", "auth"]] },
+  manage_access: { label: "Manage admin access", rows: [["super_admin", "auth"]] },
+  approve_withdrawals: { label: "Approve withdrawals", rows: [["super_admin", "auth_finance"]] },
+} as const satisfies Record<string, { label: string; rows: readonly (readonly [string, PlatformScope])[] }>;
+export type AccessChoice = keyof typeof ACCESS_CHOICES;
 export const platformRoles = pgTable("platform_roles", {
   key: text("key").primaryKey(),
   label: text("label").notNull(),
@@ -42,6 +49,9 @@ export const platformRoleChangeRequests = pgTable(
       .notNull()
       .default(sql`now()+interval '3 days'`),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
+    /** PLAN-0224. Rows with the same group are one request: asked, approved and refused together. */
+    groupId: uuid("group_id"),
+    choices: text("choices").array(),
   },
 );
 export const platformUserRoleGrants = pgTable(

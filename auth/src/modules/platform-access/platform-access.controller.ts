@@ -12,6 +12,10 @@ import {
 } from "@nestjs/common";
 import { ApiTags } from "@nestjs/swagger";
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
   IsIn,
   IsISO8601,
   IsObject,
@@ -24,6 +28,7 @@ import {
 } from "class-validator";
 import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
 import { JwtAuthGuard } from "../../guards/jwt-auth.guard";
+import { ACCESS_CHOICES, type AccessChoice } from "@crimfig/database/schema";
 import { PlatformAccessService } from "./platform-access.service";
 import { ActionConfirmationService } from "./action-confirmation.service";
 import { ApprovalComputersService } from "./approval-computers.service";
@@ -40,6 +45,15 @@ class ProposalDto {
     "ads" | "auth" | "billing" | "auth_finance";
   @IsIn(["grant", "revoke"]) action!: "grant" | "revoke";
   @IsString() @MinLength(3) @MaxLength(500) reason!: string;
+  @IsOptional() @IsISO8601() grantExpiresAt?: string;
+  @IsString() @Length(6, 6) code!: string;
+}
+const CHOICES = Object.keys(ACCESS_CHOICES) as AccessChoice[];
+class AccessChangeDto {
+  @IsUUID() requestId!: string;
+  @IsUUID() targetUserId!: string;
+  @IsIn(["grant", "revoke"]) action!: "grant" | "revoke";
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(CHOICES.length) @ArrayUnique() @IsIn(CHOICES, { each: true }) choices!: AccessChoice[];
   @IsOptional() @IsISO8601() grantExpiresAt?: string;
   @IsString() @Length(6, 6) code!: string;
 }
@@ -179,6 +193,34 @@ export class PlatformAccessController {
     return {
       status: "success",
       data: await this.access.findAccounts(req.user.sub, search),
+    };
+  }
+  @Post("changes")
+  @Header("Cache-Control", "no-store")
+  @Throttle({
+    short: { limit: 3, ttl: 60000 },
+    medium: { limit: 6, ttl: 60000 },
+  })
+  async change(@Req() req: any, @Body() body: AccessChangeDto) {
+    return {
+      status: "success",
+      data: await this.access.change(req.user.sub, body),
+    };
+  }
+  @Post("changes/:id/decision")
+  @Header("Cache-Control", "no-store")
+  @Throttle({
+    short: { limit: 3, ttl: 60000 },
+    medium: { limit: 6, ttl: 60000 },
+  })
+  async decideChange(
+    @Req() req: any,
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body() body: DecisionDto,
+  ) {
+    return {
+      status: "success",
+      data: await this.access.decideChange(req.user.sub, id, body),
     };
   }
   @Post("proposals")

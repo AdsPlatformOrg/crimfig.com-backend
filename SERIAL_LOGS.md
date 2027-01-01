@@ -2,6 +2,17 @@
 
 Prior historical entries up to 2026-11-03 are archived in `backend/SERIAL_LOGS_ARCHIVE_20261103.md`.
 
+## 2027-01-01 - PLAN-0224 One-step Platform Admin (phase 1)
+
+- `POST /auth/platform-access/changes` and `/changes/:id/decision` give or remove Platform Admin, Manage admin access and Approve withdrawals as one request with one code each. All rows are saved, or none. The old `/proposals` routes still work.
+- Migration `0086_one_step_platform_admin` adds the role `platform_admin` (Accounts pages only) and `group_id` and `choices` on requests. It changes nobody's access.
+- Platform Admin writes `super_admin` in Ads and Billing and `platform_admin` in Accounts. `super_admin` in Accounts still means managing admin access, and an old backend gives `platform_admin` nothing.
+- Stricter: nobody approves access for themselves or from a second account of the same person; two people with a working authenticator and no end date must always be able to manage access; refusing a withdrawal needs Approve withdrawals.
+- Platform Admins of Ads or Billing alone can now set up an authenticator. Confirming computers is unchanged.
+- `scripts/complete-platform-admins.cjs` completes people with part of Platform Admin. It only counts unless `--apply` is given. Run it only after this backend is live. Run `--undo` before going back to an older backend.
+- Platform Admins (`super_admin` in Ads) can open Account contacts, still hidden, and the Report Access Audit. Showing a full contact still needs its own role and a reason, and is recorded.
+- PostgreSQL 17 tests: plan0224 (17 of 17), plan0156 (18 of 18), plan0188-withdrawals (60 of 60), plan0194 (24 of 24), plan0187 (16 of 16), plan0208 (13 of 13), plan0191 (8 of 8), support (7 of 7).
+
 ## 2026-12-31 - PLAN-0200 CrimFig rate and withdrawal protection (built, not released)
 
 - 2027-01-01: after 5 days without a new good rate, new payments and withdrawals wait until one arrives, or until one Platform Admin enters a rate and another approves it, each with an authenticator code. Money already paid is still credited. Migration 0083 moved after 0085 (date 1798786800000), adds `billing_rate_proposals` and widens the confirmation kinds.

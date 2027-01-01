@@ -7,8 +7,11 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import { randomUUID } from "crypto";
 import { sql } from "drizzle-orm";
 import {
+  ACCESS_CHOICES,
+  type AccessChoice,
   queueSecurityEmail,
   readPlatformRoles,
   type PlatformScope,
@@ -18,6 +21,8 @@ import { MfaService } from "../mfa/mfa.service";
 /** 3 days. Must match the expires_at default in migration 0082. */
 const PROPOSAL_VALIDITY_MINUTES = 3 * 24 * 60;
 const rows = (r: any): any[] => r.rows ?? r;
+/** The page asks for no reason. The history still needs text. */
+const NO_REASON = "No reason asked";
 const uuid = (v: unknown) =>
   typeof v === "string" &&
   /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v);
@@ -31,6 +36,21 @@ export interface RoleProposal {
   grantExpiresAt?: string;
   code: string;
 }
+export interface AccessChange {
+  requestId: string;
+  targetUserId: string;
+  action: "grant" | "revoke";
+  choices: AccessChoice[];
+  grantExpiresAt?: string;
+  code: string;
+}
+const CHOICES = Object.keys(ACCESS_CHOICES) as AccessChoice[];
+const ADVANCED = CHOICES.filter((choice) => choice !== "platform_admin");
+const rowsOf = (choices: readonly AccessChoice[]) =>
+  choices.flatMap((choice) => [...ACCESS_CHOICES[choice].rows] as [string, PlatformScope][]);
+/** No end date counts as later than any date. */
+const ends = (value: unknown) =>
+  value ? new Date(value as string).getTime() : Infinity;
 @Injectable()
 export class PlatformAccessService {
   constructor(
@@ -84,12 +104,12 @@ export class PlatformAccessService {
       );
       const requests = rows(
         await tx.execute(
-          sql`SELECT id,target_user_id,role_key,scope,action,reason,requested_by,approved_by,state,expires_at,created_at,decided_at FROM platform_role_change_requests ORDER BY created_at DESC,id LIMIT 100`,
+          sql`SELECT id,target_user_id,role_key,scope,action,reason,requested_by,approved_by,state,expires_at,created_at,decided_at,grant_expires_at,group_id,choices FROM platform_role_change_requests ORDER BY created_at DESC,id LIMIT 300`,
         ),
       );
       const audit = rows(
         await tx.execute(
-          sql`SELECT id,request_id,target_user_id,role_key,scope,action,actor_id,approver_id,reason,source,created_at FROM platform_role_audit ORDER BY created_at DESC,id LIMIT 100`,
+          sql`SELECT a.id,a.request_id,a.target_user_id,a.role_key,a.scope,a.action,a.actor_id,a.approver_id,a.reason,a.source,a.created_at,r.group_id,r.choices FROM platform_role_audit a LEFT JOIN platform_role_change_requests r ON r.id=a.request_id ORDER BY a.created_at DESC,a.id LIMIT 300`,
         ),
       );
       const roles = rows(
@@ -254,7 +274,7 @@ export class PlatformAccessService {
     const kind =
       proposal.action === "grant" ? "admin_access_given" : "admin_access_removed";
     const detail = {
-      scope: proposal.scope as string,
+      ...(proposal.access ? { access: proposal.access as string } : { scope: proposal.scope as string }),
       ...(proposal.action === "grant" && proposal.grant_expires_at
         ? { expiresAt: new Date(proposal.grant_expires_at).toISOString() }
         : {}),
@@ -270,20 +290,204 @@ export class PlatformAccessService {
         detail: { ...detail, audience },
       });
   }
+  /** Nobody may approve access for themselves, or approve their own request from a second account. */
+  private async requireOtherPerson(tx: any, actor: string, proposal: any, decision: string) {
+    const people = rows(
+      await tx.execute(
+        sql`SELECT user_id,person_id FROM auth_financial_identities WHERE user_id IN (${actor}::uuid,${proposal.requested_by}::uuid,${proposal.target_user_id}::uuid)`,
+      ),
+    );
+    const person = (user: string) =>
+      people.find((row) => row.user_id === user)?.person_id ?? `account:${user}`;
+    if (person(actor) === person(proposal.requested_by))
+      throw new ForbiddenException("A different person must review this request");
+    if (
+      decision === "approve" &&
+      proposal.action === "grant" &&
+      person(actor) === person(proposal.target_user_id)
+    )
+      throw new ForbiddenException("You cannot approve access for yourself");
+  }
+  /** Giving access takes two people, so two with a working authenticator and no end date must always remain. */
+  private async requireTwoAccessManagers(tx: any) {
+    const [{ count }] = rows(
+      await tx.execute(
+        sql`SELECT count(DISTINCT COALESCE(i.person_id,'account:'||u.id::text))::integer AS count FROM platform_user_role_grants g JOIN users u ON u.id=g.user_id LEFT JOIN auth_financial_identities i ON i.user_id=u.id
+          WHERE g.role_key='super_admin' AND g.scope='auth' AND g.state='active' AND g.valid_from<=clock_timestamp() AND g.expires_at IS NULL AND u.status='ACTIVE' AND u.mfa_enabled
+          AND EXISTS(SELECT 1 FROM mfa_devices d WHERE d.user_id=u.id AND d.type='TOTP' AND d.is_verified AND d.revoked_at IS NULL
+            AND d.confirmed_at<=clock_timestamp()-${FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs}::bigint*interval '1 millisecond')`,
+      ),
+    );
+    if (count < 2)
+      throw new ConflictException(
+        "Two people with a working authenticator must always be able to manage admin access. Give it to someone else first.",
+      );
+  }
+  /** The admin access this account has now. */
+  private async held(tx: any, userId: string) {
+    const list = rows(
+      await tx.execute(
+        sql`SELECT role_key,scope,expires_at FROM platform_user_role_grants WHERE user_id=${userId}::uuid AND role_key IN ('super_admin','platform_admin')
+          AND state='active' AND valid_from<=clock_timestamp() AND (expires_at IS NULL OR expires_at>clock_timestamp())`,
+      ),
+    );
+    const find = (role: string, scope: string) =>
+      list.find((row) => row.role_key === role && row.scope === scope);
+    const parts = [
+      find("super_admin", "ads"),
+      find("super_admin", "billing"),
+      find("super_admin", "auth") ?? find("platform_admin", "auth"),
+    ];
+    return {
+      find,
+      /** When Platform Admin ends. Null when a part is missing. */
+      platformEnds: parts.every(Boolean)
+        ? Math.min(...parts.map((row) => ends(row.expires_at)))
+        : null,
+    };
+  }
+  /** PLAN-0224. One request and one code for a whole choice, for example Platform Admin with Approve withdrawals. */
+  async change(actor: string, input: AccessChange) {
+    const choices = CHOICES.filter((choice) => input.choices?.includes?.(choice));
+    if (
+      !uuid(input.requestId) ||
+      !uuid(input.targetUserId) ||
+      !["grant", "revoke"].includes(input.action) ||
+      !Array.isArray(input.choices) ||
+      !choices.length ||
+      choices.length !== input.choices.length ||
+      (input.grantExpiresAt &&
+        (input.action !== "grant" ||
+          !Number.isFinite(Date.parse(input.grantExpiresAt))))
+    )
+      throw new BadRequestException("Choose an account and the access to change");
+    return this.transaction(async (tx) => {
+      await this.administrator(tx, actor, true);
+      const [old] = rows(
+        await tx.execute(
+          sql`SELECT * FROM platform_role_change_requests WHERE group_id=${input.requestId}::uuid LIMIT 1`,
+        ),
+      );
+      if (old) {
+        if (
+          old.requested_by !== actor ||
+          old.target_user_id !== input.targetUserId ||
+          old.action !== input.action ||
+          [...old.choices].sort().join() !== [...choices].sort().join() ||
+          ends(old.grant_expires_at) !== ends(input.grantExpiresAt)
+        )
+          throw new ConflictException("This request was already used for a different change");
+        return { id: input.requestId, state: old.state as string, choices };
+      }
+      const [target] = rows(
+        await tx.execute(
+          sql`SELECT status FROM users WHERE id=${input.targetUserId}::uuid FOR SHARE`,
+        ),
+      );
+      if (!target) throw new NotFoundException("Existing user required");
+      if (input.action === "grant" && target.status !== "ACTIVE")
+        throw new ConflictException("The account must be active first");
+      const now = new Date(
+        rows(await tx.execute(sql`SELECT clock_timestamp() AS now`))[0].now,
+      ).getTime();
+      const until = ends(input.grantExpiresAt);
+      if (until <= now) throw new BadRequestException("The end date must be in the future");
+      const held = await this.held(tx, input.targetUserId);
+      let change: [string, PlatformScope][];
+      if (input.action === "grant") {
+        if (!choices.includes("platform_admin")) {
+          if (held.platformEnds === null)
+            throw new ConflictException("Only a Platform Admin can have this. Give Platform Admin in the same request.");
+          if (until > held.platformEnds)
+            throw new BadRequestException("This cannot end later than their Platform Admin access");
+        }
+        change = rowsOf(choices).filter(([role, scope]) => {
+          const row = held.find(role, scope);
+          return !row || ends(row.expires_at) !== until;
+        });
+        // Platform Admin that now ends sooner takes the Advanced powers with it.
+        if (choices.includes("platform_admin"))
+          for (const [role, scope] of rowsOf(ADVANCED.filter((choice) => !choices.includes(choice)))) {
+            const row = held.find(role, scope);
+            if (row && ends(row.expires_at) > until) change.push([role, scope]);
+          }
+      } else {
+        // Their everyday Accounts pages would go too, because the older role holds both.
+        if (
+          !choices.includes("platform_admin") && choices.includes("manage_access") &&
+          held.platformEnds !== null && !held.find("platform_admin", "auth")
+        )
+          throw new ConflictException("Give them Platform Admin again first, so they keep their other Accounts pages");
+        change = rowsOf(choices.includes("platform_admin") ? CHOICES : choices).filter(
+          ([role, scope]) => held.find(role, scope),
+        );
+      }
+      if (!change.length)
+        throw new ConflictException(
+          input.action === "grant" ? "This person already has this access" : "This person does not have this access",
+        );
+      if (
+        !(await this.mfa.consumeFinancialTotp(
+          tx,
+          actor,
+          input.code,
+          now,
+          FINANCIAL_SECURITY_POLICY.adminAuthenticatorWaitMs,
+        ))
+      )
+        throw new ForbiddenException("A fresh eligible authenticator code is required");
+      for (const [role, scope] of change) {
+        const [grant] = rows(
+          await tx.execute(
+            sql`SELECT version FROM platform_user_role_grants WHERE user_id=${input.targetUserId}::uuid AND role_key=${role} AND scope=${scope} FOR UPDATE`,
+          ),
+        );
+        const id = randomUUID(), version = grant?.version ?? 0;
+        await tx.execute(
+          sql`INSERT INTO platform_role_change_requests(id,target_user_id,role_key,scope,action,reason,requested_by,expected_version,grant_expires_at,group_id,choices)
+            VALUES (${id}::uuid,${input.targetUserId}::uuid,${role},${scope},${input.action},${NO_REASON},${actor}::uuid,${version},${input.grantExpiresAt ?? null}::timestamptz,${input.requestId}::uuid,string_to_array(${choices.join(",")},','))`,
+        );
+        await tx.execute(
+          sql`INSERT INTO platform_role_audit(request_id,target_user_id,role_key,scope,action,actor_id,reason,after_state,source) VALUES (${id}::uuid,${input.targetUserId}::uuid,${role},${scope},'proposed',${actor}::uuid,${NO_REASON},${JSON.stringify({ action: input.action, version, group: input.requestId })}::jsonb,'admin_management')`,
+        );
+      }
+      return { id: input.requestId, state: "pending", choices };
+    });
+  }
+  /** Approves or refuses every row of one request, or none. */
+  async decideChange(
+    actor: string,
+    id: string,
+    input: { decision: "approve" | "reject"; code: string },
+  ) {
+    return this.review(actor, id, input, true);
+  }
   async decide(
     actor: string,
     id: string,
     input: { decision: "approve" | "reject"; code: string },
   ) {
+    return this.review(actor, id, input, false);
+  }
+  private async review(
+    actor: string,
+    id: string,
+    input: { decision: "approve" | "reject"; code: string },
+    grouped: boolean,
+  ) {
     if (!uuid(id) || !["approve", "reject"].includes(input.decision))
       throw new BadRequestException("Valid proposal and decision required");
     return this.transaction(async (tx) => {
       await this.administrator(tx, actor, true);
-      const proposal = rows(
+      const proposals = rows(
         await tx.execute(
-          sql`SELECT * FROM platform_role_change_requests WHERE id=${id}::uuid FOR UPDATE`,
+          grouped
+            ? sql`SELECT * FROM platform_role_change_requests WHERE group_id=${id}::uuid ORDER BY scope,role_key FOR UPDATE`
+            : sql`SELECT * FROM platform_role_change_requests WHERE id=${id}::uuid AND group_id IS NULL FOR UPDATE`,
         ),
-      )[0];
+      );
+      // Every row of a group has the same people, action, dates and state.
+      const proposal = proposals[0];
       if (!proposal) throw new NotFoundException("Proposal not found");
       if (proposal.requested_by === actor)
         throw new ForbiddenException(
@@ -296,8 +500,9 @@ export class PlatformAccessService {
             (input.decision === "approve" ? "approved" : "rejected")
         )
           throw new ConflictException("Proposal already decided");
-        return proposal;
+        return grouped ? { id, state: proposal.state as string, choices: proposal.choices } : proposal;
       }
+      await this.requireOtherPerson(tx, actor, proposal, input.decision);
       await this.administrator(tx, proposal.requested_by, true);
       const clock = rows(
           await tx.execute(sql`SELECT clock_timestamp() AS now`),
@@ -317,66 +522,104 @@ export class PlatformAccessService {
         throw new ForbiddenException(
           "A fresh eligible authenticator code is required",
         );
-      const prior = rows(
-        await tx.execute(
-          sql`SELECT * FROM platform_user_role_grants WHERE user_id=${proposal.target_user_id}::uuid AND role_key=${proposal.role_key} AND scope=${proposal.scope} FOR UPDATE`,
-        ),
-      )[0];
-      if ((prior?.version ?? 0) !== proposal.expected_version)
-        throw new ConflictException(
-          "Assignment changed; create a new proposal",
-        );
+      if (!grouped) return this.apply(tx, actor, proposal, input.decision, now);
+      for (const row of proposals) await this.apply(tx, actor, row, input.decision, now);
+      const choices = proposal.choices as AccessChoice[];
       if (input.decision === "approve") {
-        const target = rows(
-          await tx.execute(
-            sql`SELECT status FROM users WHERE id=${proposal.target_user_id}::uuid FOR SHARE`,
-          ),
-        )[0];
-        if (proposal.action === "grant" && target?.status !== "ACTIVE")
-          throw new ConflictException("Target account must be active");
+        // Something else may have changed while the request waited.
+        const held = await this.held(tx, proposal.target_user_id);
+        const limit = held.platformEnds ?? 0;
+        const advanced = rowsOf(ADVANCED).map(([role, scope]) => held.find(role, scope)).filter(Boolean);
         if (
-          proposal.grant_expires_at &&
-          new Date(proposal.grant_expires_at) <= now
+          (proposal.action === "grant" || choices.includes("platform_admin")) &&
+          (proposal.action === "grant" && held.platformEnds === null ||
+            advanced.some((row) => ends(row.expires_at) > limit))
         )
-          throw new ConflictException("Grant expiry has passed");
-        if (
-          proposal.action === "revoke" &&
-          proposal.role_key === "super_admin"
-        ) {
-          const other = rows(
-            await tx.execute(
-              sql`SELECT g.id FROM platform_user_role_grants g JOIN users u ON u.id=g.user_id WHERE g.role_key='super_admin' AND g.scope=${proposal.scope} AND g.user_id<>${proposal.target_user_id}::uuid AND g.state='active' AND u.status='ACTIVE' AND g.valid_from<=clock_timestamp() AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp()) LIMIT 1`,
-            ),
-          );
-          if (!other.length)
-            throw new ConflictException(
-              "Cannot revoke the last eligible Platform Admin in this scope",
-            );
-        }
-        // Access that never stopped keeps its start time, so extending it does not restart the 48-hour wait for withdrawals.
-        const renewal =
-          proposal.action === "grant" &&
-          prior?.state === "active" &&
-          (!prior.expires_at || new Date(prior.expires_at) > now);
-        await tx.execute(
-          sql`INSERT INTO platform_user_role_grants(user_id,role_key,scope,state,expires_at,change_request_id,source) VALUES (${proposal.target_user_id}::uuid,${proposal.role_key},${proposal.scope},${proposal.action === "grant" ? "active" : "revoked"},${proposal.action === "grant" ? proposal.grant_expires_at : null}::timestamptz,${id}::uuid,'admin_management') ON CONFLICT(user_id,role_key,scope) DO UPDATE SET state=EXCLUDED.state,valid_from=CASE WHEN ${renewal}::boolean THEN platform_user_role_grants.valid_from ELSE clock_timestamp() END,expires_at=EXCLUDED.expires_at,version=platform_user_role_grants.version+1,change_request_id=EXCLUDED.change_request_id,source=EXCLUDED.source,updated_at=clock_timestamp()`,
-        );
-        if (
-          proposal.role_key === "super_admin" &&
-          (proposal.action === "grant" || prior?.state === "active")
-        )
-          await this.announceAdministrator(tx, proposal);
+          throw new ConflictException("Assignment changed; create a new request");
+        const names = CHOICES.filter((choice) => choices.includes(choice)).map((choice) => ACCESS_CHOICES[choice].label);
+        await this.announceAdministrator(tx, { ...proposal, id, access: names.join(", ") });
       }
-      const result = rows(
+      return { id, state: input.decision === "approve" ? "approved" : "rejected", choices };
+    });
+  }
+  /** Decides one row inside the caller's transaction. */
+  private async apply(
+    tx: any,
+    actor: string,
+    proposal: any,
+    decision: "approve" | "reject",
+    now: Date,
+  ) {
+    const prior = rows(
+      await tx.execute(
+        sql`SELECT * FROM platform_user_role_grants WHERE user_id=${proposal.target_user_id}::uuid AND role_key=${proposal.role_key} AND scope=${proposal.scope} FOR UPDATE`,
+      ),
+    )[0];
+    if ((prior?.version ?? 0) !== proposal.expected_version)
+      throw new ConflictException(
+        "Assignment changed; create a new proposal",
+      );
+    if (decision === "approve") {
+      const target = rows(
         await tx.execute(
-          sql`UPDATE platform_role_change_requests SET state=${input.decision === "approve" ? "approved" : "rejected"},approved_by=${actor}::uuid,decided_at=clock_timestamp() WHERE id=${id}::uuid RETURNING *`,
+          sql`SELECT status FROM users WHERE id=${proposal.target_user_id}::uuid FOR SHARE`,
         ),
       )[0];
+      if (proposal.action === "grant" && target?.status !== "ACTIVE")
+        throw new ConflictException("Target account must be active");
+      if (
+        proposal.grant_expires_at &&
+        new Date(proposal.grant_expires_at) <= now
+      )
+        throw new ConflictException("Grant expiry has passed");
+      // Accounts is checked after the change: two people must remain there.
+      if (
+        proposal.action === "revoke" &&
+        proposal.role_key === "super_admin" &&
+        proposal.scope !== "auth"
+      ) {
+        const other = rows(
+          await tx.execute(
+            sql`SELECT g.id FROM platform_user_role_grants g JOIN users u ON u.id=g.user_id WHERE g.role_key='super_admin' AND g.scope=${proposal.scope} AND g.user_id<>${proposal.target_user_id}::uuid AND g.state='active' AND u.status='ACTIVE' AND g.valid_from<=clock_timestamp() AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp()) LIMIT 1`,
+          ),
+        );
+        if (!other.length)
+          throw new ConflictException(
+            "Cannot revoke the last eligible Platform Admin in this scope",
+          );
+      }
+      // Access that never stopped keeps its start time, so extending it does not restart the 48-hour wait for withdrawals.
+      const renewal =
+        proposal.action === "grant" &&
+        prior?.state === "active" &&
+        (!prior.expires_at || new Date(prior.expires_at) > now);
       await tx.execute(
-        sql`INSERT INTO platform_role_audit(request_id,target_user_id,role_key,scope,action,actor_id,approver_id,reason,before_state,after_state,source) VALUES (${id}::uuid,${proposal.target_user_id}::uuid,${proposal.role_key},${proposal.scope},${result.state},${proposal.requested_by}::uuid,${actor}::uuid,${proposal.reason},${JSON.stringify(prior ?? null)}::jsonb,${JSON.stringify({ action: proposal.action, decision: input.decision })}::jsonb,'admin_management')`,
+        sql`INSERT INTO platform_user_role_grants(user_id,role_key,scope,state,expires_at,change_request_id,source) VALUES (${proposal.target_user_id}::uuid,${proposal.role_key},${proposal.scope},${proposal.action === "grant" ? "active" : "revoked"},${proposal.action === "grant" ? proposal.grant_expires_at : null}::timestamptz,${proposal.id}::uuid,'admin_management') ON CONFLICT(user_id,role_key,scope) DO UPDATE SET state=EXCLUDED.state,valid_from=CASE WHEN ${renewal}::boolean THEN platform_user_role_grants.valid_from ELSE clock_timestamp() END,expires_at=EXCLUDED.expires_at,version=platform_user_role_grants.version+1,change_request_id=EXCLUDED.change_request_id,source=EXCLUDED.source,updated_at=clock_timestamp()`,
       );
-      return result;
-    });
+      if (
+        proposal.role_key === "super_admin" &&
+        proposal.scope === "auth" &&
+        prior?.state === "active" &&
+        !prior.expires_at &&
+        (proposal.action === "revoke" || proposal.grant_expires_at)
+      )
+        await this.requireTwoAccessManagers(tx);
+      if (
+        !proposal.group_id &&
+        proposal.role_key === "super_admin" &&
+        (proposal.action === "grant" || prior?.state === "active")
+      )
+        await this.announceAdministrator(tx, proposal);
+    }
+    const result = rows(
+      await tx.execute(
+        sql`UPDATE platform_role_change_requests SET state=${decision === "approve" ? "approved" : "rejected"},approved_by=${actor}::uuid,decided_at=clock_timestamp() WHERE id=${proposal.id}::uuid RETURNING *`,
+      ),
+    )[0];
+    await tx.execute(
+      sql`INSERT INTO platform_role_audit(request_id,target_user_id,role_key,scope,action,actor_id,approver_id,reason,before_state,after_state,source) VALUES (${proposal.id}::uuid,${proposal.target_user_id}::uuid,${proposal.role_key},${proposal.scope},${result.state},${proposal.requested_by}::uuid,${actor}::uuid,${proposal.reason},${JSON.stringify(prior ?? null)}::jsonb,${JSON.stringify({ action: proposal.action, decision: decision })}::jsonb,'admin_management')`,
+    );
+    return result;
   }
   /** Open requests from people who lost their authenticator. Listing needs the same role as deciding. */
   async mfaResets(actor: string) {
