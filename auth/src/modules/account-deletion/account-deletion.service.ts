@@ -3,10 +3,13 @@ import { JwtService } from '@nestjs/jwt';
 import { sql } from 'drizzle-orm';
 import { queueSecurityEmail, readPlatformAccounts } from '@crimfig/database/schema';
 import { config } from '../../config/config';
+import { FINANCIAL_SECURITY_POLICY } from '@crimfig/shared';
 import { AuthStaffGrants } from '../../security/auth-staff-grants';
 import { MfaService } from '../mfa/mfa.service';
 import { SUPPORT_ROLES } from '../support/support-policy';
+import { DELETED_EMAIL_DOMAIN } from './deletion-auth-steps';
 import { readBlockers, readPreview } from './deletion-checks';
+import { closeAccount } from './deletion-close';
 import { DELETION_POLICY as policy, FINISHED_STATES, OPEN_STATES, OWNER_LINK_PURPOSE } from './deletion-policy';
 
 const rows = (r: any): any[] => r.rows ?? r;
@@ -152,7 +155,8 @@ export class AccountDeletionService {
     });
   }
   private staffView(row: any) {
-    const closed = row.account_status === 'DELETED';
+    // Shown until the last step, because the outside steps need the address.
+    const closed = row.state === 'done' || String(row.email).endsWith(DELETED_EMAIL_DOMAIN);
     return { id: row.id, userId: row.user_id, email: closed ? null : row.email, name: closed ? null : row.name, state: row.state, source: row.source, ticketId: row.ticket_id, ownership: row.ownership,
       ownerConfirmedAt: iso(row.owner_confirmed_at), smallBalanceAgreed: row.small_balance_agreed, receivedAt: iso(row.received_at), dueAt: iso(row.due_at), finishedAt: iso(row.finished_at), reason: row.reason,
       firstAdmin: row.first_admin, firstDecidedAt: iso(row.first_decided_at), secondAdmin: row.second_admin, secondDecidedAt: iso(row.second_decided_at), refusedBy: row.refused_by };
@@ -164,9 +168,10 @@ export class AccountDeletionService {
         FROM account_deletion_cases c JOIN users u ON u.id=c.user_id LEFT JOIN individual_profiles p ON p.user_id=u.id LEFT JOIN users f ON f.id=c.first_admin LEFT JOIN users s ON s.id=c.second_admin WHERE c.id=${id}::uuid`));
       if (!row) throw new NotFoundException('Request not found');
       const reviewing = ['waiting_for_owner', 'to_review', 'approved_once'].includes(row.state);
+      const recordKept = Boolean(rows(await tx.execute(sql`SELECT 1 FROM closed_account_records WHERE case_id=${id}::uuid`)).length);
       const steps = rows(await tx.execute(sql`SELECT step,service,state,attempts,last_error_code,done_at FROM account_deletion_steps WHERE case_id=${id}::uuid ORDER BY service,step`));
       return { ...this.staffView(row), admin, deletionOn: config.ACCOUNT_DELETION_ENABLED, accountCreatedAt: iso(row.joined_at), firstAdminEmail: row.first_admin_email, secondAdminEmail: row.second_admin_email,
-        ownAccount: row.user_id === actor, youApproved: row.first_admin === actor,
+        recordKept, ownAccount: row.user_id === actor, youApproved: row.first_admin === actor,
         blockers: reviewing ? await readBlockers(tx, row.user_id, row.small_balance_agreed) : [], preview: admin && reviewing ? await readPreview(tx, row.user_id) : null,
         steps: steps.map(step => ({ step: step.step, service: step.service, state: step.state, attempts: step.attempts, lastErrorCode: step.last_error_code, doneAt: iso(step.done_at) })) };
     });
@@ -208,15 +213,58 @@ export class AccountDeletionService {
     this.logger.log(`ACCOUNT_DELETION_${state.toUpperCase()} ${id} by ${actor}`);
     return { id, state };
   }
-  /** The second admin. Refused until deletion is switched on (PLAN-0173, phase 2). */
-  async confirm(actor: string, id: string, _code: string): Promise<{ id: string; state: string }> {
-    await this.transaction(async tx => {
+  private async readyToClose(tx: any, actor: string, id: string) {
+    await this.admin(tx, actor);
+    const row = await this.caseForDecision(tx, id);
+    await this.differentPeople(tx, actor, [row.user_id, ...(row.first_admin ? [row.first_admin] : [])]);
+    if (row.state !== 'approved_once') throw new ConflictException('This request is not waiting for a second approval.');
+    return row;
+  }
+  /** The second admin. Everything is checked again and the account closes in one change. This cannot be undone. */
+  async confirm(actor: string, id: string, code: string): Promise<{ id: string; state: string }> {
+    await this.transaction(tx => this.readyToClose(tx, actor, id));
+    if (!config.ACCOUNT_DELETION_ENABLED) throw new ServiceUnavailableException({ statusCode: 503, code: 'DELETION_OFF', message: 'Deleting accounts is switched off. Nothing was deleted.' });
+    const closed = await this.mfa.confirmAdminAction(actor, code, FINANCIAL_SECURITY_POLICY.recoveryCooldownMs, async tx => {
+      const row = await this.readyToClose(tx, actor, id);
+      // Held until the end, so no payment can arrive between the check and the closing.
+      await tx.execute(sql`SELECT 1 FROM users WHERE id=${row.user_id}::uuid FOR UPDATE`);
+      await tx.execute(sql`SELECT 1 FROM billing_wallets WHERE user_id=${row.user_id}::uuid FOR UPDATE`);
+      await this.requireClear(tx, row);
+      await tx.execute(sql`UPDATE account_deletion_cases SET state='deleting',second_admin=${actor}::uuid,second_decided_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=${id}::uuid`);
+      await closeAccount(tx, row);
+      return { id, state: 'deleting' };
+    });
+    this.logger.log(`ACCOUNT_DELETION_CLOSED ${id} by ${actor}`);
+    return closed;
+  }
+  /** Ticks a step done outside CrimFig, or tries one of ours again now. */
+  async step(actor: string, id: string, step: string): Promise<{ step: string; state: string }> {
+    return this.transaction(async tx => {
       await this.admin(tx, actor);
       const row = await this.caseForDecision(tx, id);
-      await this.differentPeople(tx, actor, [row.user_id, ...(row.first_admin ? [row.first_admin] : [])]);
-      if (row.state !== 'approved_once') throw new ConflictException('This request is not waiting for a second approval.');
+      const [found] = rows(await tx.execute(sql`SELECT service,state FROM account_deletion_steps WHERE case_id=${id}::uuid AND step=${step} FOR UPDATE`));
+      if (!found) throw new NotFoundException('Step not found');
+      if (found.state === 'done') return { step, state: 'done' };
+      if (row.state !== 'deleting') throw new ConflictException('This account is not being deleted.');
+      if (found.service === 'outside') {
+        await tx.execute(sql`UPDATE account_deletion_steps SET state='done',done_by=${actor}::uuid,done_at=clock_timestamp(),last_error_code=NULL WHERE case_id=${id}::uuid AND step=${step}`);
+        return { step, state: 'done' };
+      }
+      await tx.execute(sql`UPDATE account_deletion_steps SET next_attempt_at=clock_timestamp() WHERE case_id=${id}::uuid AND step=${step} AND lease_token IS NULL`);
+      return { step, state: 'waiting' };
     });
-    throw new ServiceUnavailableException({ statusCode: 503, code: 'DELETION_OFF', message: 'Deleting accounts is switched off. Nothing was deleted.' });
+  }
+  /** The locked name, email and country. Every viewing is saved with its reason, before anything is shown. */
+  async record(actor: string, id: string, reason: string) {
+    const why = reason.trim();
+    if (why.length < 3) throw new BadRequestException('Write why you need to see this record.');
+    return this.transaction(async tx => {
+      await this.admin(tx, actor);
+      const [found] = rows(await tx.execute(sql`SELECT * FROM closed_account_records WHERE case_id=${id}::uuid`));
+      if (!found) throw new NotFoundException('No record was kept for this account.');
+      await tx.execute(sql`INSERT INTO closed_account_record_views(user_id,viewed_by,reason) VALUES(${found.user_id}::uuid,${actor}::uuid,${why})`);
+      return { name: found.full_name, email: found.email, country: found.country, owedUsdCents: found.owed_usd_cents, closedAt: iso(found.closed_at), keepUntil: iso(found.keep_until) };
+    });
   }
 
   /** One email for each admin, 7 days before the deadline. */
