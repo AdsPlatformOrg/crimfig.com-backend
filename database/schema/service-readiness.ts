@@ -18,6 +18,7 @@ const tableNames: Record<ReleaseService, string[]> = {
     'program_feature_switches', 'program_feature_switch_audit', 'platform_operating_reserve',
     'platform_reserve_transfers', 'advertiser_bonus_credits', 'advertiser_bonus_ledger',
     'platform_admin_silent_alerts', 'bonus_promo_impressions', 'admin_action_confirmations', 'approval_computer_requests', 'approval_computer_job',
+    'reward_pots', 'reward_refill_state', 'reward_refill_items', 'reward_pot_movements', 'reward_refill_pauses', 'reward_claim_waits', 'rewards_settings_proposals',
   ],
   billing: [
     'users', 'platform_roles', 'platform_user_role_grants', 'billing_wallets', 'billing_transactions', 'billing_exchange_rates',
@@ -26,6 +27,7 @@ const tableNames: Record<ReleaseService, string[]> = {
     'ads_opportunity_reservations', 'ads_settlement_claims', 'ads_settlement_batches',
     'ads_settlement_carries', 'ads_promoter_settlement_items',
     'ads_click_quarantine_cohorts', 'ads_click_hold_events', 'admin_security_reads', 'billing_rate_checks', 'billing_withdrawal_holds', 'billing_card_returns', 'admin_action_confirmations', 'billing_rate_proposals', 'auth_financial_identities',
+    'reward_pots', 'reward_refill_state', 'reward_refill_items', 'reward_pot_movements', 'reward_claim_waits',
   ],
   auth: [
     'users', 'platform_roles', 'platform_user_role_grants', 'platform_role_change_requests', 'platform_role_audit', 'individual_profiles', 'organizations', 'organization_members',

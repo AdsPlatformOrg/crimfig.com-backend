@@ -62,6 +62,7 @@ run('PLAN0149 real PostgreSQL and HTTP recognition', () => {
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0071_admin_action_confirmations.sql'), 'utf8'));
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0056_cfig_conversion_reserve.sql'), 'utf8'));
     await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0057_plan0155_rewards_accounting_invariants.sql'), 'utf8'));
+    await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations/0089_reward_pots.sql'), 'utf8'));
     controls = new ConfirmedControls(db);
     service = new AdvertiserMilestonesService(db, controls);
     app = await NestFactory.create(LocalModule, { logger: false });
@@ -154,6 +155,9 @@ run('PLAN0149 real PostgreSQL and HTTP recognition', () => {
   it('prevents duplicate bonus claims under concurrency, enforces Program Switches, and moves funds atomically between reserves', async () => {
     const admin = await user();
     const fixture = await campaign(500);
+    // PLAN-0234: a $5 claim needs the $2.75 it can cost.
+    await pool.query(`INSERT INTO advertiser_promo_budget (total_allocated_cents, remaining_promo_budget_cents) SELECT 0, 0 WHERE NOT EXISTS (SELECT 1 FROM advertiser_promo_budget)`);
+    await pool.query('UPDATE advertiser_promo_budget SET total_allocated_cents = total_allocated_cents + 275, remaining_promo_budget_cents = remaining_promo_budget_cents + 275');
     // Negative: unaccepted terms rejected
     await expect(
       service.claimMilestoneBonus(fixture.owner, { milestoneId: 'A1_FIRST_CAMPAIGN', requestId: randomUUID(), acceptTerms: false }),
@@ -182,7 +186,7 @@ run('PLAN0149 real PostgreSQL and HTTP recognition', () => {
 
     const overview = await controls.getAdminOverview();
     expect(overview.reserves.platformOperatingReserve?.availableCents).toBe(800);
-    expect(overview.reserves.promotionalAdReserve?.remainingPromoBudgetCents).toBe(6200);
+    expect(overview.reserves.promotionalAdReserve?.remainingPromoBudgetCents).toBe(6475);
     expect(overview.reserves.rewardsFund?.availableUsdCents).toBe(10000);
 
     // Admin toggle OFF -> claim fails cleanly, then ON restores

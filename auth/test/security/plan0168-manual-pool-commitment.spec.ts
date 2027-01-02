@@ -1,7 +1,6 @@
 import 'reflect-metadata';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { PgDialect } from 'drizzle-orm/pg-core';
-import { ADS_ROLES_KEY } from '../../../api/ads-api/src/modules/security/ads-staff-grants';
 import { AdminRewardsControlsController } from '../../../api/ads-api/src/modules/advertiser-milestones/admin-rewards-controls.controller';
 import { ProgramControlsService } from '../../../api/ads-api/src/modules/advertiser-milestones/program-controls.service';
 
@@ -27,12 +26,8 @@ function makeDb(responder: (sqlText: string, params: any[]) => any[]) {
 }
 
 describe('PLAN-0168 Manual Owner Pool Commitments & $cfig Reserve — failure cases first', () => {
-  it('enforces super_admin-only @AdsRoles on POST /admin/rewards/controls/reserves/manual-commitment', () => {
-    const roles = Reflect.getMetadata(
-      ADS_ROLES_KEY,
-      AdminRewardsControlsController.prototype.recordManualCommitment,
-    );
-    expect(roles).toEqual(['super_admin']);
+  it('has no route for one administrator to add money (PLAN-0234)', () => {
+    expect(AdminRewardsControlsController.prototype).not.toHaveProperty('recordManualCommitment');
   });
 
   it('rejects invalid UUIDs, unsupported pool, non-positive cents, and short notes before opening a DB transaction', async () => {
