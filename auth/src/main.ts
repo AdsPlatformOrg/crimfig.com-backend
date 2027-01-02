@@ -24,6 +24,7 @@ const logger = new Logger('Bootstrap');
 async function bootstrap() {
   // Migrations are controlled release operations, never repeated on process startup.
   const app = await NestFactory.create(AppModule, {
+    rawBody: true, // Mailchimp signs the exact bytes it sends.
     logger: config.IS_PRODUCTION ? ['error', 'warn', 'log'] : ['error', 'warn', 'log', 'debug', 'verbose'],
   });
 

@@ -9,7 +9,7 @@ export const DELETION_TABLES = {
     admin_security_reads analytics_events growth_link_clicks growth_referral_codes growth_referrals growth_share_links notification_preferences user_notifications ads_advertiser_api_keys ads_campaign_category_changes ads_campaign_changes ads_campaign_mutations ads_campaign_submissions ads_campaigns ads_conversions
     ads_creative_stacks ads_creatives ads_embed_run_audits ads_media_asset_locations ads_media_assets ads_moderation_decisions ads_promoter_apps ads_promoter_websites ads_promoters
     ads_reels_consents ads_setup_checks ads_user_table_preferences ads_wordpress_installations adstation_direct_campaigns adstation_slots audit_logs auth_financial_totp_uses
-    auth_mfa_attempts auth_mfa_resets auth_security_changes auth_sign_in_email_codes billing_bank_accounts billing_provider_events billing_saved_cards billing_transactions
+    auth_mfa_attempts auth_mfa_resets auth_security_changes auth_sign_in_email_codes billing_bank_accounts billing_provider_events billing_saved_cards billing_transactions email_news_choices email_news_history
     error_monitor_occurrences individual_profiles mfa_devices oauth_clients organization_members organizations refresh_tokens security_email_outbox support_messages
     support_notification_outbox support_staff_message_reads support_ticket_audit support_tickets user_app_consents users`),
   /** Stays as it is: payment, reward and ad charge records, security history and the case itself. */
