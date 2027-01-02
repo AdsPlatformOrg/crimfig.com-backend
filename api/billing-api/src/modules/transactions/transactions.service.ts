@@ -1,9 +1,10 @@
-import { Injectable, Inject, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Inject, NotFoundException } from '@nestjs/common';
 import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
 import { billingTransactions } from '@crimfig/database/schema';
-import { and, eq, desc, sql } from 'drizzle-orm';
+import { and, eq, desc, inArray, sql } from 'drizzle-orm';
+import { checkExportDates, EXPORT_LIMIT, type TransactionFilters, transactionDirection, transactionLabel, transactionMetadata, transactionsCsv } from './transaction-history';
 
 @Injectable()
 export class TransactionsService {
@@ -15,17 +16,8 @@ export class TransactionsService {
   /**
    * Get user transaction ledger with pagination and filters
    */
-  async getUserTransactions(userId: string, filters?: { type?: string; status?: string; limit?: number; offset?: number }) {
-    const limit = Math.min(filters?.limit || 20, 100);
-    const offset = filters?.offset || 0;
-
-    const conditions = [eq(billingTransactions.userId, userId)];
-    if (filters?.type) {
-      conditions.push(eq(billingTransactions.type, filters.type as any));
-    }
-    if (filters?.status) {
-      conditions.push(eq(billingTransactions.status, filters.status as any));
-    }
+  async getUserTransactions(userId: string, filters: TransactionFilters, limit: number, offset: number) {
+    const where = this.owned(userId, filters);
 
     const rows = await this.db
       .select({
@@ -43,27 +35,27 @@ export class TransactionsService {
         createdAt: billingTransactions.createdAt,
       })
       .from(billingTransactions)
-      .where(and(...conditions))
-      .orderBy(desc(billingTransactions.createdAt))
+      .where(where)
+      // The ID keeps rows with the same time in one order, so a page never repeats or misses one.
+      .orderBy(desc(billingTransactions.createdAt), desc(billingTransactions.id))
       .limit(limit)
       .offset(offset);
 
     const [countResult] = await this.db
       .select({ count: sql<number>`count(*)` })
       .from(billingTransactions)
-      .where(and(...conditions));
+      .where(where);
 
     return {
       items: rows.map((r) => {
-        let meta: any = {};
-        try {
-          meta = r.metadata ? JSON.parse(r.metadata) : {};
-        } catch {}
+        const meta = transactionMetadata(r.metadata);
 
         return {
           ...r,
           description: meta.description || `${r.type.replace('_', ' ').toUpperCase()}`,
           parsedMetadata: meta,
+          label: transactionLabel(r.type, meta),
+          direction: transactionDirection(r, meta),
           amountUsd: r.amountUsdCents / 100,
           amountNgn: r.amountNgnKobo ? r.amountNgnKobo / 100 : null,
         };
@@ -72,6 +64,31 @@ export class TransactionsService {
       limit,
       offset,
     };
+  }
+
+  private owned(userId: string, { types, status, from, until }: TransactionFilters) {
+    return and(
+      eq(billingTransactions.userId, userId),
+      types.length ? inArray(billingTransactions.type, types) : undefined,
+      status ? eq(billingTransactions.status, status) : undefined,
+      from ? sql`${billingTransactions.createdAt} >= (${from}::date::timestamp AT TIME ZONE 'Africa/Lagos')` : undefined,
+      until ? sql`${billingTransactions.createdAt} < (${until}::date::timestamp AT TIME ZONE 'Africa/Lagos')` : undefined,
+    );
+  }
+
+  /** The same list as a CSV file. It refuses a list that is too long, and never sends part of one. */
+  async exportUserTransactions(userId: string, filters: TransactionFilters) {
+    checkExportDates(filters);
+    const rows = await this.db.select({
+      type: billingTransactions.type, status: billingTransactions.status, provider: billingTransactions.provider, reference: billingTransactions.reference,
+      amountUsdCents: billingTransactions.amountUsdCents, amountNgnKobo: billingTransactions.amountNgnKobo,
+      exchangeRateNumeric: billingTransactions.exchangeRateNumeric, metadata: billingTransactions.metadata, createdAt: billingTransactions.createdAt,
+    }).from(billingTransactions).where(this.owned(userId, filters))
+      .orderBy(desc(billingTransactions.createdAt), desc(billingTransactions.id)).limit(EXPORT_LIMIT + 1);
+    if (rows.length > EXPORT_LIMIT) {
+      throw new BadRequestException({ code: 'EXPORT_TOO_LONG', message: 'This list is too long for one file. Choose fewer days or one type.' });
+    }
+    return transactionsCsv(rows);
   }
 
   /**
