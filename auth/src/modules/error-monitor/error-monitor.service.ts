@@ -203,6 +203,9 @@ export class ErrorMonitorService implements ErrorMonitorSink {
     const runtimeConfig = resolveErrorMonitorConfig(env);
     if(!runtimeConfig.captureEnabled)return {recorded:false,reason:'CAPTURE_DISABLED'};
     const now = new Date();
+    // Queued errors can arrive late, so keep the time they happened. A missing or future time becomes now.
+    const occurredAt =
+      event.occurredAt instanceof Date && event.occurredAt.getTime() <= now.getTime() ? event.occurredAt : now;
     const monitorUrl = `${config.APP.AUTH_WEB_URL}/admin/error-monitor?requestId=${encodeURIComponent(event.requestId)}`;
 
     return this.db.transaction(async (tx) => {
@@ -222,7 +225,7 @@ export class ErrorMonitorService implements ErrorMonitorSink {
           status: 'active',
           captureEnabled: true,
           lastHeartbeatAt: now,
-          lastEventAt: now,
+          lastEventAt: occurredAt,
           updatedAt: now,
         })
         .onConflictDoUpdate({
@@ -230,7 +233,7 @@ export class ErrorMonitorService implements ErrorMonitorSink {
           set: {
             status: 'active',
             lastHeartbeatAt: now,
-            lastEventAt: now,
+            lastEventAt: sql`greatest(${errorMonitorSources.lastEventAt}, ${occurredAt.toISOString()}::timestamptz)`,
             updatedAt: now,
           },
         });
@@ -286,8 +289,8 @@ export class ErrorMonitorService implements ErrorMonitorSink {
             windowStartedAt,
             windowEndsAt,
             windowSuppressedCount: 0,
-            firstSeenAt: now,
-            lastSeenAt: now,
+            firstSeenAt: occurredAt,
+            lastSeenAt: occurredAt,
             lastRequestId: event.requestId,
             railwayLogUrl: event.railwayLogUrl,
             updatedAt: now,
@@ -478,9 +481,10 @@ export class ErrorMonitorService implements ErrorMonitorSink {
             windowEndsAt,
             windowSuppressedCount,
             notificationState,
-            lastSeenAt: now,
-            lastRequestId: event.requestId,
-            railwayLogUrl: event.railwayLogUrl,
+            ...(occurredAt < existingGroup.firstSeenAt ? { firstSeenAt: occurredAt } : {}),
+            ...(occurredAt >= existingGroup.lastSeenAt
+              ? { lastSeenAt: occurredAt, lastRequestId: event.requestId, railwayLogUrl: event.railwayLogUrl }
+              : {}),
             updatedAt: now,
           })
           .where(eq(errorMonitorGroups.id, existingGroup.id))
@@ -515,7 +519,7 @@ export class ErrorMonitorService implements ErrorMonitorSink {
           diagnosticsExpiresAt: event.diagnostics ? new Date(Date.now()+diagnosticPolicy(env).retentionDays*86400000) : null,
           sanitizedContext: event.sanitizedContext,
           railwayLogUrl: event.railwayLogUrl,
-          occurredAt: now,
+          occurredAt,
         });
       }
 
