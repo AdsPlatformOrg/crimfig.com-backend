@@ -3,6 +3,8 @@ export const SUPPORT_STAFF_MAIL = Object.freeze({ to: 'support@crimfig.com', bcc
 export const SUPPORT_ROLES = ['super_admin', 'platform_admin', 'support_agent'] as const;
 export const SUPPORT_STATUSES = ['open', 'in_progress', 'waiting_on_user', 'resolved', 'closed'] as const;
 export const SUPPORT_CATEGORIES = ['technical', 'billing', 'campaign_moderation', 'account', 'other'] as const;
+export const SUPPORT_APPS = ['ads', 'billing', 'auth'] as const;
+export const SUPPORT_ABOUT = /^(campaign|website|slot|transaction):[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const transitions: Record<string, readonly string[]> = {
  open: ['in_progress','waiting_on_user','resolved','closed'], in_progress: ['waiting_on_user','resolved','closed'],
  waiting_on_user: ['in_progress','resolved','closed'], resolved: ['in_progress','closed'], closed: ['in_progress'],
