@@ -154,9 +154,9 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
     const id = await ask(), good = await code(); await expect(computers.decide(ben, id, { decision: 'approve', code: good === '000000' ? '000001' : '000000', keyIdEnding: ending(laptop.id) })).rejects.toThrow('not accepted');
     const other = pair(), second = await ask(cat, other); await computers.decide(ben, second, { decision: 'approve', code: good, keyIdEnding: ending(other.id) });
     await expect(computers.decide(ben, id, { decision: 'approve', code: good, keyIdEnding: ending(laptop.id) })).rejects.toThrow('not accepted');
-    // TEMPORARY, 2027-01-02: confirming a computer needs a 12-hour-old authenticator. Put back to 48 hours with computerApprovalWaitMs.
-    await q("UPDATE mfa_devices SET confirmed_at=now()-interval '11 hours' WHERE user_id=$1", [ben]); await expect(approve(id)).rejects.toThrow('12 hours');
-    expect((await computers.list(ben)).authenticator).toBe('waiting');
+    // Approving a device needs an authenticator that is at least 5 minutes old.
+    await q("UPDATE mfa_devices SET confirmed_at=now()-interval '4 minutes' WHERE user_id=$1", [ben]); await expect(approve(id)).rejects.toThrow('5 minutes');
+    expect((await computers.list(ben)).authenticator).toBe('waiting'); expect((await computers.list(ada)).otherApprovers).toBe(1);
     await q('DELETE FROM mfa_devices WHERE user_id=$1', [ben]); await expect(approve(id)).rejects.toThrow('Set up an authenticator');
     expect(await state(id)).toBe('waiting'); await registrar.tick(); expect(await device(laptop.id)).toBeUndefined();
   });
@@ -296,10 +296,10 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
     await pools.provisioner.query(insert); expect((await device('device-x')).usable_from.getTime() - Date.now()).toBeGreaterThan(policy.recoveryCooldownMs - 60_000);
     await expect(pools.provisioner.query("UPDATE financial_authority.admin_devices SET usable_from=now()")).rejects.toThrow('permission denied');
   });
-  test('TEMPORARY: a 13-hour-old authenticator approves a computer, and nothing else gets the shorter wait', async () => {
+  test('a 6-minute-old authenticator approves a device, and nothing else gets the shorter wait', async () => {
     expect([policy.recoveryCooldownMs, policy.adminAuthenticatorWaitMs]).toEqual([48 * 3_600_000, 48 * 3_600_000]);
-    const id = await ask(); await q("UPDATE mfa_devices SET confirmed_at=now()-interval '13 hours' WHERE user_id=$1", [ben]);
-    expect((await computers.list(ben)).authenticator).toBe('ready');
+    const id = await ask(); await q("UPDATE mfa_devices SET confirmed_at=now()-interval '6 minutes' WHERE user_id=$1", [ben]);
+    expect((await computers.list(ben)).authenticator).toBe('ready'); expect((await computers.list(ada)).otherApprovers).toBe(2);
     await approve(id); await registrar.tick(); expect(await state(id)).toBe('registered');
     expect((await device(laptop.id)).usable_from.getTime() - Date.now()).toBeGreaterThan(policy.recoveryCooldownMs - 60_000);
     await expect(computers.remove(ben, id, await code())).rejects.toThrow('48 hours');

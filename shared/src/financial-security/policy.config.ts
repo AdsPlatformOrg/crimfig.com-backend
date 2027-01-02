@@ -20,8 +20,8 @@ export const FINANCIAL_SECURITY_POLICY = Object.freeze({
   recoveryCooldownMs: 48 * 60 * 60 * 1000,
   /** How long a new authenticator app waits before it can confirm admin access changes and money actions. Withdrawals use recoveryCooldownMs. */
   adminAuthenticatorWaitMs: 48 * 60 * 60 * 1000,
-  /** TEMPORARY, JED 2027-01-02: 12 hours instead of 48, only for approving another admin's computer. Put back to 48 hours the same day. */
-  computerApprovalWaitMs: 12 * 60 * 60 * 1000,
+  /** JED, 2027-01-02: a new authenticator app can approve another admin's device after 5 minutes. The device itself still waits recoveryCooldownMs. */
+  computerApprovalWaitMs: 5 * 60 * 1000,
   proofLifetimeMs: 5 * 60 * 1000,
   emailCodeLifetimeMs: 10 * 60 * 1000,
   /** An approval that has not been sent by then must be given again. */
