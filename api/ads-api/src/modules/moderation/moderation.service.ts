@@ -17,12 +17,14 @@ import {
   adsModerationClaimEvents,
   adsPlacements,
   queueSecurityEmail,
+  politicalAdReports,
 } from '@crimfig/database/schema';
-import { eq, desc, and, inArray, ne, sql } from 'drizzle-orm';
+import { eq, desc, and, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { CampaignWorkflow, controlRequired, fingerprint, uuidPattern, type ReviewControl } from '../campaigns/campaign-workflow';
 import { pendingModerationWork, queueMembership, queueClock, queueSubmission, matchesReviewSubmission, elapsedSeconds } from './moderation-reporting';
 import { reviewOptions, knownReviewReason, advertiserReason } from './review-policy';
 import { AdsStaffGrants } from '../security/ads-staff-grants';
+import { POLITICAL_NOT_OPEN, type PoliticalLabel } from '../political-ads/political-rules';
 
 export interface ReviewDecisionParams extends ReviewControl {
   decision: 'approved' | 'rejected';
@@ -397,6 +399,46 @@ export class ModerationService {
     });
   }
 
+  /** Running ads for staff to label. Reported ads come first, then the longest waiting. */
+  async politicalAds(show: 'unchecked' | 'political' | 'all' = 'unchecked', page = 1) {
+    if (!Number.isSafeInteger(page) || page < 1 || page > 4000) throw new BadRequestException('Invalid page.');
+    const pageSize = 25;
+    const { rows } = await this.db.execute<Record<string, any>>(sql`SELECT ad.id, ad.campaign_id, campaign.title, ad.ad_type, ad.headline, ad.body_text, ad.cta_text, ad.destination_url,
+        ad.image_url, ad.video_url, ad.political_answer, ad.political_label, report.reports, count(*) OVER ()::int AS total,
+        count(*) FILTER (WHERE ad.political_label IS NULL) OVER ()::int AS unchecked
+      FROM ads_creatives ad JOIN ads_campaigns campaign ON campaign.id = ad.campaign_id
+      CROSS JOIN LATERAL (SELECT count(*)::int AS reports FROM political_ad_reports WHERE creative_id = ad.id AND closed_at IS NULL) report
+      WHERE ad.review_status = 'approved' AND ad.status <> 'archived' AND campaign.status IN ('active', 'paused')
+        AND (${show} = 'all' OR report.reports > 0 OR (${show} = 'unchecked' AND ad.political_label IS NULL) OR (${show} = 'political' AND ad.political_label = 'political'))
+      ORDER BY (report.reports > 0) DESC, ad.created_at, ad.id LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`);
+    return { items: rows.map(row => ({ id: row.id as string, campaignId: row.campaign_id as string, campaignTitle: row.title as string, adType: row.ad_type as string,
+      headline: row.headline ?? null, bodyText: row.body_text ?? null, ctaText: row.cta_text ?? null, destinationUrl: String(row.destination_url ?? ''), imageUrl: row.image_url ?? null, videoUrl: row.video_url ?? null,
+      politicalAnswer: (row.political_answer ?? null) as boolean | null, politicalLabel: (row.political_label ?? null) as PoliticalLabel | null, reports: row.reports as number })),
+      total: (rows[0]?.total as number) ?? 0, page, pageSize };
+  }
+
+  /** Staff say whether one ad is political. It works for waiting and running ads, and answers any publisher's report. */
+  async labelAd(id: string, actorId: string, params: { label: PoliticalLabel; expected: PoliticalLabel | null; requestId: string }) {
+    const [found] = await this.db.select({ campaignId: adsCreatives.campaignId }).from(adsCreatives).where(eq(adsCreatives.id, id)).limit(1);
+    if (!found) throw new NotFoundException('Ad not found.');
+    return this.db.transaction(async tx => {
+      const c = await this.workflow.lock(tx, found.campaignId);
+      const roles = await this.staffGrants.rolesFor(actorId, tx);
+      if (!roles.some(role => ['ads_reviewer','ads_manager','ads_admin','super_admin'].includes(role))) throw new ForbiddenException('Your Ads staff role cannot label ads.');
+      if (c.advertiserId === actorId) throw new BadRequestException('Owners cannot review their own campaigns.');
+      const [ad] = await tx.select().from(adsCreatives).where(eq(adsCreatives.id, id)).for('update').limit(1);
+      if (!ad || ad.status === 'archived') throw new NotFoundException('Ad not found.');
+      if (ad.politicalLabel !== params.label) {
+        if (ad.politicalLabel !== params.expected) throw new ConflictException('Someone else labelled this ad. Load it again.');
+        const before = await this.workflow.snapshot(tx, c);
+        await tx.update(adsCreatives).set({ politicalLabel: params.label }).where(eq(adsCreatives.id, id));
+        await this.workflow.audit(tx, before, before, actorId, `label_${params.label}`, params.requestId, [`creative:${id}:politicalLabel`]);
+      }
+      await tx.update(politicalAdReports).set({ closedAt: new Date() }).where(and(eq(politicalAdReports.creativeId, id), isNull(politicalAdReports.closedAt)));
+      return { id, politicalLabel: params.label };
+    });
+  }
+
   async changeAudit(id: string, offset = 0) {
     const rows = await this.db
       .select({
@@ -542,6 +584,7 @@ export class ModerationService {
           .where(and(eq(adsCreatives.id, targetId), eq(adsCreatives.campaignId, campaignId), eq(adsCreatives.status, 'active')))
           .limit(1);
         if (!crt) throw new NotFoundException('Creative not found in this campaign.');
+        if (params.decision === 'approved' && crt.politicalLabel === 'political') throw new ConflictException(`${POLITICAL_NOT_OPEN} Leave this ad waiting.`);
 
         if (stage === 'primary') {
           if (crt.reviewStatus !== 'pending') throw new ConflictException('This creative is not pending Review 1.');

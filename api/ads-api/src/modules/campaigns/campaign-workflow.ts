@@ -50,7 +50,8 @@ export class CampaignWorkflow {
     const creatives = await tx.select().from(adsCreatives).where(eq(adsCreatives.campaignId, c.id)).orderBy(asc(adsCreatives.id));
     const targets = await tx.select().from(crimfigGeoTargets).where(sql`(${crimfigGeoTargets.ownerType} = 'campaign' AND ${crimfigGeoTargets.ownerId} = ${c.id}) OR (${crimfigGeoTargets.ownerType} = 'stack' AND ${crimfigGeoTargets.ownerId} IN (SELECT id FROM ads_creative_stacks WHERE campaign_id = ${c.id}))`).orderBy(asc(crimfigGeoTargets.id));
     // Omit clocks/approval bookkeeping so identical saves do not create content revisions.
-    const strip = (r: any) => Object.fromEntries(Object.entries(r).filter(([k]) => !['updatedAt','createdAt','reviewedAt','reviewStatus','rejectionReason','primaryReviewerId','managerReviewerId','primaryReviewedAt','managerReviewedAt'].includes(k)));
+    // An unanswered political question is left out, so campaigns saved before PLAN-0237 still match their own snapshots.
+    const strip = (r: any) => Object.fromEntries(Object.entries(r).filter(([k, v]) => !(k === 'politicalAnswer' && v === null) && !['politicalLabel','updatedAt','createdAt','reviewedAt','reviewStatus','rejectionReason','primaryReviewerId','managerReviewerId','primaryReviewedAt','managerReviewedAt'].includes(k)));
     return canonical({ campaign: strip(c), stacks: stacks.map(strip), creatives: creatives.map(strip),
       targets:targets.map(({id,createdAt,updatedAt,...content}:any)=>content).sort((a:any,b:any)=>`${a.ownerType}:${a.ownerId}:${a.placeId}`.localeCompare(`${b.ownerType}:${b.ownerId}:${b.placeId}`)) });
   }

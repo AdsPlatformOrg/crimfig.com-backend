@@ -89,7 +89,8 @@ export class SubmissionReviewService {
         const ad = snapshot.creatives?.find(item => item.id === id);
         if (!ad) throw new ConflictException('This submission changed. Reload the queue.');
         const replaced = ad.replacesCreativeId ? live.find(item => item.id === ad.replacesCreativeId) : undefined;
-        return { ...this.adContent(ad), replaces: replaced ? this.adContent(replaced) : null };
+        // The answer belongs to what was sent. Staff can change the label while the ad waits.
+        return { ...this.adContent({ ...ad, politicalLabel: live.find(item => item.id === id)?.politicalLabel }), replaces: replaced ? this.adContent(replaced) : null };
       });
       const targets = (snapshot.targets ?? []).filter(target => typeof target?.placeId === 'string');
       const places = targets.length ? await tx.select({ id: crimfigGeoPlaces.id, name: crimfigGeoPlaces.name }).from(crimfigGeoPlaces)
@@ -232,6 +233,7 @@ export class SubmissionReviewService {
 
   private adContent(ad: any) {
     return { id: ad.id as string, adStackId: (ad.adStackId ?? null) as string | null, adType: String(ad.adType ?? ''), headline: ad.headline ?? null, bodyText: ad.bodyText ?? null, ctaText: ad.ctaText ?? null,
-      destinationUrl: String(ad.destinationUrl ?? ''), imageUrl: ad.imageUrl ?? null, videoUrl: ad.videoUrl ?? null };
+      destinationUrl: String(ad.destinationUrl ?? ''), imageUrl: ad.imageUrl ?? null, videoUrl: ad.videoUrl ?? null,
+      politicalAnswer: (ad.politicalAnswer ?? null) as boolean | null, politicalLabel: (ad.politicalLabel ?? null) as 'political' | 'not_political' | null };
   }
 }

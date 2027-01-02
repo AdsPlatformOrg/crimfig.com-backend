@@ -24,6 +24,7 @@ import {
   ArrayMinSize,
   ArrayUnique,
   IsArray,
+  IsBoolean,
   IsString,
   IsIn,
   IsOptional,
@@ -85,6 +86,11 @@ export class CreateDirectDealDto {
   @Min(0)
   @Max(Number.MAX_SAFE_INTEGER)
   targetImpressions?: number;
+
+  /** Is this ad about an election, a party, a politician or a political cause? */
+  @IsOptional()
+  @IsBoolean()
+  politicalAnswer?: boolean;
 
   @IsOptional()
   @IsISO8601({ strict: true })

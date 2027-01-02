@@ -114,6 +114,7 @@ export const adsPromoterWebsites = pgTable(
     // Category overrides specific to this website (JSON string, fallback to promoter default)
     allowedCategories: text("allowed_categories"),
     trustScore: smallint("trust_score").notNull().default(70),
+    politicalAdsEnabled: boolean("political_ads_enabled").notNull().default(true),
     isSuspended: boolean("is_suspended").notNull().default(false),
     suspensionReason: text("suspension_reason"),
     verificationFailures: smallint("verification_failures")

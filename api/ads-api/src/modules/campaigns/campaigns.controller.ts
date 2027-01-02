@@ -172,6 +172,8 @@ export class CreateCampaignDto {
 }
 
 export class AddCreativeDto extends MutationDto {
+  /** Is this ad about an election, a party, a politician or a political cause? */
+  @IsOptional() @IsBoolean() politicalAnswer?:boolean;
   @IsOptional() @IsIn(['legacy','dynamic','single','selected']) sizePolicy?:'legacy'|'dynamic'|'single'|'selected';
   @IsOptional() @IsArray() @ArrayMaxSize(9) @IsString({each:true}) allowedPresetIds?:string[];
   @IsOptional()
@@ -225,6 +227,8 @@ export class AddCreativeDto extends MutationDto {
 }
 
 export class ReplaceCreativeDto extends MutationDto {
+  /** Is this ad about an election, a party, a politician or a political cause? */
+  @IsOptional() @IsBoolean() politicalAnswer?:boolean;
   @IsOptional() @IsIn(['legacy','dynamic','single','selected']) sizePolicy?:'legacy'|'dynamic'|'single'|'selected';
   @IsOptional() @IsArray() @ArrayMaxSize(9) @IsString({each:true}) allowedPresetIds?:string[];
   @IsOptional()

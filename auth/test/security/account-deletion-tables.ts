@@ -24,7 +24,8 @@ export const DELETION_TABLES = {
     bonus_promo_promoter_carries cfig_allocations cfig_ledger closed_account_record_views closed_account_records crimfig_geo_targets deferred_reward_entitlements monetization_account_tiers
     monetization_earning_events monetization_settlement_entries platform_admin_silent_alerts platform_role_audit platform_role_change_requests platform_user_role_grants report_access_alerts
     report_access_audit reward_performance_receipts reward_points_correction_observations reward_program_issues reward_recovery_cases rewards_badges rewards_points_balances
-    rewards_points_ledger rewards_redemptions reward_claim_waits reward_refill_items`),
+    rewards_points_ledger rewards_redemptions reward_claim_waits reward_refill_items
+    political_ad_reports political_ads_notices`),
   /** Holds nothing about an account owner. Staff accounts cannot be deleted while they have a role. */
   unrelated: list(`
     admin_action_confirmations ads_cron_job_runs ads_cron_job_state ads_deep_audit_runs ads_house_creatives ads_settlement_batches advertiser_promo_budget approval_computer_job apps

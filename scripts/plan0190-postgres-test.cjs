@@ -1,5 +1,5 @@
 /* global require, process, console, __dirname */
-// Temporary local PostgreSQL built from the real migrations. Add --plan0191 for the money action tests, --plan0198 for live ad replacements, --plan0201 for the website review tests, --plan0202 for whole campaign reviews and result emails, --plan0203 for review reasons and finished campaigns, --plan0207 for the admin ad slot page, --plan0208 for staff sign-in codes, --plan0233 for CrimFig news choices, --plan0210 for email confirmation, --plan0216 for slots that confirm themselves --plan0234 for reward pots or --plan0173 for account deletion requests. Never reads .env files or existing databases.
+// Temporary local PostgreSQL built from the real migrations. Add --plan0191 for the money action tests, --plan0198 for live ad replacements, --plan0201 for the website review tests, --plan0202 for whole campaign reviews and result emails, --plan0203 for review reasons and finished campaigns, --plan0207 for the admin ad slot page, --plan0208 for staff sign-in codes, --plan0233 for CrimFig news choices, --plan0210 for email confirmation, --plan0216 for slots that confirm themselves --plan0234 for reward pots, --plan0237 for political ads or --plan0173 for account deletion requests. Never reads .env files or existing databases.
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -7,7 +7,7 @@ const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const root = path.resolve(__dirname, '..');
 const bin = 'C:\\Program Files\\PostgreSQL\\17\\bin';
-const ports = { plan0190: '25453', plan0191: '25454', plan0198: '25455', plan0201: '25461', plan0202: '25462', plan0203: '25456', plan0207: '25467', plan0208: '25468', plan0210: '25470', plan0216: '25471', plan0173: '25483', plan0173steps: '25486', plan0233: '25488', plan0234: '25491' };
+const ports = { plan0190: '25453', plan0191: '25454', plan0198: '25455', plan0201: '25461', plan0202: '25462', plan0203: '25456', plan0207: '25467', plan0208: '25468', plan0210: '25470', plan0216: '25471', plan0173: '25483', plan0173steps: '25486', plan0233: '25488', plan0234: '25491', plan0237: '25494' };
 const plan = Object.keys(ports).find(name => process.argv.includes('--' + name)) || 'plan0190';
 const port = ports[plan];
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), `crimfig-${plan}-pg-`));

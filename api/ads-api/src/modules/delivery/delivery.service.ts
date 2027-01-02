@@ -19,6 +19,7 @@ import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
 import { AdstationService } from '../adstation/adstation.service';
 import { canShowDirectAds, resolveNetworkDeliveryMode, shouldTryNetwork } from '../adstation/network-delivery-mode';
 import { dealRunsInSlot } from '../adstation/deal-slots';
+import { networkAdAllowed, showsPoliticalAds, sponsorAdAllowed } from '../political-ads/political-rules';
 import { selectImageRendition } from '../uploads/prepared-image';
 import { resolvedSchedule, scheduleMatches } from '../campaigns/daily-schedule';
 import {
@@ -201,7 +202,8 @@ export class DeliveryService {
     slot: typeof adstationSlots.$inferSelect,
     promoter: typeof adsPromoters.$inferSelect,
     containerWidth: number | undefined,
-    clientIp?: string,
+    clientIp: string | undefined,
+    showPolitical: boolean,
   ) {
     if (!resolveSlotCreativeTypes(slot.allowedAdTypes).types.includes('image')) return null;
     const now = new Date();
@@ -217,6 +219,7 @@ export class DeliveryService {
         eq(adstationDirectCampaigns.promoterId, promoter.id),
         dealRunsInSlot(slot.id),
         eq(adstationDirectCampaigns.status, 'active'),
+        sponsorAdAllowed(showPolitical),
         lte(adstationDirectCampaigns.startsAt, now),
         or(isNull(adstationDirectCampaigns.endsAt), gt(adstationDirectCampaigns.endsAt, now)),
         sql`(${adstationDirectCampaigns.targetImpressions} = 0 OR ${adstationDirectCampaigns.deliveredImpressions} < ${adstationDirectCampaigns.targetImpressions})`,
@@ -1305,6 +1308,7 @@ export class DeliveryService {
             sql`${adsCampaigns.submissionIntentId} IS NULL`,
             sql`${adsCampaigns.remainingBudgetUsdCents} > 0`,
             sql`${adsCampaigns.bonusReservedCents} > ${adsCampaigns.bonusSpentCents}`,
+            networkAdAllowed(showsPoliticalAds(params.slot, params.website), params.promoter.id),
             eq(adsCreatives.status, 'active'),
             eq(adsCreatives.reviewStatus, 'approved'),
           ),
@@ -2019,7 +2023,7 @@ export class DeliveryService {
             !canonicalSlot.retiredAt && directReadiness!.liveEligible;
           // A failed sponsor lookup must not stop Network ads.
           const direct = !directAllowed ? null : await withinDeliveryBudget(
-            this.serveDirectAd(canonicalSlot, canonicalPromoter, containerWidth, clientIp),
+            this.serveDirectAd(canonicalSlot, canonicalPromoter, containerWidth, clientIp, showsPoliticalAds(canonicalSlot, canonicalWebsite)),
             Math.min(serverDeadline, Date.now() + DELIVERY_RUNTIME.candidateMs),
             'direct_candidate_fetch',
           ).catch((error: unknown) => {
@@ -2164,7 +2168,8 @@ export class DeliveryService {
             adsMediaAssets,
             eq(adsCreatives.mediaAssetId, adsMediaAssets.id),
           )
-          .where(eq(adsPlacements.placementToken, token))
+          // Share links have no choice for the publisher, so political ads never show there.
+          .where(and(eq(adsPlacements.placementToken, token), sql`${adsCreatives.politicalLabel} IS DISTINCT FROM 'political'`))
           .limit(1);
 
         placement = foundPlacement;
@@ -2297,6 +2302,9 @@ export class DeliveryService {
             eq(adsCreatives.status, 'active'),
             eq(adsCreatives.reviewStatus, 'approved'),
             sql`${adsCampaigns.remainingBudgetUsdCents} > 0`,
+            canonicalSlot && canonicalWebsite && canonicalPromoter
+              ? networkAdAllowed(showsPoliticalAds(canonicalSlot, canonicalWebsite), canonicalPromoter.id)
+              : sql`${adsCreatives.politicalLabel} IS DISTINCT FROM 'political'`,
           ),
         ).limit(2001), candidateDeadline, 'candidate_fetch');
       if (activeCandidates.length > 2000) throw new Error('CANDIDATE_CAPACITY_EXCEEDED');

@@ -189,6 +189,7 @@ export class PromotersService {
       domain: string;
       verificationMethod: 'dns_txt' | 'html_file_and_meta_tag';
       allowedCategories?: string[];
+      politicalAdsEnabled?: boolean;
     },
   ) {
     const normalized = normalizePromoterWebsiteInput(params.url, params.domain);
@@ -246,6 +247,7 @@ export class PromotersService {
         verificationStatus: 'pending',
         policyStatus: 'unverified',
         policyRevision: 1,
+        politicalAdsEnabled: params.politicalAdsEnabled ?? true,
         allowedCategories: params.allowedCategories
           ? JSON.stringify(params.allowedCategories)
           : null,

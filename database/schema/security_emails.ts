@@ -24,7 +24,7 @@ export type SecurityEmailKind = 'password_changed' | 'admin_password_changed' | 
   | 'reward_ready' | 'reward_change_needed' | 'reward_pots_low' | 'reward_refills_changed'
   | 'computer_waiting' | 'computer_refused' | 'computer_expired' | 'computer_failed'
   | 'approval_needed' | 'approval_reminder' | 'withdrawal_checks_stopped'
-  | 'review_requested' | 'campaign_approved' | 'campaign_rejected' | 'new_ads_reviewed' | 'website_approved' | 'website_rejected' | 'website_proof_lost'
+  | 'review_requested' | 'campaign_approved' | 'campaign_rejected' | 'new_ads_reviewed' | 'website_approved' | 'website_rejected' | 'website_proof_lost' | 'political_ads_notice'
   | 'deletion_received' | 'deletion_refused' | 'deletion_due' | 'deletion_done' | 'deletion_recorded'
   // Auth adds the link when it sends these, so no token is ever saved.
   | 'confirm_email' | 'deletion_confirm';

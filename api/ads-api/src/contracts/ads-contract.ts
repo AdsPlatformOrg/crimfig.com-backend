@@ -43,7 +43,7 @@ const creative = object({ id: str(), campaignId: str(), adStackId: nullable(str(
   headline: nullable(str()), bodyText: nullable(str()), ctaText: nullable(str()), destinationUrl: str(),
   adFormat: format, mediaFormat: nullable(enumeration('image', 'gif', 'video')), imageUrl: nullable(str()), videoUrl: nullable(str()),
   posterUrl: nullable(str()), mediaAssetId: nullable(str()),sizePolicy:enumeration('legacy','dynamic','single','selected'),allowedPresetIds:nullable(str()), reviewStatus: enumeration('pending', 'pending_manager_approval', 'approved', 'rejected'),
-  rejectionReason: nullable(str()), replacesCreativeId: nullable(str()), imageSpecs: nullable(imageSpecs), status: str() }, ['id', 'campaignId', 'destinationUrl']);
+  rejectionReason: nullable(str()), politicalAnswer: nullable(bool()), politicalLabel: nullable(enumeration('political', 'not_political')), replacesCreativeId: nullable(str()), imageSpecs: nullable(imageSpecs), status: str() }, ['id', 'campaignId', 'destinationUrl']);
 const stackSettings = optionalObject({ geoMode: enumeration('inherit', 'global', 'targeted'), locations: array(json()),
   targetDevices: array(str()), targetHours: array(num()), schedule: scheduleSchema });
 const stack = object({ id: str(), campaignId: str(), name: str(), position: num(), geoMode: str(),
@@ -72,7 +72,13 @@ const reviewResult = object({ campaign, decision, stage: str(), nextStage: str()
 const stackReviewResult = object({ campaign, targetId:str(),targetType:enumeration('stack'),stack, decision, stage: str(), nextStage: str() }, ['stack', 'decision']);
 const creativeReviewResult = object({ campaign,targetId:str(),targetType:enumeration('creative'),creative, decision, stage: str(), nextStage: str() }, ['creative', 'decision']);
 const reviewReason = object({ reasonCode: str(), advertiserNote: str() }, []);
-const reviewedAd = { id: str(), adStackId: nullable(str()), adType: str(), headline: nullable(str()), bodyText: nullable(str()), ctaText: nullable(str()), destinationUrl: str(), imageUrl: nullable(str()), videoUrl: nullable(str()) };
+const reviewedAd = { id: str(), adStackId: nullable(str()), adType: str(), headline: nullable(str()), bodyText: nullable(str()), ctaText: nullable(str()), destinationUrl: str(), imageUrl: nullable(str()), videoUrl: nullable(str()),
+  politicalAnswer: nullable(bool()), politicalLabel: nullable(enumeration('political', 'not_political')) };
+const politicalNotice = object({ startsOn: nullable(str()), open: bool() });
+const politicalOverview = object({
+  websites: array(object({ id: str(), domain: str(), value: enumeration('on', 'off'),
+    slots: array(object({ id: str(), name: str(), value: enumeration('on', 'off', 'website'), shows: bool() })) })),
+  sponsorAds: array(object({ id: str(), websiteId: str(), title: str(), clientName: str() })), notice: politicalNotice });
 const claimRecord=object({id:str(),campaignId:str(),targetType:enumeration('creative','stack','campaign'),targetId:str(),submissionId:str(),contentRevision:num(),stage:enumeration('reviewer','manager'),claimantId:str(),claimedAt:str(),expiresAt:str(),releasedAt:nullable(str())});
 const claimRead=object({enabled:bool(),serverTime:str(),policy:object({ttlSeconds:num(),maxLifetimeSeconds:num(),renewal:str()}),claim:nullable(claimRecord)});
 const claimWrite=object({...claimRead.properties,outcome:enumeration('acquired','renewed','released','taken_over','held_by_you','held_by_other')});
@@ -97,8 +103,17 @@ function responseModel(data: Schema, name: string, envelope = true): AnyConstruc
 }
 
 const paidAds = object({ ready: bool(), reasons: array(object({ code: str(), message: str() })), rulesVersion: str(), checkedAt: str() });
-const publisherSlot = object({ id: str(), websiteId: str(), slotTagId: str(), name: str(), slotType: enumeration('network','consideration','direct','hybrid') });
+const publisherSlot = object({ id: str(), websiteId: str(), slotTagId: str(), name: str(), slotType: enumeration('network','consideration','direct','hybrid'), politicalAdsEnabled: nullable(bool()) }, ['id', 'websiteId', 'slotTagId', 'name', 'slotType']);
 const responses: Record<string, Record<string, Schema>> = {
+  PoliticalAdsController: {
+    politicalOverview, changePolitical: politicalOverview, answerSponsorAd: object({ id: str(), political: bool() }),
+    recentPoliticalAds: array(object({ id: str(), headline: nullable(str()), imageUrl: nullable(str()), destinationUrl: str(), lastShownAt: str(), reported: bool() })),
+    reportPoliticalAd: object({ id: str(), reported: bool() }), closePoliticalNotice: object({ closed: bool() }),
+  },
+  StaffPoliticalNoticeController: {
+    politicalNoticeStatus: object({ waiting: { type: 'integer' }, told: { type: 'integer' }, emailsSent: { type: 'integer' }, startsOn: nullable(str()), earliest: str() }),
+    sendPoliticalNotice: object({ told: { type: 'integer' }, startsOn: str() }),
+  },
   PublisherInventoryController: {
     createSetupCheck: json(), getSetupCheck: json(), getSlots: array(publisherSlot),
     createSlot: publisherSlot, updateSlot: publisherSlot, managedCreateSlot:publisherSlot,managedUpdateSlot:publisherSlot,managedRetireSlot:publisherSlot,
@@ -181,6 +196,9 @@ const responses: Record<string, Record<string, Schema>> = {
       id: str(), headline: nullable(str()), bodyText: nullable(str()), ctaText: nullable(str()), destinationUrl: str(), imageUrl: nullable(str()), status: str(),
       lastWordingChange: nullable(object({ changedAt: str(), headline: nullable(str()), bodyText: nullable(str()), ctaText: nullable(str()) })) })) }),
     stopApprovedAd: object({ creative, decision }),
+    politicalAds: object({ items: array(object({ ...reviewedAd, campaignId: str(), campaignTitle: str(), reports: { type: 'integer' } }, ['id', 'campaignId', 'campaignTitle', 'adType', 'headline', 'bodyText', 'ctaText', 'destinationUrl', 'imageUrl', 'videoUrl', 'politicalAnswer', 'politicalLabel', 'reports'])),
+      total: { type: 'integer' }, page: { type: 'integer' }, pageSize: { type: 'integer' } }),
+    labelPoliticalAd: object({ id: str(), politicalLabel: enumeration('political', 'not_political') }),
     reviewCreative: object({ creative, decision }),
     primaryReviewCreative: creativeReviewResult,
     managerApprovalCreative: creativeReviewResult,
@@ -276,6 +294,7 @@ export function documentAdsController(controller: AnyConstructor) {
     if (['getQueue','getClaim'].includes(name)) apply(ApiQuery({ name: 'stage', required: false, enum: ['reviewer', 'manager'] }));
     if (name === 'operationsSummary') apply(ApiQuery({name:'targetType',required:false,enum:['all','creative','stack','campaign']}));
     if (['getQueue','itemDetail','listSubmissions'].includes(name)) apply(ApiQuery({ name:'page',required:false,type:Number }));
+    if (name === 'politicalAds') { apply(ApiQuery({ name: 'show', required: false, enum: ['unchecked', 'political', 'all'] })); apply(ApiQuery({ name: 'page', required: false, type: Number })); }
     if (name === 'changeAudit') apply(ApiQuery({ name: 'offset', required: false, type: Number }));
     if (name === 'uploadDirect' || name === 'uploadPrepared') {
       const prepared = name === 'uploadPrepared';

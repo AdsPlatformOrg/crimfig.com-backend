@@ -28,6 +28,7 @@ function loadControllers() {
       return services.get(exportName);
     }
     if (id === './submission-review.service') return { SubmissionReviewService: class {} };
+    if (id === './political-ads.service') return { PoliticalAdsService: class {} };
     if (['./category-changes.service','./setup-checks.service','./publisher-slots.service','./ads-operations.service','../verification/verification.service','../promoters/promoters.service'].includes(id)) {
       const name = {'./category-changes.service':'CategoryChangesService','./setup-checks.service':'SetupChecksService','./publisher-slots.service':'PublisherSlotsService','./ads-operations.service':'AdsOperationsService','../verification/verification.service':'VerificationService','../promoters/promoters.service':'PromotersService'}[id];
       if (!services.has(name)) services.set(name, { [name]: class {} });
@@ -43,7 +44,9 @@ function loadControllers() {
       return exported[name[0].toUpperCase() + name.slice(1) + 'Controller'];
     });
     const categoryChanges = require('../api/ads-api/src/modules/moderation/category-changes.controller.ts');
+    const politicalAds = require('../api/ads-api/src/modules/political-ads/political-ads.controller.ts');
     controllers.push(
+      politicalAds.PoliticalAdsController, politicalAds.StaffPoliticalNoticeController,
       categoryChanges.CategoryChangesController, categoryChanges.StaffCategoryChangesController,
       require('../api/ads-api/src/modules/publisher-inventory/publisher-inventory.controller.ts').PublisherInventoryController,
       require('../api/ads-api/src/modules/ads-operations/ads-operations.controller.ts').AdsOperationsController,
