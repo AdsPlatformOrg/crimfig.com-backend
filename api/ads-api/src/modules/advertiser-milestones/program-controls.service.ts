@@ -49,7 +49,7 @@ export class ProgramControlsService {
   }
 
   /** PLAN-0191. Uses the administrator's authenticator confirmation in the caller's transaction, so a failed action keeps it. */
-  private async useConfirmation(tx: any, actorId: string, requestId: string, kind: MoneyActionKind, details: MoneyActionDetails) {
+  async useConfirmation(tx: any, actorId: string, requestId: string, kind: MoneyActionKind, details: MoneyActionDetails) {
     const digest = moneyActionDigest(kind, details);
     const used = digest && rows(
       await tx.execute(
@@ -133,7 +133,8 @@ export class ProgramControlsService {
               FROM program_feature_switch_audit ORDER BY created_at DESC LIMIT 30`,
         ),
         this.db.execute(
-          sql`SELECT id, total_allocated_cents, issued_bonus_credits_cents, consumed_bonus_credits_cents,
+          sql`SELECT id, total_allocated_cents, issued_bonus_credits_cents,
+                     (SELECT coalesce(sum(consumed_credit_cents), 0) FROM advertiser_bonus_credits)::bigint AS consumed_bonus_credits_cents,
                      remaining_promo_budget_cents, reserved_liability_cents, paid_promoter_earnings_cents,
                      is_issuance_halted, updated_at
               FROM advertiser_promo_budget ORDER BY updated_at DESC LIMIT 1`,
@@ -167,8 +168,8 @@ export class ProgramControlsService {
 
     return {
       actorCapabilities: {
-        canManualSeedCommitment: isSuperAdmin,
-        canTransferReserves: isSuperAdmin,
+        canManualSeedCommitment: false,
+        canTransferReserves: false,
         canRecordOperatingProceeds: false,
         canTurnSwitchesOn: isSuperAdmin,
       },
@@ -379,6 +380,12 @@ export class ProgramControlsService {
       requestId: string;
     },
   ) {
+    this.checkTransfer(actorId, input);
+    return this.db.transaction((tx: any) => this.transferBetweenReservesTx(tx, actorId, input, t =>
+      this.useConfirmation(t, actorId, input.requestId, 'reserve_transfer', { ...input })));
+  }
+
+  private checkTransfer(actorId: string, input: any) {
     this.assertUuid(actorId, 'actorId');
     this.assertUuid(input?.requestId, 'requestId');
     this.assertReason(input?.reason);
@@ -398,169 +405,170 @@ export class ProgramControlsService {
       throw new BadRequestException('Transfer amountCents must be a positive integer');
     }
     this.assertWithinActionLimit(input.amountCents);
+  }
 
-    return this.db.transaction(async (tx: any) => {
-      await tx.execute(sql`set local lock_timeout = '5s'`);
-      await tx.execute(sql`set local statement_timeout = '8s'`);
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended('bonus-promo-reserve', 0))`,
-      );
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended('platform-reserves-transfer', 0))`,
-      );
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended('rewards-fund:USD', 0))`,
-      );
+  /** The same move inside a transaction that already has its own confirmation. */
+  async transferBetweenReservesTx(
+    tx: any,
+    actorId: string,
+    input: {
+      fromReserve: ReserveBucket;
+      toReserve: ReserveBucket;
+      amountCents: number;
+      reason: string;
+      requestId: string;
+    },
+    confirm: (tx: any) => Promise<void>,
+  ) {
+    this.checkTransfer(actorId, input);
+    await tx.execute(sql`set local lock_timeout = '5s'`);
+    await tx.execute(sql`set local statement_timeout = '8s'`);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended('bonus-promo-reserve', 0))`,
+    );
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended('platform-reserves-transfer', 0))`,
+    );
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended('rewards-fund:USD', 0))`,
+    );
 
-      const actorRows = rows(
-        await tx.execute(
-          sql`SELECT status FROM users WHERE id = ${actorId}::uuid LIMIT 1`,
-        ),
-      );
-      if (actorRows.length > 0 && actorRows[0].status && actorRows[0].status !== 'ACTIVE') {
-        throw new ConflictException('Administrator account must be ACTIVE to execute reserve transfers');
+    const actorRows = rows(
+      await tx.execute(
+        sql`SELECT status FROM users WHERE id = ${actorId}::uuid LIMIT 1`,
+      ),
+    );
+    if (actorRows.length > 0 && actorRows[0].status && actorRows[0].status !== 'ACTIVE') {
+      throw new ConflictException('Administrator account must be ACTIVE to execute reserve transfers');
+    }
+
+    const prior = rows(
+      await tx.execute(
+        sql`SELECT id, request_id, from_reserve, to_reserve, amount_cents, source_ref, reason, actor_id, created_at
+            FROM platform_reserve_transfers WHERE request_id = ${input.requestId}::uuid LIMIT 1`,
+      ),
+    )[0];
+    if (prior) {
+      if (
+        prior.from_reserve !== input.fromReserve ||
+        prior.to_reserve !== input.toReserve ||
+        Number(prior.amount_cents) !== input.amountCents ||
+        prior.reason !== input.reason.trim()
+      ) {
+        throw new ConflictException('Reserve transfer request identity changed');
       }
+      return prior;
+    }
+    await this.assertWithinDailyLimit(tx, input.amountCents);
+    await confirm(tx);
 
-      const prior = rows(
-        await tx.execute(
-          sql`SELECT id, request_id, from_reserve, to_reserve, amount_cents, source_ref, reason, actor_id, created_at
-              FROM platform_reserve_transfers WHERE request_id = ${input.requestId}::uuid LIMIT 1`,
-        ),
-      )[0];
-      if (prior) {
-        if (
-          prior.from_reserve !== input.fromReserve ||
-          prior.to_reserve !== input.toReserve ||
-          Number(prior.amount_cents) !== input.amountCents ||
-          prior.reason !== input.reason.trim()
-        ) {
-          throw new ConflictException('Reserve transfer request identity changed');
-        }
-        return prior;
+    const amount = input.amountCents;
+    const opRow = rows(
+      await tx.execute(
+        sql`SELECT id, available_cents FROM platform_operating_reserve WHERE currency = 'USD' FOR UPDATE`,
+      ),
+    )[0];
+    const promoRow = rows(
+      await tx.execute(
+        sql`SELECT id, total_allocated_cents, remaining_promo_budget_cents, reserved_liability_cents
+            FROM advertiser_promo_budget ORDER BY updated_at DESC LIMIT 1 FOR UPDATE`,
+      ),
+    )[0];
+    const fundRow = rows(
+      await tx.execute(
+        sql`SELECT id, cash_balance_usd_cents, available_usd_cents, allocated_usd_cents, funded_pending_usd_cents, reserve_floor_usd_cents
+            FROM rewards_fund WHERE currency = 'USD' FOR UPDATE`,
+      ),
+    )[0];
+    const cfigRow = rows(
+      await tx.execute(
+        sql`SELECT id, available_cents, reserved_cents, spent_cents
+            FROM cfig_conversion_reserve WHERE currency = 'USD' FOR UPDATE`,
+      ),
+    )[0];
+
+    // Debit source with explicit solvency / floor / live-liability invariants
+    if (input.fromReserve === 'platform_operating_reserve') {
+      if (!opRow || Number(opRow.available_cents) < amount) {
+        throw new ConflictException('Insufficient Platform Operating Reserve balance');
       }
-      await this.assertWithinDailyLimit(tx, input.amountCents);
-      await this.useConfirmation(tx, actorId, input.requestId, 'reserve_transfer', { ...input });
-
-      const amount = input.amountCents;
-      const opRow = rows(
-        await tx.execute(
-          sql`SELECT id, available_cents FROM platform_operating_reserve WHERE currency = 'USD' FOR UPDATE`,
-        ),
-      )[0];
-      const promoRow = rows(
-        await tx.execute(
-          sql`SELECT id, total_allocated_cents, remaining_promo_budget_cents, reserved_liability_cents
-              FROM advertiser_promo_budget ORDER BY updated_at DESC LIMIT 1 FOR UPDATE`,
-        ),
-      )[0];
-      const fundRow = rows(
-        await tx.execute(
-          sql`SELECT id, cash_balance_usd_cents, available_usd_cents, allocated_usd_cents, funded_pending_usd_cents, reserve_floor_usd_cents
-              FROM rewards_fund WHERE currency = 'USD' FOR UPDATE`,
-        ),
-      )[0];
-      const cfigRow = rows(
-        await tx.execute(
-          sql`SELECT id, available_cents, reserved_cents, spent_cents
-              FROM cfig_conversion_reserve WHERE currency = 'USD' FOR UPDATE`,
-        ),
-      )[0];
-
-      // Debit source with explicit solvency / floor / live-liability invariants
-      if (input.fromReserve === 'platform_operating_reserve') {
-        if (!opRow || Number(opRow.available_cents) < amount) {
-          throw new ConflictException('Insufficient Platform Operating Reserve balance');
-        }
-        await tx.execute(
-          sql`UPDATE platform_operating_reserve SET available_cents = available_cents - ${amount}, updated_at = now() WHERE id = ${opRow.id}::uuid`,
-        );
-      } else if (input.fromReserve === 'cfig_conversion_reserve') {
-        if (!cfigRow || Number(cfigRow.available_cents) < amount) {
-          throw new ConflictException('Insufficient $cfig Conversion Reserve balance');
-        }
-        await tx.execute(
-          sql`UPDATE cfig_conversion_reserve SET available_cents = available_cents - ${amount}, updated_at = now() WHERE id = ${cfigRow.id}::uuid`,
-        );
-      } else if (input.fromReserve === 'promotional_ad_reserve') {
-        const liveLiabilityRows = rows(
-          await tx.execute(
-            sql`SELECT ceil((
-                  coalesce((SELECT sum(promoter_earnings_microusd) FROM bonus_promo_impressions WHERE clearance_status = 'pending'), 0)::numeric
-                  + coalesce((SELECT sum(carry_microusd) FROM bonus_promo_promoter_carries), 0)::numeric
-                  + coalesce((SELECT count(*) * 275 FROM ads_serves s
-                              WHERE s.inventory_class = 'bonus_promo'
-                                AND s.served_at >= now() - interval '15 minutes'
-                                AND NOT EXISTS (SELECT 1 FROM bonus_promo_impressions b WHERE b.serve_id = s.id)), 0)::numeric
-                ) / 10000)::bigint AS live_liability_cents`,
-          ),
-        );
-        const liveLiabilityCents = Number(liveLiabilityRows[0]?.live_liability_cents ?? 0);
-        const effectiveReservedCents = Math.max(
-          Number(promoRow?.reserved_liability_cents ?? 0),
-          liveLiabilityCents,
-        );
-        const unreserved = Number(promoRow?.remaining_promo_budget_cents ?? 0) - effectiveReservedCents;
-        if (!promoRow || unreserved < amount) {
-          throw new ConflictException(
-            'Insufficient unreserved Promotional Ad Reserve balance (pending, carry, or in-flight obligations locked)',
-          );
-        }
-        await tx.execute(
-          sql`UPDATE advertiser_promo_budget
-              SET total_allocated_cents = total_allocated_cents - ${amount},
-                  remaining_promo_budget_cents = remaining_promo_budget_cents - ${amount},
-                  reserved_liability_cents = ${effectiveReservedCents},
-                  updated_at = now()
-              WHERE id = ${promoRow.id}::uuid`,
-        );
-      } else if (input.fromReserve === 'rewards_fund_available') {
-        const available = Number(fundRow?.available_usd_cents ?? 0);
-        const floor = Number(fundRow?.reserve_floor_usd_cents ?? 0);
-        if (!fundRow || available - amount < floor || Number(fundRow.cash_balance_usd_cents) < amount) {
-          throw new ConflictException(
-            'Transfer would breach the Rewards Fund reserve floor or available balance',
-          );
-        }
-        const nextCash = Number(fundRow.cash_balance_usd_cents) - amount;
-        const nextAvailable = available - amount;
-        await tx.execute(
-          sql`UPDATE rewards_fund
-              SET cash_balance_usd_cents = ${nextCash},
-                  available_usd_cents = ${nextAvailable},
-                  version = version + 1,
-                  updated_at = now()
-              WHERE id = ${fundRow.id}::uuid`,
-        );
-        await tx.execute(
-          sql`INSERT INTO rewards_fund_ledger (fund_id, type, amount_cents, from_bucket, to_bucket, cash_balance_after_cents, available_after_cents, allocated_after_cents, funded_pending_after_cents, source_ref, description, actor_id)
-              VALUES (${fundRow.id}::uuid, 'adjust_out', ${amount}, 'available', ${input.toReserve}, ${nextCash}, ${nextAvailable}, ${Number(fundRow.allocated_usd_cents)}, ${Number(fundRow.funded_pending_usd_cents)}, ${`reserve-transfer:${input.requestId}`}, ${input.reason.trim()}, ${actorId}::uuid)`,
+      await tx.execute(
+        sql`UPDATE platform_operating_reserve SET available_cents = available_cents - ${amount}, updated_at = now() WHERE id = ${opRow.id}::uuid`,
+      );
+    } else if (input.fromReserve === 'cfig_conversion_reserve') {
+      if (!cfigRow || Number(cfigRow.available_cents) < amount) {
+        throw new ConflictException('Insufficient $cfig Conversion Reserve balance');
+      }
+      await tx.execute(
+        sql`UPDATE cfig_conversion_reserve SET available_cents = available_cents - ${amount}, updated_at = now() WHERE id = ${cfigRow.id}::uuid`,
+      );
+    } else if (input.fromReserve === 'promotional_ad_reserve') {
+      // Claimed credit that is not used yet is promised too (PLAN-0234).
+      const liveLiabilityCents = await schema.promisedBonusCents(tx);
+      const effectiveReservedCents = Math.max(
+        Number(promoRow?.reserved_liability_cents ?? 0),
+        liveLiabilityCents,
+      );
+      const unreserved = Number(promoRow?.remaining_promo_budget_cents ?? 0) - effectiveReservedCents;
+      if (!promoRow || unreserved < amount) {
+        throw new ConflictException(
+          'Insufficient unreserved Promotional Ad Reserve balance. Money already promised cannot be moved.',
         );
       }
-
-      // Credit destination
-      await this.creditPoolInTransaction(tx, {
-        targetPool: input.toReserve,
-        amount,
-        sourceBucket: input.fromReserve,
-        sourceRef: `reserve-transfer:${input.requestId}`,
-        ledgerDescription: input.reason.trim(),
-        actorId,
-        opRow,
-        promoRow,
-        fundRow,
-        cfigRow,
-        initializeMissingRewardsFund: false,
-      });
-
-      const [transfer] = rows(
-        await tx.execute(
-          sql`INSERT INTO platform_reserve_transfers (request_id, from_reserve, to_reserve, amount_cents, source_ref, reason, actor_id)
-              VALUES (${input.requestId}::uuid, ${input.fromReserve}, ${input.toReserve}, ${amount}, ${`reserve-transfer:${input.requestId}`}, ${input.reason.trim()}, ${actorId}::uuid)
-              RETURNING id, request_id, from_reserve, to_reserve, amount_cents, source_ref, reason, actor_id, created_at`,
-        ),
+      await tx.execute(
+        sql`UPDATE advertiser_promo_budget
+            SET total_allocated_cents = total_allocated_cents - ${amount},
+                remaining_promo_budget_cents = remaining_promo_budget_cents - ${amount},
+                updated_at = now()
+            WHERE id = ${promoRow.id}::uuid`,
       );
-      return transfer;
+    } else if (input.fromReserve === 'rewards_fund_available') {
+      const available = Number(fundRow?.available_usd_cents ?? 0);
+      const floor = Number(fundRow?.reserve_floor_usd_cents ?? 0);
+      if (!fundRow || available - amount < floor || Number(fundRow.cash_balance_usd_cents) < amount) {
+        throw new ConflictException(
+          'Transfer would breach the Rewards Fund reserve floor or available balance',
+        );
+      }
+      const nextCash = Number(fundRow.cash_balance_usd_cents) - amount;
+      const nextAvailable = available - amount;
+      await tx.execute(
+        sql`UPDATE rewards_fund
+            SET cash_balance_usd_cents = ${nextCash},
+                available_usd_cents = ${nextAvailable},
+                version = version + 1,
+                updated_at = now()
+            WHERE id = ${fundRow.id}::uuid`,
+      );
+      await tx.execute(
+        sql`INSERT INTO rewards_fund_ledger (fund_id, type, amount_cents, from_bucket, to_bucket, cash_balance_after_cents, available_after_cents, allocated_after_cents, funded_pending_after_cents, source_ref, description, actor_id)
+            VALUES (${fundRow.id}::uuid, 'adjust_out', ${amount}, 'available', ${input.toReserve}, ${nextCash}, ${nextAvailable}, ${Number(fundRow.allocated_usd_cents)}, ${Number(fundRow.funded_pending_usd_cents)}, ${`reserve-transfer:${input.requestId}`}, ${input.reason.trim()}, ${actorId}::uuid)`,
+      );
+    }
+
+    // Credit destination
+    await this.creditPoolInTransaction(tx, {
+      targetPool: input.toReserve,
+      amount,
+      sourceBucket: input.fromReserve,
+      sourceRef: `reserve-transfer:${input.requestId}`,
+      ledgerDescription: input.reason.trim(),
+      actorId,
+      opRow,
+      promoRow,
+      fundRow,
+      cfigRow,
+      initializeMissingRewardsFund: false,
     });
+
+    const [transfer] = rows(
+      await tx.execute(
+        sql`INSERT INTO platform_reserve_transfers (request_id, from_reserve, to_reserve, amount_cents, source_ref, reason, actor_id)
+            VALUES (${input.requestId}::uuid, ${input.fromReserve}, ${input.toReserve}, ${amount}, ${`reserve-transfer:${input.requestId}`}, ${input.reason.trim()}, ${actorId}::uuid)
+            RETURNING id, request_id, from_reserve, to_reserve, amount_cents, source_ref, reason, actor_id, created_at`,
+      ),
+    );
+    return transfer;
   }
 
   private async creditPoolInTransaction(
@@ -672,6 +680,12 @@ export class ProgramControlsService {
       requestId: string;
     },
   ) {
+    this.checkSeed(actorId, input);
+    return this.db.transaction((tx: any) => this.recordManualCommitmentTx(tx, actorId, input, t =>
+      this.useConfirmation(t, actorId, input.requestId, 'seed_commitment', { ...input })));
+  }
+
+  private checkSeed(actorId: string, input: any) {
     this.assertUuid(actorId, 'actorId');
     this.assertUuid(input?.requestId, 'requestId');
     this.assertReason(input?.reason);
@@ -695,83 +709,96 @@ export class ProgramControlsService {
       throw new BadRequestException('amountCents must be a positive integer');
     }
     this.assertWithinActionLimit(input.amountCents);
+  }
 
+  /** The same move inside a transaction that already has its own confirmation. */
+  async recordManualCommitmentTx(
+    tx: any,
+    actorId: string,
+    input: {
+      targetPool: ReserveBucket;
+      amountCents: number;
+      commitmentRef: string;
+      reason: string;
+      requestId: string;
+    },
+    confirm: (tx: any) => Promise<void>,
+  ) {
+    this.checkSeed(actorId, input);
     const formattedReason = `${input.commitmentRef.trim()}: ${input.reason.trim()}`;
 
-    return this.db.transaction(async (tx: any) => {
-      await tx.execute(sql`set local lock_timeout = '5s'`);
-      await tx.execute(sql`set local statement_timeout = '8s'`);
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended('bonus-promo-reserve', 0))`,
-      );
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended('platform-reserves-transfer', 0))`,
-      );
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended('rewards-fund:USD', 0))`,
-      );
+    await tx.execute(sql`set local lock_timeout = '5s'`);
+    await tx.execute(sql`set local statement_timeout = '8s'`);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended('bonus-promo-reserve', 0))`,
+    );
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended('platform-reserves-transfer', 0))`,
+    );
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended('rewards-fund:USD', 0))`,
+    );
 
-      const prior = rows(
-        await tx.execute(
-          sql`SELECT id, request_id, from_reserve, to_reserve, amount_cents, reason, actor_id, created_at
-              FROM platform_reserve_transfers WHERE request_id = ${input.requestId}::uuid LIMIT 1`,
-        ),
-      )[0];
-      if (prior) {
-        if (
-          prior.from_reserve !== 'owner_seed_commitment' ||
-          prior.to_reserve !== input.targetPool ||
-          Number(prior.amount_cents) !== input.amountCents ||
-          prior.reason !== formattedReason
-        ) {
-          throw new ConflictException('Manual pool commitment request identity changed');
-        }
-        return prior;
+    const prior = rows(
+      await tx.execute(
+        sql`SELECT id, request_id, from_reserve, to_reserve, amount_cents, reason, actor_id, created_at
+            FROM platform_reserve_transfers WHERE request_id = ${input.requestId}::uuid LIMIT 1`,
+      ),
+    )[0];
+    if (prior) {
+      if (
+        prior.from_reserve !== 'owner_seed_commitment' ||
+        prior.to_reserve !== input.targetPool ||
+        Number(prior.amount_cents) !== input.amountCents ||
+        prior.reason !== formattedReason
+      ) {
+        throw new ConflictException('Manual pool commitment request identity changed');
       }
-      await this.assertWithinDailyLimit(tx, input.amountCents);
-      await this.useConfirmation(tx, actorId, input.requestId, 'seed_commitment', { ...input });
+      return prior;
+    }
+    await this.assertWithinDailyLimit(tx, input.amountCents);
+    await confirm(tx);
 
-      const [opRes, promoRes, fundRes, cfigRes] = await Promise.all([
-        tx.execute(
-          sql`SELECT id, available_cents FROM platform_operating_reserve WHERE currency = 'USD' FOR UPDATE`,
-        ),
-        tx.execute(
-          sql`SELECT id, total_allocated_cents, remaining_promo_budget_cents, reserved_liability_cents
-              FROM advertiser_promo_budget ORDER BY updated_at DESC LIMIT 1 FOR UPDATE`,
-        ),
-        tx.execute(
-          sql`SELECT id, cash_balance_usd_cents, available_usd_cents, allocated_usd_cents, funded_pending_usd_cents, reserve_floor_usd_cents
-              FROM rewards_fund WHERE currency = 'USD' FOR UPDATE`,
-        ),
-        tx.execute(
-          sql`SELECT id, available_cents, reserved_cents, spent_cents
-              FROM cfig_conversion_reserve WHERE currency = 'USD' FOR UPDATE`,
-        ),
-      ]);
+    const [opRes, promoRes, fundRes, cfigRes] = await Promise.all([
+      tx.execute(
+        sql`SELECT id, available_cents FROM platform_operating_reserve WHERE currency = 'USD' FOR UPDATE`,
+      ),
+      tx.execute(
+        sql`SELECT id, total_allocated_cents, remaining_promo_budget_cents, reserved_liability_cents
+            FROM advertiser_promo_budget ORDER BY updated_at DESC LIMIT 1 FOR UPDATE`,
+      ),
+      tx.execute(
+        sql`SELECT id, cash_balance_usd_cents, available_usd_cents, allocated_usd_cents, funded_pending_usd_cents, reserve_floor_usd_cents
+            FROM rewards_fund WHERE currency = 'USD' FOR UPDATE`,
+      ),
+      tx.execute(
+        sql`SELECT id, available_cents, reserved_cents, spent_cents
+            FROM cfig_conversion_reserve WHERE currency = 'USD' FOR UPDATE`,
+      ),
+    ]);
 
-      await this.creditPoolInTransaction(tx, {
-        targetPool: input.targetPool,
-        amount: input.amountCents,
-        sourceBucket: 'owner_seed_commitment',
-        sourceRef: `owner-commitment:${input.requestId}`,
-        ledgerDescription: `[Owner Seed Commitment] ${formattedReason}`,
-        actorId,
-        opRow: rows(opRes)[0],
-        promoRow: rows(promoRes)[0],
-        fundRow: rows(fundRes)[0],
-        cfigRow: rows(cfigRes)[0],
-        initializeMissingRewardsFund: true,
-      });
-
-      const [record] = rows(
-        await tx.execute(
-          sql`INSERT INTO platform_reserve_transfers (request_id, from_reserve, to_reserve, amount_cents, reason, actor_id)
-              VALUES (${input.requestId}::uuid, 'owner_seed_commitment', ${input.targetPool}, ${input.amountCents}, ${formattedReason}, ${actorId}::uuid)
-              RETURNING id, request_id, from_reserve, to_reserve, amount_cents, reason, actor_id, created_at`,
-        ),
-      );
-      return record;
+    await this.creditPoolInTransaction(tx, {
+      targetPool: input.targetPool,
+      amount: input.amountCents,
+      sourceBucket: 'owner_seed_commitment',
+      sourceRef: `owner-commitment:${input.requestId}`,
+      ledgerDescription: `[Owner Seed Commitment] ${formattedReason}`,
+      actorId,
+      opRow: rows(opRes)[0],
+      promoRow: rows(promoRes)[0],
+      fundRow: rows(fundRes)[0],
+      cfigRow: rows(cfigRes)[0],
+      initializeMissingRewardsFund: true,
     });
+
+    const [record] = rows(
+      await tx.execute(
+        sql`INSERT INTO platform_reserve_transfers (request_id, from_reserve, to_reserve, amount_cents, reason, actor_id)
+            VALUES (${input.requestId}::uuid, 'owner_seed_commitment', ${input.targetPool}, ${input.amountCents}, ${formattedReason}, ${actorId}::uuid)
+            RETURNING id, request_id, from_reserve, to_reserve, amount_cents, reason, actor_id, created_at`,
+      ),
+    );
+    return record;
   }
 
   /**

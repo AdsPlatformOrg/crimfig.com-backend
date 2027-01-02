@@ -117,6 +117,10 @@ export class AdvertiserMilestonesService {
         bonusClaims = [];
       }
 
+      const waiting = new Set(rows(await tx.execute(
+        sql`SELECT milestone_id FROM reward_claim_waits WHERE advertiser_id = ${advertiserId}::uuid AND state = 'waiting' AND ready_at IS NULL`,
+      )).map((w: any) => w.milestone_id));
+
       const bonusSwitchOn = await this.safeSwitchEnabled('advertiser_bonus_credit', tx);
       const deliverySwitchOn = await this.safeSwitchEnabled('bonus_ad_delivery', tx);
 
@@ -151,7 +155,7 @@ export class AdvertiserMilestonesService {
             ? 'UNDER_INVESTIGATION'
             : qualified
               ? bonusSwitchOn
-                ? 'CLAIMABLE'
+                ? waiting.has(definition.tier) ? 'WAITING' : 'CLAIMABLE'
                 : earnedBadge ? 'EARNED' : 'QUALIFIED'
               : !evidence.totalCampaigns
                 ? 'LOCKED'
@@ -162,7 +166,7 @@ export class AdvertiserMilestonesService {
       });
 
       const claimableRewards = definitions
-        .filter(d => bonusSwitchOn && !d.claimed && decisions.find(dec => dec.tier === d.tier)?.qualified)
+        .filter(d => bonusSwitchOn && !d.claimed && !waiting.has(d.tier) && decisions.find(dec => dec.tier === d.tier)?.qualified)
         .map(d => ({
           milestoneId: d.tier,
           title: d.title,
@@ -327,12 +331,14 @@ export class AdvertiserMilestonesService {
     const claimResult = await this.db.transaction(async tx => {
       await tx.execute(sql`set local lock_timeout = '5s'`);
       await tx.execute(sql`set local statement_timeout = '8s'`);
+      // The pots come before the account lock, as when a bonus ad is shown, so the two can never block each other.
+      await schema.lockRewardPots(tx);
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtextextended(${'advertiser-claim:' + advertiserId}, 0))`,
       );
 
       if (!(await this.safeSwitchEnabled('advertiser_bonus_credit', tx))) {
-        throw new ConflictException('Advertiser bonus ad credit claiming is currently paused by Platform Admin');
+        throw new ConflictException('Claiming is paused for now.');
       }
 
       const byRequest = rows(
@@ -384,6 +390,8 @@ export class AdvertiserMilestonesService {
       if (!decision?.qualified) {
         throw new ConflictException(`Milestone ${input.milestoneId} requirements are not yet satisfied`);
       }
+
+      if (!(await this.setMoneyAsideForClaim(tx, advertiserId, input, def.maxPromoterEarningsCents))) return 'waiting' as const;
 
       // G06: Ensure permanent badge award record AND evaluation audit history are appended atomically
       const awardEvidenceJson = JSON.stringify({
@@ -437,10 +445,38 @@ export class AdvertiserMilestonesService {
       return claimed;
     });
 
+    // The place in the list is saved. Nothing else changed.
+    if (claimResult === 'waiting') {
+      throw new ConflictException({ statusCode: 409, code: 'CLAIM_WAITING', message: 'You can claim this soon. We saved your place and will email you when it is ready.' });
+    }
     return {
       claim: claimResult,
       ...(await this.getAdvertiserAchievements(advertiserId)),
     };
+  }
+
+  /**
+   * PLAN-0234. A claim needs money for the most it can cost. What is missing comes from the general reserve in the same step.
+   * People who asked earlier come first. Without enough money the person joins the list and this returns false.
+   */
+  private async setMoneyAsideForClaim(tx: any, advertiserId: string, input: { milestoneId: string; requestId: string }, costCents: number) {
+    const money = await schema.readRewardPots(tx), pot = money.promotional_ad_reserve, general = money.platform_operating_reserve;
+    const ahead = await schema.promisedToEarlierClaims(tx, advertiserId, input.milestoneId);
+    // Counted from the real balance, because credit claimed before this rule may be promised more than the pot holds.
+    const missing = pot.promised + costCents - pot.total;
+    if (missing + ahead > general.left || ahead + costCents > (await schema.claimLimitLeft(tx))) {
+      await tx.execute(sql`INSERT INTO reward_claim_waits (advertiser_id, milestone_id, cost_cents) VALUES (${advertiserId}::uuid, ${input.milestoneId}, ${costCents})
+        ON CONFLICT (advertiser_id, milestone_id) WHERE state = 'waiting' DO NOTHING`);
+      return false;
+    }
+    if (missing > 0) {
+      const why = { ref: `reward-claim:${input.requestId}`, text: 'Money set aside for a claim' };
+      await schema.changeRewardPot(tx, 'platform_operating_reserve', -missing, why);
+      await schema.changeRewardPot(tx, 'promotional_ad_reserve', missing, why);
+      await tx.execute(sql`INSERT INTO reward_pot_movements (kind, from_pot, to_pot, amount_cents, claim_request_id) VALUES ('claim_top_up', 'platform_operating_reserve', 'promotional_ad_reserve', ${missing}, ${input.requestId}::uuid)`);
+    }
+    await tx.execute(sql`UPDATE reward_claim_waits SET state = 'claimed' WHERE advertiser_id = ${advertiserId}::uuid AND milestone_id = ${input.milestoneId} AND state = 'waiting'`);
+    return true;
   }
 
   /**

@@ -24,7 +24,7 @@ export const DELETION_TABLES = {
     bonus_promo_promoter_carries cfig_allocations cfig_ledger closed_account_record_views closed_account_records crimfig_geo_targets deferred_reward_entitlements monetization_account_tiers
     monetization_earning_events monetization_settlement_entries platform_admin_silent_alerts platform_role_audit platform_role_change_requests platform_user_role_grants report_access_alerts
     report_access_audit reward_performance_receipts reward_points_correction_observations reward_program_issues reward_recovery_cases rewards_badges rewards_points_balances
-    rewards_points_ledger rewards_redemptions`),
+    rewards_points_ledger rewards_redemptions reward_claim_waits reward_refill_items`),
   /** Holds nothing about an account owner. Staff accounts cannot be deleted while they have a role. */
   unrelated: list(`
     admin_action_confirmations ads_cron_job_runs ads_cron_job_state ads_deep_audit_runs ads_house_creatives ads_settlement_batches advertiser_promo_budget approval_computer_job apps
@@ -32,7 +32,7 @@ export const DELETION_TABLES = {
     error_monitor_ingest_receipts error_monitor_outbox error_monitor_source_actions error_monitor_source_outbox error_monitor_sources monetization_commission_rules monetization_products
     monetization_revenue_policies monetization_tiers platform_operating_reserve platform_reserve_transfers platform_roles program_feature_switch_audit program_feature_switches
     reward_issuance_periods reward_program_allocations reward_reconciliation_approvals reward_reconciliation_reviews rewards_fund rewards_fund_ledger rewards_fund_settings
-    rewards_settings_proposals`),
+    rewards_settings_proposals reward_pot_movements reward_pots reward_refill_pauses reward_refill_state`),
 };
 /** In the code, but no released migration makes them. */
 export const NOT_HERE_YET = ['analytics_events', 'growth_link_clicks', 'growth_referral_codes', 'growth_referrals', 'growth_share_links', 'notification_preferences', 'user_notifications'];

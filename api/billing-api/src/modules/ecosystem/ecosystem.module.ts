@@ -9,6 +9,7 @@ import { CampaignEscrowService } from './campaign-escrow.service';
 import { WalletModule } from '../wallet/wallet.module';
 import { AdClearanceService } from './ad-clearance.service';
 import { AdClearanceWorker } from './ad-clearance.worker';
+import { RewardRefillService } from './reward-refill.service';
 import { AdClearanceController } from './ad-clearance.controller';
 import { AdSettlementService } from './ad-settlement.service';
 import { AdRejectionService } from './ad-rejection.service';
@@ -28,6 +29,7 @@ import { FinancialPolicyController } from '../security/financial-policy.controll
     AdOpportunityWorker,
     AdClearanceService,
     AdClearanceWorker,
+    RewardRefillService,
     AdSettlementService,
     AdRejectionService,
     BillingStaffGrants,
