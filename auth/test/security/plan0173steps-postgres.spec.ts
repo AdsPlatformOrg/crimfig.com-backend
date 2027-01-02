@@ -185,7 +185,7 @@ jest.setTimeout(30_000);
     const word = `zq${randomUUID().replaceAll('-', '').slice(0, 20)}`, { who } = await fullAccount(word), before = await totals(who), id = await close(who); await emails.dispatch();
     const all = Object.values(works).flatMap(list => Object.entries(list)).filter(([step]) => step !== 'address'), job = { db, caseId: id, userId: who };
     for (let i = 0; i < 2; i++) for (const [, work] of all) await work(job); // Done, but the server stopped before it was marked.
-    expect(await waiting(id)).toHaveLength(13); await Promise.all([run(), run(), run()]); await run(); await tick(id); await tick(id); await Promise.all([run(), run()]); await run();
+    expect(await waiting(id)).toHaveLength(14); await Promise.all([run(), run(), run()]); await run(); await tick(id); await tick(id); await Promise.all([run(), run()]); await run();
     expect(await state(id)).toBe('done'); expect(await totals(who)).toEqual(before); expect(await sql("SELECT 1 FROM security_email_outbox WHERE event_key=$1", [`deletion-recorded:${id}`])).toHaveLength(1);
   });
 

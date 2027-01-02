@@ -7,6 +7,7 @@ import * as argon2 from 'argon2';
 import { randomUUID } from 'crypto';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '@crimfig/database/schema';
+import { saveEmailNewsChoice } from '../email-news/email-news.store';
 import { isAdministratorAnywhere, isStaff, STAFF_CHALLENGE_EXPIRES_IN } from '../mfa/mfa.policy';
 import { DATABASE_TOKEN } from '../database/database.module';
 import { TokensService, type RotationTiming } from '../tokens/tokens.service';
@@ -88,6 +89,12 @@ export class AuthService {
       userId: user.id,
       country: config.DEFAULTS.COUNTRY,
     });
+
+    // No answer, or an answer we could not save, counts as no. It never stops a sign-up.
+    if (typeof dto.emailNews === 'boolean') {
+      try { await saveEmailNewsChoice(this.db, user.id, dto.emailNews, 'signup'); }
+      catch { this.logger.warn('An email news answer could not be saved at sign-up', { userId: user.id }); }
+    }
 
     // Saved, then sent by the email worker, which tries again if the email provider is down.
     await this.queueConfirmEmail(this.db, user.id);
