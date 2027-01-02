@@ -58,7 +58,7 @@ export class WithdrawalAuthorityClient {
   }
   async computers(userId: string): Promise<{ keyIds: string[]; waiting: { keyId: string; usableFrom: string }[]; canReview: boolean }> {
     const result = await this.call('/internal/v1/withdrawals/computers', { userId });
-    if (typeof result?.canReview !== 'boolean' || !Array.isArray(result.keyIds)) throw new ServiceUnavailableException('Registered computers are unavailable');
+    if (typeof result?.canReview !== 'boolean' || !Array.isArray(result.keyIds)) throw new ServiceUnavailableException('Registered devices are unavailable');
     // An older gateway does not send the waiting list.
     return { keyIds: result.keyIds, waiting: Array.isArray(result.waiting) ? result.waiting : [], canReview: result.canReview };
   }
