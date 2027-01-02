@@ -24,6 +24,10 @@ export class AddWebsiteDto {
 
   @IsOptional()
   allowedCategories?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  politicalAdsEnabled?: boolean;
 }
 
 @ApiTags('Promoters')

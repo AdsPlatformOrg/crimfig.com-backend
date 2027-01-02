@@ -22,6 +22,7 @@ import { ConversionsModule } from './modules/conversions/conversions.module';
 import { DisputesModule } from './modules/disputes/disputes.module';
 import { EcosystemModule } from './modules/ecosystem/ecosystem.module';
 import { AdstationModule } from './modules/adstation/adstation.module';
+import { PoliticalAdsModule } from './modules/political-ads/political-ads.module';
 import { AdvertiserMilestonesModule } from './modules/advertiser-milestones/advertiser-milestones.module';
 import { SchedulingModule } from './modules/scheduling/scheduling.module';
 import { ReportAccessModule } from './modules/report-access/report-access.module';
@@ -49,6 +50,7 @@ import { ReportAuditInterceptor } from './modules/report-access/report-audit.int
     DisputesModule,
     EcosystemModule,
     AdstationModule,
+    PoliticalAdsModule,
     AdsOperationsModule,
     AdvertiserMilestonesModule,
     SchedulingModule,

@@ -1,3 +1,4 @@
+import { requirePoliticalAnswer } from '../political-ads/political-rules';
 import { adTypeOpen, cleanAdText, TEXT_AD_RULES } from "@crimfig/shared";
 import { billedClick, observedClickRows } from '../analytics/observed-clicks';
 import { eventCampaignId } from '../analytics/event-attribution';
@@ -100,6 +101,8 @@ export interface CreativeInput {
   adFormat?: AdFormat;
   mediaFormat?: "image" | "gif" | "video";
   mediaAssetId?: string;
+  /** Is this ad political? */
+  politicalAnswer?: boolean | null;
 }
 
 function advertiserCanAuthorType(type: AdType): boolean {
@@ -862,6 +865,7 @@ export class CampaignsService {
         );
       const validated = await this.validateCreative(tx, advertiserId, input);
       if(input.sizePolicy==='legacy')throw new BadRequestException('New ads use Dynamic Ad or an explicit approved-size restriction.');
+      if (live) await requirePoliticalAnswer(tx, [input.politicalAnswer]);
       const [creative] = await tx
         .insert(adsCreatives)
         .values({
@@ -879,6 +883,7 @@ export class CampaignsService {
           sizePolicy:validated.sizePolicy,allowedPresetIds:validated.allowedPresetIds,width:validated.width,height:validated.height,
           adFormat: validated.adFormat,
           mediaFormat: validated.mediaFormat,
+          politicalAnswer: input.politicalAnswer ?? null,
           reviewStatus: "pending",
           status: "active",
         })
@@ -955,7 +960,11 @@ export class CampaignsService {
       if (!targetStack || existing.creative.status === 'archived') throw new BadRequestException('Choose a current ad group in this campaign.');
       merged.mediaAssetId = input.mediaAssetId === undefined ? existing.creative.mediaAssetId : input.mediaAssetId;
       const validated = await this.validateCreative(tx, advertiserId, merged);
+      if (live) await requirePoliticalAnswer(tx, [input.politicalAnswer]);
       const values = {
+          // A changed ad needs a new answer and a new check.
+          politicalAnswer: input.politicalAnswer ?? null,
+          politicalLabel: null,
           adStackId: merged.adStackId,
           adType: validated.adType,
           headline: validated.headline,
@@ -1020,6 +1029,8 @@ export class CampaignsService {
       if (input.headline !== undefined) update.headline = text(input.headline, 'Headline', 100);
       if (input.bodyText !== undefined) update.bodyText = text(input.bodyText, 'Body text', 2000);
       if (input.ctaText !== undefined) update.ctaText = text(input.ctaText, 'Call to action', 50);
+      // New words could make the ad political, so staff label it again.
+      if ((['headline','bodyText','ctaText'] as const).some(key => update[key] !== undefined && update[key] !== creative[key])) update.politicalLabel = null;
       if (input.sizePolicy !== undefined || input.allowedPresetIds !== undefined) {
         const policy = input.sizePolicy ?? creative.sizePolicy;
         if (creative.adType !== 'image') throw new BadRequestException('Sizes can be chosen only for image ads.');
@@ -1160,12 +1171,13 @@ export class CampaignsService {
           keptStacks.add(row.id);await this.locations.replaceTargets(tx,'stack',row.id,geo.targets);
           if(!Array.isArray(stack.ads)||stack.ads.length>100) throw new BadRequestException('Invalid ads.');
           for(const ad of stack.ads) {
-            if(!ad||typeof ad!=='object'||Object.keys(ad).some(k=>!['id','adType','headline','bodyText','ctaText','destinationUrl','adFormat','mediaAssetId','sizePolicy','allowedPresetIds'].includes(k))) throw new BadRequestException('Invalid ad fields.');
+            if(!ad||typeof ad!=='object'||Object.keys(ad).some(k=>!['id','adType','headline','bodyText','ctaText','destinationUrl','adFormat','mediaAssetId','sizePolicy','allowedPresetIds','politicalAnswer'].includes(k))) throw new BadRequestException('Invalid ad fields.');
+            if(ad.politicalAnswer!==undefined&&ad.politicalAnswer!==null&&typeof ad.politicalAnswer!=='boolean') throw new BadRequestException('Answer Yes or No for a political ad.');
             if(ad.id&&(!oldAds.some((a:any)=>a.id===ad.id&&a.status!=='archived')||keptAds.has(ad.id))) throw new BadRequestException('Choose a current creative in this campaign.');
             const previous=oldAds.find((item:any)=>item.id===ad.id);
             if(!previous&&ad.sizePolicy==='legacy')throw new BadRequestException('New ads cannot use a legacy size policy.');
             const valid=await this.validateCreative(tx,owner,{...ad,sizePolicy:ad.sizePolicy??previous?.sizePolicy??'dynamic',allowedPresetIds:ad.allowedPresetIds??parseJsonArray(previous?.allowedPresetIds,[])},true);
-            const values={...valid,campaignId:id,adStackId:row.id,status:'active' as const};
+            const values={...valid,campaignId:id,adStackId:row.id,status:'active' as const,politicalAnswer:ad.politicalAnswer??null,politicalLabel:null};
             const [saved]=ad.id?await tx.update(adsCreatives).set({...values,updatedAt:new Date()}).where(eq(adsCreatives.id,ad.id)).returning():await tx.insert(adsCreatives).values(values).returning();keptAds.add(saved.id);
           }
         }
@@ -1219,6 +1231,7 @@ export class CampaignsService {
         .select()
         .from(adsCreatives)
         .where(and(eq(adsCreatives.campaignId, campaignId), sql`${adsCreatives.status} <> 'archived'`));
+      await requirePoliticalAnswer(tx, creatives.map(c => c.politicalAnswer));
       if (creatives.some(c => !stacks.some(s => s.id === c.adStackId))) throw new BadRequestException('An ad points to an unavailable ad group.');
       for (const creative of creatives) await this.validateCreative(tx, advertiserId, { ...creative, sizePolicy:creative.sizePolicy as CreativeSizePolicy,allowedPresetIds:parseJsonArray(creative.allowedPresetIds,[]),adType:creative.adType, adFormat:creative.adFormat, mediaAssetId:creative.mediaAssetId??undefined, imageUrl:creative.imageUrl??undefined,videoUrl:creative.videoUrl??undefined });
       for (const stack of stacks) {

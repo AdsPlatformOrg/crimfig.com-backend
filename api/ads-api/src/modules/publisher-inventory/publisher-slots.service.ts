@@ -20,6 +20,7 @@ export interface CreateAdstationSlotDto {
   slotType: 'consideration' | 'direct' | 'network' | 'hybrid';
   format?: string;
   slotDeliveryPreference?: string | null;
+  politicalAdsEnabled?: boolean;
   lifecycleStatus?: 'draft' | 'testing';
   width?: number;
   height?: number;
@@ -197,6 +198,7 @@ export class PublisherSlotsService {
         verificationStatus: website.verificationStatus,
         verificationExpiresAt: website.verificationExpiresAt,
         isSuspended: website.isSuspended,
+        politicalAdsEnabled: website.politicalAdsEnabled,
       },
     };
   }
@@ -258,6 +260,7 @@ export class PublisherSlotsService {
         isConsiderationSlot: isConsideration,
         isConsiderationVerified: false,
         slotDeliveryPreference: dto.slotDeliveryPreference,
+        politicalAdsEnabled: dto.politicalAdsEnabled ?? null,
         slotTagId,
         lifecycleStatus: initialLifecycle,
         width: dto.width ?? null,

@@ -46,6 +46,11 @@ export class CreateSlotDto {
   @IsOptional()
   @IsArray()
   allowedPresetIds?: string[];
+
+  /** Leave out to follow the website. */
+  @IsOptional()
+  @IsBoolean()
+  politicalAdsEnabled?: boolean;
 }
 
 export class ManagedCreateSlotDto extends CreateSlotDto {

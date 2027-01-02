@@ -53,6 +53,8 @@ export const adstationSlots = pgTable(
 
     // Slot-level delivery preference override (null uses website.deliveryPreference)
     slotDeliveryPreference: varchar('slot_delivery_preference', { length: 20 }),
+    // PLAN-0237: null follows the website.
+    politicalAdsEnabled: boolean('political_ads_enabled'),
 
     // HTML / Embed identifier
     slotTagId: varchar('slot_tag_id', { length: 64 }).notNull().unique(),
@@ -128,6 +130,8 @@ export const adstationDirectCampaigns = pgTable(
     width: integer('width'),
     height: integer('height'),
     presetId: varchar('preset_id', { length: 64 }),
+    // PLAN-0237: the publisher's answer. Null means not answered.
+    politicalAnswer: boolean('political_answer'),
 
     // Goal and target constraints
     targetImpressions: bigint('target_impressions', { mode: 'number' }).notNull().default(0),

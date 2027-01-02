@@ -2,7 +2,7 @@ import { MutationDto } from '../campaigns/campaigns.controller';
 import { ArrayMaxSize, IsArray, IsUUID, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { AdsRoles } from '../security/ads-staff-grants';
-import { Controller, Get, Post, Body, Param, Req, UseGuards, ParseUUIDPipe, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Post, Body, Param, Req, UseGuards, ParseUUIDPipe, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { ModerationService } from './moderation.service';
 import { SubmissionReviewService } from './submission-review.service';
@@ -50,6 +50,13 @@ export class SubmissionReviewDto extends MutationDto {
 export class StopAdDto extends MutationDto {
   @IsString() @MaxLength(50) reasonCode: string;
   @IsOptional() @IsString() @MaxLength(2000) internalNote?: string;
+}
+
+export class PoliticalLabelDto {
+  @IsIn(['political', 'not_political']) label: 'political' | 'not_political';
+  /** The label staff saw. Leave out when there was none. */
+  @IsOptional() @IsIn(['political', 'not_political']) expected?: 'political' | 'not_political';
+  @IsUUID() requestId: string;
 }
 
 export class ModerationClaimDto extends MutationDto {
@@ -144,6 +151,20 @@ export class ModerationController {
 
   @Get('campaigns/:id/submission')
   async submissionDetail(@Param('id',new ParseUUIDPipe()) id:string) {return {status:'success',data:await this.moderationService.submissionDetail(id)};}
+
+  @Get('political-ads')
+  @ApiOperation({ summary: 'List running ads by political label, reported ads first' })
+  async politicalAds(@Query('show') show?: string, @Query('page') page?: string) {
+    if (show && !['unchecked', 'political', 'all'].includes(show)) throw new BadRequestException('Choose a listed filter.');
+    return { status: 'success', data: await this.moderationService.politicalAds((show || 'unchecked') as 'unchecked', page ? Number(page) : 1) };
+  }
+
+  @AdsRoles('ads_reviewer','ads_manager','ads_admin','super_admin')
+  @Post('creatives/:id/political-label')
+  @ApiOperation({ summary: 'Say whether an ad is political' })
+  async labelPoliticalAd(@Param('id',new ParseUUIDPipe()) id:string,@Body() dto:PoliticalLabelDto,@Req() req:any) {
+    return { status: 'success', data: await this.moderationService.labelAd(id, req.user.sub, { ...dto, expected: dto.expected ?? null }) };
+  }
 
   @Get('campaigns/:id/approved-ads')
   @ApiOperation({ summary: 'List approved ads with their latest wording change' })

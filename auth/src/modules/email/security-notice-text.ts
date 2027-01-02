@@ -91,6 +91,11 @@ export function securityNoticeText(kind: NoticeKind, detail: Record<string, unkn
       link: { label: 'Fix your campaign', path: campaign } };
     case 'website_approved': return { subject: 'Your website was approved', body: `${detail.domain} was approved for paid ads. Paid ads can show in every active ad slot that has your ad code.`, link: { label: 'Open your website', path: website } };
     case 'website_rejected': return { subject: 'Your website was not approved', body: `${detail.domain} was not approved for paid ads.${reason} Fix this on your website, then ask for approval again.`, link: { label: 'Open your website', path: website } };
+    case 'political_ads_notice': {
+      const from = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${detail.startsOn}T00:00:00Z`));
+      return { subject: 'Political ads are coming to CRIMFIG', body: `From ${from}, ads about elections, parties and politicians may show on your websites. Don't want them? Turn them off in one tap. Your other ads will carry on.`,
+        link: { label: 'Choose now', path: '/publisher/websites/political-ads' } };
+    }
     case 'website_proof_lost': return { subject: 'We can no longer confirm your website', body: `We could not find the proof that you own ${detail.domain}, so paid ads have stopped there. Put the CRIMFIG tag or DNS record back, then check it again.`,
       link: { label: 'Confirm your website', path: `${website}#ownership-verification` } };
   }

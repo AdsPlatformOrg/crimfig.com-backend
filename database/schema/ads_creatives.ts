@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { pgTable, uuid, varchar, text, integer, timestamp, pgEnum, index, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, text, boolean, integer, timestamp, pgEnum, index, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { adsCampaigns, adFormatEnum } from './ads_campaigns';
 import { adsCreativeStacks } from './ads_creative_stacks';
 import { users } from './users';
@@ -80,6 +80,9 @@ export const adsCreatives = pgTable(
     reviewStatus: assetReviewStatusEnum('review_status').notNull().default('pending'),
     rejectionReason: text('rejection_reason'),
     reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    // PLAN-0237: the advertiser's answer and the label staff gave. Null means not answered and not checked.
+    politicalAnswer: boolean('political_answer'),
+    politicalLabel: text('political_label').$type<'political' | 'not_political'>(),
 
     // PLAN-0198: the running ad this one will replace. Set only while the replacement is waiting or was rejected.
     replacesCreativeId: uuid('replaces_creative_id').references((): AnyPgColumn => adsCreatives.id, { onDelete: 'set null' }),

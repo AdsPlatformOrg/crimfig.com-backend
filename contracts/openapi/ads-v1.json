@@ -81,6 +81,10 @@
             "nullable": true,
             "type": "string"
           },
+          "politicalAnswer": {
+            "nullable": true,
+            "type": "boolean"
+          },
           "requestId": {
             "format": "uuid",
             "type": "string"
@@ -801,6 +805,18 @@
                                 "nullable": true,
                                 "type": "string"
                               },
+                              "politicalAnswer": {
+                                "nullable": true,
+                                "type": "boolean"
+                              },
+                              "politicalLabel": {
+                                "enum": [
+                                  "political",
+                                  "not_political"
+                                ],
+                                "nullable": true,
+                                "type": "string"
+                              },
                               "posterUrl": {
                                 "nullable": true,
                                 "type": "string"
@@ -1372,6 +1388,18 @@
                           "nullable": true,
                           "type": "string"
                         },
+                        "politicalAnswer": {
+                          "nullable": true,
+                          "type": "boolean"
+                        },
+                        "politicalLabel": {
+                          "enum": [
+                            "political",
+                            "not_political"
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
                         "posterUrl": {
                           "nullable": true,
                           "type": "string"
@@ -1865,6 +1893,18 @@
                                         "image",
                                         "gif",
                                         "video"
+                                      ],
+                                      "nullable": true,
+                                      "type": "string"
+                                    },
+                                    "politicalAnswer": {
+                                      "nullable": true,
+                                      "type": "boolean"
+                                    },
+                                    "politicalLabel": {
+                                      "enum": [
+                                        "political",
+                                        "not_political"
                                       ],
                                       "nullable": true,
                                       "type": "string"
@@ -2440,6 +2480,18 @@
                                 "nullable": true,
                                 "type": "string"
                               },
+                              "politicalAnswer": {
+                                "nullable": true,
+                                "type": "boolean"
+                              },
+                              "politicalLabel": {
+                                "enum": [
+                                  "political",
+                                  "not_political"
+                                ],
+                                "nullable": true,
+                                "type": "string"
+                              },
                               "posterUrl": {
                                 "nullable": true,
                                 "type": "string"
@@ -2948,6 +3000,18 @@
                                   "image",
                                   "gif",
                                   "video"
+                                ],
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "politicalAnswer": {
+                                "nullable": true,
+                                "type": "boolean"
+                              },
+                              "politicalLabel": {
+                                "enum": [
+                                  "political",
+                                  "not_political"
                                 ],
                                 "nullable": true,
                                 "type": "string"
@@ -3519,6 +3583,18 @@
                             "image",
                             "gif",
                             "video"
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "politicalAnswer": {
+                          "nullable": true,
+                          "type": "boolean"
+                        },
+                        "politicalLabel": {
+                          "enum": [
+                            "political",
+                            "not_political"
                           ],
                           "nullable": true,
                           "type": "string"
@@ -4086,6 +4162,18 @@
                                 "nullable": true,
                                 "type": "string"
                               },
+                              "politicalAnswer": {
+                                "nullable": true,
+                                "type": "boolean"
+                              },
+                              "politicalLabel": {
+                                "enum": [
+                                  "political",
+                                  "not_political"
+                                ],
+                                "nullable": true,
+                                "type": "string"
+                              },
                               "posterUrl": {
                                 "nullable": true,
                                 "type": "string"
@@ -4657,6 +4745,18 @@
                           "nullable": true,
                           "type": "string"
                         },
+                        "politicalAnswer": {
+                          "nullable": true,
+                          "type": "boolean"
+                        },
+                        "politicalLabel": {
+                          "enum": [
+                            "political",
+                            "not_political"
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
                         "posterUrl": {
                           "nullable": true,
                           "type": "string"
@@ -5144,6 +5244,18 @@
                                 "image",
                                 "gif",
                                 "video"
+                              ],
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "politicalAnswer": {
+                              "nullable": true,
+                              "type": "boolean"
+                            },
+                            "politicalLabel": {
+                              "enum": [
+                                "political",
+                                "not_political"
                               ],
                               "nullable": true,
                               "type": "string"
@@ -5719,6 +5831,18 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "politicalAnswer": {
+                        "nullable": true,
+                        "type": "boolean"
+                      },
+                      "politicalLabel": {
+                        "enum": [
+                          "political",
+                          "not_political"
+                        ],
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "posterUrl": {
                         "nullable": true,
                         "type": "string"
@@ -6206,6 +6330,18 @@
                                   "image",
                                   "gif",
                                   "video"
+                                ],
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "politicalAnswer": {
+                                "nullable": true,
+                                "type": "boolean"
+                              },
+                              "politicalLabel": {
+                                "enum": [
+                                  "political",
+                                  "not_political"
                                 ],
                                 "nullable": true,
                                 "type": "string"
@@ -6777,6 +6913,18 @@
                             "image",
                             "gif",
                             "video"
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "politicalAnswer": {
+                          "nullable": true,
+                          "type": "boolean"
+                        },
+                        "politicalLabel": {
+                          "enum": [
+                            "political",
+                            "not_political"
                           ],
                           "nullable": true,
                           "type": "string"
@@ -7433,6 +7581,18 @@
                     "nullable": true,
                     "type": "string"
                   },
+                  "politicalAnswer": {
+                    "nullable": true,
+                    "type": "boolean"
+                  },
+                  "politicalLabel": {
+                    "enum": [
+                      "political",
+                      "not_political"
+                    ],
+                    "nullable": true,
+                    "type": "string"
+                  },
                   "posterUrl": {
                     "nullable": true,
                     "type": "string"
@@ -7608,6 +7768,18 @@
                                   "image",
                                   "gif",
                                   "video"
+                                ],
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "politicalAnswer": {
+                                "nullable": true,
+                                "type": "boolean"
+                              },
+                              "politicalLabel": {
+                                "enum": [
+                                  "political",
+                                  "not_political"
                                 ],
                                 "nullable": true,
                                 "type": "string"
@@ -8183,6 +8355,18 @@
                           "nullable": true,
                           "type": "string"
                         },
+                        "politicalAnswer": {
+                          "nullable": true,
+                          "type": "boolean"
+                        },
+                        "politicalLabel": {
+                          "enum": [
+                            "political",
+                            "not_political"
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
                         "posterUrl": {
                           "nullable": true,
                           "type": "string"
@@ -8662,6 +8846,18 @@
                             "image",
                             "gif",
                             "video"
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "politicalAnswer": {
+                          "nullable": true,
+                          "type": "boolean"
+                        },
+                        "politicalLabel": {
+                          "enum": [
+                            "political",
+                            "not_political"
                           ],
                           "nullable": true,
                           "type": "string"
@@ -9239,6 +9435,18 @@
                                 "nullable": true,
                                 "type": "string"
                               },
+                              "politicalAnswer": {
+                                "nullable": true,
+                                "type": "boolean"
+                              },
+                              "politicalLabel": {
+                                "enum": [
+                                  "political",
+                                  "not_political"
+                                ],
+                                "nullable": true,
+                                "type": "string"
+                              },
                               "posterUrl": {
                                 "nullable": true,
                                 "type": "string"
@@ -9806,6 +10014,18 @@
                             "image",
                             "gif",
                             "video"
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "politicalAnswer": {
+                          "nullable": true,
+                          "type": "boolean"
+                        },
+                        "politicalLabel": {
+                          "enum": [
+                            "political",
+                            "not_political"
                           ],
                           "nullable": true,
                           "type": "string"
@@ -10830,6 +11050,10 @@
             "maxLength": 150,
             "type": "string"
           },
+          "politicalAdsEnabled": {
+            "nullable": true,
+            "type": "boolean"
+          },
           "responsive": {
             "nullable": true,
             "type": "boolean"
@@ -11047,6 +11271,10 @@
           "name": {
             "maxLength": 150,
             "type": "string"
+          },
+          "politicalAdsEnabled": {
+            "nullable": true,
+            "type": "boolean"
           },
           "requestId": {
             "format": "uuid",
@@ -11899,6 +12127,18 @@
                           "nullable": true,
                           "type": "string"
                         },
+                        "politicalAnswer": {
+                          "nullable": true,
+                          "type": "boolean"
+                        },
+                        "politicalLabel": {
+                          "enum": [
+                            "political",
+                            "not_political"
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
                         "posterUrl": {
                           "nullable": true,
                           "type": "string"
@@ -12200,6 +12440,18 @@
                                       "image",
                                       "gif",
                                       "video"
+                                    ],
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "politicalAnswer": {
+                                    "nullable": true,
+                                    "type": "boolean"
+                                  },
+                                  "politicalLabel": {
+                                    "enum": [
+                                      "political",
+                                      "not_political"
                                     ],
                                     "nullable": true,
                                     "type": "string"
@@ -12771,6 +13023,18 @@
                                 "image",
                                 "gif",
                                 "video"
+                              ],
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "politicalAnswer": {
+                              "nullable": true,
+                              "type": "boolean"
+                            },
+                            "politicalLabel": {
+                              "enum": [
+                                "political",
+                                "not_political"
                               ],
                               "nullable": true,
                               "type": "string"
@@ -13324,6 +13588,45 @@
         ],
         "type": "object"
       },
+      "Moderation_labelPoliticalAdResponse": {
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "politicalLabel": {
+                    "enum": [
+                      "political",
+                      "not_political"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "politicalLabel"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "success"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ],
+        "type": "object"
+      },
       "Moderation_listSubmissionsResponse": {
         "properties": {
           "data": {
@@ -13507,6 +13810,124 @@
         ],
         "type": "object"
       },
+      "Moderation_politicalAdsResponse": {
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "items": {
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "adStackId": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "adType": {
+                          "type": "string"
+                        },
+                        "bodyText": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "campaignId": {
+                          "type": "string"
+                        },
+                        "campaignTitle": {
+                          "type": "string"
+                        },
+                        "ctaText": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "destinationUrl": {
+                          "type": "string"
+                        },
+                        "headline": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "imageUrl": {
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "politicalAnswer": {
+                          "nullable": true,
+                          "type": "boolean"
+                        },
+                        "politicalLabel": {
+                          "enum": [
+                            "political",
+                            "not_political"
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "reports": {
+                          "type": "integer"
+                        },
+                        "videoUrl": {
+                          "nullable": true,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "campaignId",
+                        "campaignTitle",
+                        "adType",
+                        "headline",
+                        "bodyText",
+                        "ctaText",
+                        "destinationUrl",
+                        "imageUrl",
+                        "videoUrl",
+                        "politicalAnswer",
+                        "politicalLabel",
+                        "reports"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "page": {
+                    "type": "integer"
+                  },
+                  "pageSize": {
+                    "type": "integer"
+                  },
+                  "total": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "items",
+                  "total",
+                  "page",
+                  "pageSize"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "success"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ],
+        "type": "object"
+      },
       "Moderation_primaryReviewCampaignResponse": {
         "properties": {
           "data": {
@@ -13625,6 +14046,18 @@
                                       "image",
                                       "gif",
                                       "video"
+                                    ],
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "politicalAnswer": {
+                                    "nullable": true,
+                                    "type": "boolean"
+                                  },
+                                  "politicalLabel": {
+                                    "enum": [
+                                      "political",
+                                      "not_political"
                                     ],
                                     "nullable": true,
                                     "type": "string"
@@ -14196,6 +14629,18 @@
                                 "image",
                                 "gif",
                                 "video"
+                              ],
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "politicalAnswer": {
+                              "nullable": true,
+                              "type": "boolean"
+                            },
+                            "politicalLabel": {
+                              "enum": [
+                                "political",
+                                "not_political"
                               ],
                               "nullable": true,
                               "type": "string"
@@ -14746,6 +15191,18 @@
                                     "nullable": true,
                                     "type": "string"
                                   },
+                                  "politicalAnswer": {
+                                    "nullable": true,
+                                    "type": "boolean"
+                                  },
+                                  "politicalLabel": {
+                                    "enum": [
+                                      "political",
+                                      "not_political"
+                                    ],
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
                                   "posterUrl": {
                                     "nullable": true,
                                     "type": "string"
@@ -15313,6 +15770,18 @@
                                 "image",
                                 "gif",
                                 "video"
+                              ],
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "politicalAnswer": {
+                              "nullable": true,
+                              "type": "boolean"
+                            },
+                            "politicalLabel": {
+                              "enum": [
+                                "political",
+                                "not_political"
                               ],
                               "nullable": true,
                               "type": "string"
@@ -15778,6 +16247,18 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "politicalAnswer": {
+                        "nullable": true,
+                        "type": "boolean"
+                      },
+                      "politicalLabel": {
+                        "enum": [
+                          "political",
+                          "not_political"
+                        ],
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "posterUrl": {
                         "nullable": true,
                         "type": "string"
@@ -16011,6 +16492,18 @@
                                       "image",
                                       "gif",
                                       "video"
+                                    ],
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "politicalAnswer": {
+                                    "nullable": true,
+                                    "type": "boolean"
+                                  },
+                                  "politicalLabel": {
+                                    "enum": [
+                                      "political",
+                                      "not_political"
                                     ],
                                     "nullable": true,
                                     "type": "string"
@@ -16582,6 +17075,18 @@
                                 "image",
                                 "gif",
                                 "video"
+                              ],
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "politicalAnswer": {
+                              "nullable": true,
+                              "type": "boolean"
+                            },
+                            "politicalLabel": {
+                              "enum": [
+                                "political",
+                                "not_political"
                               ],
                               "nullable": true,
                               "type": "string"
@@ -17086,6 +17591,18 @@
                                 "image",
                                 "gif",
                                 "video"
+                              ],
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "politicalAnswer": {
+                              "nullable": true,
+                              "type": "boolean"
+                            },
+                            "politicalLabel": {
+                              "enum": [
+                                "political",
+                                "not_political"
                               ],
                               "nullable": true,
                               "type": "string"
@@ -17619,6 +18136,18 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "politicalAnswer": {
+                        "nullable": true,
+                        "type": "boolean"
+                      },
+                      "politicalLabel": {
+                        "enum": [
+                          "political",
+                          "not_political"
+                        ],
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "posterUrl": {
                         "nullable": true,
                         "type": "string"
@@ -17843,6 +18372,18 @@
                                           "image",
                                           "gif",
                                           "video"
+                                        ],
+                                        "nullable": true,
+                                        "type": "string"
+                                      },
+                                      "politicalAnswer": {
+                                        "nullable": true,
+                                        "type": "boolean"
+                                      },
+                                      "politicalLabel": {
+                                        "enum": [
+                                          "political",
+                                          "not_political"
                                         ],
                                         "nullable": true,
                                         "type": "string"
@@ -18414,6 +18955,18 @@
                                     "image",
                                     "gif",
                                     "video"
+                                  ],
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "politicalAnswer": {
+                                  "nullable": true,
+                                  "type": "boolean"
+                                },
+                                "politicalLabel": {
+                                  "enum": [
+                                    "political",
+                                    "not_political"
                                   ],
                                   "nullable": true,
                                   "type": "string"
@@ -19032,6 +19585,18 @@
                         "nullable": true,
                         "type": "string"
                       },
+                      "politicalAnswer": {
+                        "nullable": true,
+                        "type": "boolean"
+                      },
+                      "politicalLabel": {
+                        "enum": [
+                          "political",
+                          "not_political"
+                        ],
+                        "nullable": true,
+                        "type": "string"
+                      },
                       "posterUrl": {
                         "nullable": true,
                         "type": "string"
@@ -19250,6 +19815,18 @@
                                       "image",
                                       "gif",
                                       "video"
+                                    ],
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "politicalAnswer": {
+                                    "nullable": true,
+                                    "type": "boolean"
+                                  },
+                                  "politicalLabel": {
+                                    "enum": [
+                                      "political",
+                                      "not_political"
                                     ],
                                     "nullable": true,
                                     "type": "string"
@@ -19825,6 +20402,18 @@
                               "nullable": true,
                               "type": "string"
                             },
+                            "politicalAnswer": {
+                              "nullable": true,
+                              "type": "boolean"
+                            },
+                            "politicalLabel": {
+                              "enum": [
+                                "political",
+                                "not_political"
+                              ],
+                              "nullable": true,
+                              "type": "string"
+                            },
                             "posterUrl": {
                               "nullable": true,
                               "type": "string"
@@ -20299,6 +20888,18 @@
                                           "image",
                                           "gif",
                                           "video"
+                                        ],
+                                        "nullable": true,
+                                        "type": "string"
+                                      },
+                                      "politicalAnswer": {
+                                        "nullable": true,
+                                        "type": "boolean"
+                                      },
+                                      "politicalLabel": {
+                                        "enum": [
+                                          "political",
+                                          "not_political"
                                         ],
                                         "nullable": true,
                                         "type": "string"
@@ -20874,6 +21475,18 @@
                                   "nullable": true,
                                   "type": "string"
                                 },
+                                "politicalAnswer": {
+                                  "nullable": true,
+                                  "type": "boolean"
+                                },
+                                "politicalLabel": {
+                                  "enum": [
+                                    "political",
+                                    "not_political"
+                                  ],
+                                  "nullable": true,
+                                  "type": "string"
+                                },
                                 "posterUrl": {
                                   "nullable": true,
                                   "type": "string"
@@ -21336,6 +21949,18 @@
                               "nullable": true,
                               "type": "string"
                             },
+                            "politicalAnswer": {
+                              "nullable": true,
+                              "type": "boolean"
+                            },
+                            "politicalLabel": {
+                              "enum": [
+                                "political",
+                                "not_political"
+                              ],
+                              "nullable": true,
+                              "type": "string"
+                            },
                             "posterUrl": {
                               "nullable": true,
                               "type": "string"
@@ -21491,6 +22116,18 @@
                                       "image",
                                       "gif",
                                       "video"
+                                    ],
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "politicalAnswer": {
+                                    "nullable": true,
+                                    "type": "boolean"
+                                  },
+                                  "politicalLabel": {
+                                    "enum": [
+                                      "political",
+                                      "not_political"
                                     ],
                                     "nullable": true,
                                     "type": "string"
@@ -22085,6 +22722,18 @@
                           "nullable": true,
                           "type": "string"
                         },
+                        "politicalAnswer": {
+                          "nullable": true,
+                          "type": "boolean"
+                        },
+                        "politicalLabel": {
+                          "enum": [
+                            "political",
+                            "not_political"
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
                         "replaces": {
                           "additionalProperties": true,
                           "nullable": true,
@@ -22118,6 +22767,18 @@
                               "nullable": true,
                               "type": "string"
                             },
+                            "politicalAnswer": {
+                              "nullable": true,
+                              "type": "boolean"
+                            },
+                            "politicalLabel": {
+                              "enum": [
+                                "political",
+                                "not_political"
+                              ],
+                              "nullable": true,
+                              "type": "string"
+                            },
                             "videoUrl": {
                               "nullable": true,
                               "type": "string"
@@ -22132,7 +22793,9 @@
                             "ctaText",
                             "destinationUrl",
                             "imageUrl",
-                            "videoUrl"
+                            "videoUrl",
+                            "politicalAnswer",
+                            "politicalLabel"
                           ],
                           "type": "object"
                         },
@@ -22151,6 +22814,8 @@
                         "destinationUrl",
                         "imageUrl",
                         "videoUrl",
+                        "politicalAnswer",
+                        "politicalLabel",
                         "replaces"
                       ],
                       "type": "object"
@@ -22484,6 +23149,383 @@
         ],
         "type": "object"
       },
+      "PoliticalAds_answerSponsorAdResponse": {
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "political": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "political"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "success"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ],
+        "type": "object"
+      },
+      "PoliticalAds_closePoliticalNoticeResponse": {
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "closed": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "closed"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "success"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ],
+        "type": "object"
+      },
+      "PoliticalAds_politicalOverviewResponse": {
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "notice": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "open": {
+                        "type": "boolean"
+                      },
+                      "startsOn": {
+                        "nullable": true,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "startsOn",
+                      "open"
+                    ],
+                    "type": "object"
+                  },
+                  "sponsorAds": {
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "clientName": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "websiteId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "websiteId",
+                        "title",
+                        "clientName"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "websites": {
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "domain": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "slots": {
+                          "items": {
+                            "additionalProperties": true,
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "shows": {
+                                "type": "boolean"
+                              },
+                              "value": {
+                                "enum": [
+                                  "on",
+                                  "off",
+                                  "website"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "value",
+                              "shows"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "value": {
+                          "enum": [
+                            "on",
+                            "off"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "domain",
+                        "value",
+                        "slots"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "websites",
+                  "sponsorAds",
+                  "notice"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "success"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ],
+        "type": "object"
+      },
+      "PoliticalAds_recentPoliticalAdsResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "destinationUrl": {
+                  "type": "string"
+                },
+                "headline": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "imageUrl": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "lastShownAt": {
+                  "type": "string"
+                },
+                "reported": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "headline",
+                "imageUrl",
+                "destinationUrl",
+                "lastShownAt",
+                "reported"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "success"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ],
+        "type": "object"
+      },
+      "PoliticalAds_reportPoliticalAdResponse": {
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "reported": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "reported"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "success"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ],
+        "type": "object"
+      },
+      "PoliticalChangesDto": {
+        "properties": {
+          "changes": {
+            "items": {
+              "additionalProperties": true,
+              "properties": {
+                "expected": {
+                  "enum": [
+                    "on",
+                    "off",
+                    "website"
+                  ],
+                  "type": "string"
+                },
+                "id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "website",
+                    "slot"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "enum": [
+                    "on",
+                    "off",
+                    "website"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id",
+                "value",
+                "expected"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "type": "object"
+      },
+      "PoliticalLabelDto": {
+        "properties": {
+          "expected": {
+            "enum": [
+              "political",
+              "not_political"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "label": {
+            "enum": [
+              "political",
+              "not_political"
+            ],
+            "type": "string"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "requestId"
+        ],
+        "type": "object"
+      },
+      "PoliticalNoticeDto": {
+        "properties": {
+          "startsOn": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "startsOn"
+        ],
+        "type": "object"
+      },
       "PresignUploadDto": {
         "properties": {
           "contentLength": {
@@ -22558,6 +23600,10 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "politicalAdsEnabled": {
+                    "nullable": true,
+                    "type": "boolean"
                   },
                   "slotTagId": {
                     "type": "string"
@@ -22692,6 +23738,10 @@
                 "name": {
                   "type": "string"
                 },
+                "politicalAdsEnabled": {
+                  "nullable": true,
+                  "type": "boolean"
+                },
                 "slotTagId": {
                   "type": "string"
                 },
@@ -22812,6 +23862,10 @@
             ],
             "nullable": true,
             "type": "string"
+          },
+          "politicalAnswer": {
+            "nullable": true,
+            "type": "boolean"
           },
           "requestId": {
             "format": "uuid",
@@ -23279,6 +24333,17 @@
         ],
         "type": "object"
       },
+      "SponsorAnswerDto": {
+        "properties": {
+          "political": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "political"
+        ],
+        "type": "object"
+      },
       "StaffCategoryChanges_listCategoryChangesResponse": {
         "properties": {
           "data": {
@@ -23405,6 +24470,89 @@
                   "campaignId",
                   "status",
                   "toCategory"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "success"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ],
+        "type": "object"
+      },
+      "StaffPoliticalNotice_politicalNoticeStatusResponse": {
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "earliest": {
+                    "type": "string"
+                  },
+                  "emailsSent": {
+                    "type": "integer"
+                  },
+                  "startsOn": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "told": {
+                    "type": "integer"
+                  },
+                  "waiting": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "waiting",
+                  "told",
+                  "emailsSent",
+                  "startsOn",
+                  "earliest"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "success"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ],
+        "type": "object"
+      },
+      "StaffPoliticalNotice_sendPoliticalNoticeResponse": {
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "additionalProperties": true,
+                "properties": {
+                  "startsOn": {
+                    "type": "string"
+                  },
+                  "told": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "told",
+                  "startsOn"
                 ],
                 "type": "object"
               }
@@ -26201,6 +27349,158 @@
         ]
       }
     },
+    "/api/v1/admin/ads/moderation/creatives/{id}/political-label": {
+      "post": {
+        "operationId": "Moderation_labelPoliticalAd",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PoliticalLabelDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moderation_labelPoliticalAdResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Admin Moderation"
+        ],
+        "x-ads-roles": [
+          "ads_reviewer",
+          "ads_manager",
+          "ads_admin",
+          "super_admin"
+        ]
+      }
+    },
     "/api/v1/admin/ads/moderation/creatives/{id}/primary-review": {
       "post": {
         "operationId": "Moderation_primaryReviewCreative",
@@ -27611,6 +28911,162 @@
         ]
       }
     },
+    "/api/v1/admin/ads/moderation/political-ads": {
+      "get": {
+        "operationId": "Moderation_politicalAds",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "show",
+            "required": false,
+            "schema": {
+              "enum": [
+                "unchecked",
+                "political",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moderation_politicalAdsResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Admin Moderation"
+        ],
+        "x-ads-roles": [
+          "ads_admin",
+          "ads_reviewer",
+          "ads_manager",
+          "ads_support",
+          "super_admin"
+        ]
+      }
+    },
     "/api/v1/admin/ads/moderation/promoters/{id}/suspend": {
       "post": {
         "operationId": "Moderation_suspendPromoter",
@@ -28635,6 +30091,276 @@
           "ads_reviewer",
           "ads_manager",
           "ads_support"
+        ]
+      }
+    },
+    "/api/v1/admin/ads/political-notice": {
+      "get": {
+        "operationId": "StaffPoliticalNotice_politicalNoticeStatus",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffPoliticalNotice_politicalNoticeStatusResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Admin political ads"
+        ],
+        "x-ads-roles": [
+          "ads_admin",
+          "super_admin"
+        ]
+      },
+      "post": {
+        "operationId": "StaffPoliticalNotice_sendPoliticalNotice",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PoliticalNoticeDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffPoliticalNotice_sendPoliticalNoticeResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Admin political ads"
+        ],
+        "x-ads-roles": [
+          "ads_admin",
+          "super_admin"
         ]
       }
     },
@@ -36535,6 +38261,810 @@
         "summary": "",
         "tags": [
           "Campaigns"
+        ],
+        "x-ads-roles": []
+      }
+    },
+    "/api/v1/publisher/political-ads": {
+      "get": {
+        "operationId": "PoliticalAds_politicalOverview",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoliticalAds_politicalOverviewResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Political ads"
+        ],
+        "x-ads-roles": []
+      },
+      "patch": {
+        "operationId": "PoliticalAds_changePolitical",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PoliticalChangesDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoliticalAds_politicalOverviewResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Political ads"
+        ],
+        "x-ads-roles": []
+      }
+    },
+    "/api/v1/publisher/political-ads/notice/close": {
+      "post": {
+        "operationId": "PoliticalAds_closePoliticalNotice",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoliticalAds_closePoliticalNoticeResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Political ads"
+        ],
+        "x-ads-roles": []
+      }
+    },
+    "/api/v1/publisher/political-ads/recent-ads": {
+      "get": {
+        "operationId": "PoliticalAds_recentPoliticalAds",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoliticalAds_recentPoliticalAdsResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Political ads"
+        ],
+        "x-ads-roles": []
+      }
+    },
+    "/api/v1/publisher/political-ads/recent-ads/{id}/report": {
+      "post": {
+        "operationId": "PoliticalAds_reportPoliticalAd",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoliticalAds_reportPoliticalAdResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Political ads"
+        ],
+        "x-ads-roles": []
+      }
+    },
+    "/api/v1/publisher/political-ads/sponsor-ads/{id}": {
+      "patch": {
+        "operationId": "PoliticalAds_answerSponsorAd",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SponsorAnswerDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoliticalAds_answerSponsorAdResponse"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdsApiError"
+                }
+              }
+            },
+            "description": "Sanitized API error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "",
+        "tags": [
+          "Political ads"
         ],
         "x-ads-roles": []
       }

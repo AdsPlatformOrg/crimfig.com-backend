@@ -1,3 +1,4 @@
+import { POLITICAL_NOT_OPEN, requirePoliticalAnswer } from '../political-ads/political-rules';
 import { Injectable, Inject, NotFoundException, BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { DATABASE_TOKEN } from '../database/database.module';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -28,6 +29,8 @@ export interface CreateDirectCampaignDto {
   targetImpressions?: number;
   startsAt?: Date;
   endsAt?: Date;
+  /** Is this ad political? */
+  politicalAnswer?: boolean;
 }
 
 export const ADSTATION_TERMS_VERSION = '1.0.0';
@@ -246,9 +249,17 @@ export class AdstationService extends PublisherSlotsService {
       }
     }
 
+    // A changed ad needs a new answer.
+    const sameAd = previous && previous.mediaAssetId === (asset?.id ?? null) && previous.destinationUrl === dto.destinationUrl && previous.headline === (dto.headline || null);
+    const politicalAnswer = dto.politicalAnswer ?? (sameAd ? previous.politicalAnswer : null);
+    if ((dto.status ?? 'active') === 'active') {
+      if (politicalAnswer) throw new ForbiddenException(POLITICAL_NOT_OPEN);
+      await requirePoliticalAnswer(tx, [politicalAnswer]);
+    }
     const values = {
         promoterId,
         websiteId: dto.websiteId,
+        politicalAnswer,
         slotId: slotIds?.[0] ?? null,
         clientName: dto.clientName,
         campaignTitle: dto.campaignTitle,
