@@ -10,4 +10,7 @@ const transitions: Record<string, readonly string[]> = {
 export function checkSupportTransition(from: string, to: string) {
  if (from !== to && !transitions[from]?.includes(to)) throw new BadRequestException('Invalid ticket status transition');
 }
+/** Messages a person may have with us before confirming their email. Counts the last day too, so solving one does not free a place. */
+export const UNCONFIRMED_LIMIT = 3;
+export const maskEmail = (email: string) => email.replace(/^(.)[^@]*/, '$1•••');
 export function ticketReference(value: string | number) { return '#' + String(value).padStart(2, '0'); }
