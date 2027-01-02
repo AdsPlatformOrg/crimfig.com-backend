@@ -554,6 +554,13 @@
       "when": 1798810200000,
       "tag": "0086_one_step_platform_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1798894800000,
+      "tag": "0088_email_news_choices",
+      "breakpoints": true
     }
   ]
 }

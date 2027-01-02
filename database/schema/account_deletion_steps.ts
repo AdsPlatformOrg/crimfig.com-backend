@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 
 /** PLAN-0173. Every step of closing an account, and who does it. `address` runs last, because the outside steps need the address. */
 export const DELETION_STEPS = {
-  auth: ['sign_in', 'profile', 'support', 'activity', 'address'],
+  auth: ['sign_in', 'profile', 'support', 'activity', 'newsletter', 'address'],
   billing: ['saved_cards', 'bank_accounts', 'payment_details'],
   ads: ['files', 'campaigns', 'publisher'],
   outside: ['email_sender', 'mailbox'],

@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { sql } from 'drizzle-orm';
+import { removeFromNews } from '../email-news/email-news.store';
 import { deletionChange, queueSecurityEmail, type DeletionWork } from '@crimfig/database/schema';
 
 const each = (changes: (userId: string) => ReturnType<typeof sql>[]): DeletionWork => job => deletionChange(job, async tx => { for (const change of changes(job.userId)) await tx.execute(change); });
@@ -53,6 +54,8 @@ export const AUTH_DELETION_STEPS: Record<string, DeletionWork> = {
       if ((found.rows[0] as { ok: boolean }).ok) await tx.execute(change(sql`${userId}::uuid`));
     }
   }),
+  /** Needs the address, so it runs before the last step. */
+  newsletter: job => removeFromNews(job),
   /** Last. Every other step and our last email are finished, so the address can go and the case can close. */
   address: job => deletionChange(job, async tx => {
     const user = sql`${job.userId}::uuid`;

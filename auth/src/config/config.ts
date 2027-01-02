@@ -68,6 +68,15 @@ export const config = {
     FROM_NAME: process.env.EMAIL_FROM_NAME ?? 'CRIMFIG',
   },
 
+  /** PLAN-0233. Nothing is sent to Mailchimp until both the key and the audience are set. */
+  MAILCHIMP: {
+    API_KEY: process.env.MAILCHIMP_API_KEY || undefined,
+    AUDIENCE_ID: process.env.MAILCHIMP_AUDIENCE_ID || undefined,
+    WEBHOOK_SECRET: process.env.MAILCHIMP_WEBHOOK_SECRET || undefined,
+    /** For the first live check: only this address is sent. Remove it to open sending to everyone. */
+    ONLY_EMAIL: process.env.MAILCHIMP_ONLY_EMAIL?.trim().toLowerCase() || undefined,
+  },
+
   ENCRYPTION: {
     KEY: required('ENCRYPTION_KEY'),
   },
