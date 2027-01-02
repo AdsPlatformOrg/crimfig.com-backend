@@ -154,9 +154,8 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
     const id = await ask(), good = await code(); await expect(computers.decide(ben, id, { decision: 'approve', code: good === '000000' ? '000001' : '000000', keyIdEnding: ending(laptop.id) })).rejects.toThrow('not accepted');
     const other = pair(), second = await ask(cat, other); await computers.decide(ben, second, { decision: 'approve', code: good, keyIdEnding: ending(other.id) });
     await expect(computers.decide(ben, id, { decision: 'approve', code: good, keyIdEnding: ending(laptop.id) })).rejects.toThrow('not accepted');
-    // TEMPORARY, 2027-01-02: confirming a computer needs a 12-hour-old authenticator. Put back to 48 hours with computerApprovalWaitMs.
-    await q("UPDATE mfa_devices SET confirmed_at=now()-interval '11 hours' WHERE user_id=$1", [ben]); await expect(approve(id)).rejects.toThrow('12 hours');
-    expect((await computers.list(ben)).authenticator).toBe('waiting');
+    // Confirming a computer always needs a 48-hour-old authenticator.
+    await q("UPDATE mfa_devices SET confirmed_at=now()-interval '47 hours' WHERE user_id=$1", [ben]); await expect(approve(id)).rejects.toThrow('48 hours');
     await q('DELETE FROM mfa_devices WHERE user_id=$1', [ben]); await expect(approve(id)).rejects.toThrow('Set up an authenticator');
     expect(await state(id)).toBe('waiting'); await registrar.tick(); expect(await device(laptop.id)).toBeUndefined();
   });
@@ -295,15 +294,6 @@ run('PLAN-0194 approval computers on real PostgreSQL with the real roles', () =>
     // Even the login that registers computers cannot shorten the wait.
     await pools.provisioner.query(insert); expect((await device('device-x')).usable_from.getTime() - Date.now()).toBeGreaterThan(policy.recoveryCooldownMs - 60_000);
     await expect(pools.provisioner.query("UPDATE financial_authority.admin_devices SET usable_from=now()")).rejects.toThrow('permission denied');
-  });
-  test('TEMPORARY: a 13-hour-old authenticator approves a computer, and nothing else gets the shorter wait', async () => {
-    expect([policy.recoveryCooldownMs, policy.adminAuthenticatorWaitMs]).toEqual([48 * 3_600_000, 48 * 3_600_000]);
-    const id = await ask(); await q("UPDATE mfa_devices SET confirmed_at=now()-interval '13 hours' WHERE user_id=$1", [ben]);
-    expect((await computers.list(ben)).authenticator).toBe('ready');
-    await approve(id); await registrar.tick(); expect(await state(id)).toBe('registered');
-    expect((await device(laptop.id)).usable_from.getTime() - Date.now()).toBeGreaterThan(policy.recoveryCooldownMs - 60_000);
-    await expect(computers.remove(ben, id, await code())).rejects.toThrow('48 hours');
-    await expect(mfa.confirmMoneyAction(ben, await code(), async () => ({}))).rejects.toThrow('48 hours');
   });
   test('the approver check uses the central 48-hour setting', async () => {
     await q("INSERT INTO auth_financial_identities VALUES($1,'ada',true,now()-interval '9 days')", [ada]); const source = new PostgresEvidenceSource(admin as any), found = async () => (await source.platformAdmins()).map(a => a.actorId);

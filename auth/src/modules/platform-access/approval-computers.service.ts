@@ -137,7 +137,7 @@ export class ApprovalComputersService {
   }
   private async authenticator(userId: string) {
     const [device] = rows(await this.db.execute(sql`SELECT max(confirmed_at) AS at FROM mfa_devices WHERE user_id=${userId}::uuid AND type='TOTP' AND is_verified AND revoked_at IS NULL`));
-    return { totpConfigured: !!device?.at, activeFrom: device?.at ? new Date(new Date(device.at).getTime() + policy.computerApprovalWaitMs).toISOString() : null };
+    return { totpConfigured: !!device?.at, activeFrom: device?.at ? new Date(new Date(device.at).getTime() + policy.recoveryCooldownMs).toISOString() : null };
   }
 
   /** For steps that only stop or take away access, so they need no authenticator code. */
@@ -184,7 +184,7 @@ export class ApprovalComputersService {
     });
     if (wrong) throw new ForbiddenException({ statusCode: 403, code: wrong,
       message: wrong === "REQUEST_CLOSED" ? "The key ID was wrong too many times, so this request was closed. They can ask again." : "The key ID does not match. Ask them to read it again." });
-    return this.mfa.confirmAdminAction(userId, code, policy.computerApprovalWaitMs, async (tx) => {
+    return this.mfa.confirmAdminAction(userId, code, policy.recoveryCooldownMs, async (tx) => {
       const { request, deciderPerson } = await this.open(tx, userId, id);
       await this.requireJob(tx);
       if (!(await isAnyPlatformAdmin(tx, request.user_id))) throw new ConflictException("This person is no longer a Platform Admin.");
