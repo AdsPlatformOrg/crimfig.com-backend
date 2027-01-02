@@ -15,6 +15,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { DATABASE_TOKEN } from "../database/database.module";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { adTypeOpen } from "@crimfig/shared";
 import * as schema from "@crimfig/database/schema";
 import { adsMediaAssets } from "@crimfig/database/schema";
 import { eq, and, or, inArray, isNull, gt, lte } from "drizzle-orm";
@@ -161,6 +162,10 @@ export class UploadsService {
           );
         }
       }
+    }
+
+    if (isVideo && !adTypeOpen("video")) {
+      throw new BadRequestException("Video ads are coming soon. Upload a JPG, PNG, WEBP or AVIF picture.");
     }
 
     if (

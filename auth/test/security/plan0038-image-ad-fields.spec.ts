@@ -50,7 +50,7 @@ describe('PLAN-0038 type-aware creative copy', () => {
   it('requires legacy text creatives to be replaced before saving', async () => {
     await expect((service() as any).validateCreative({}, 'advertiser-1', {
       adType: 'text', headline: 'Existing text', destinationUrl: 'https://example.com/offer',
-    })).rejects.toThrow('Replace legacy ads with an image');
+    })).rejects.toThrow('This ad type is not available');
   });
 
   it('accepts optional copy on an image ad', async () => {
@@ -69,7 +69,7 @@ describe('PLAN-0038 type-aware creative copy', () => {
     await expect((service() as any).validateCreative({}, 'advertiser-1', {
       adType,
       destinationUrl: 'https://example.com/product',
-    })).rejects.toThrow('Replace legacy ads with an image');
+    })).rejects.toThrow('This ad type is not available');
   });
 
   it('rejects an image without an owned, ready asset', async () => {

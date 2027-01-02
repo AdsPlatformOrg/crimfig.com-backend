@@ -1,3 +1,4 @@
+import { adTypeOpen } from '@crimfig/shared';
 import { defaultHouseDestination, requireHouseDestination } from './house-click-policy';
 import {
   Controller,
@@ -278,10 +279,10 @@ export class AdminHouseAdsController {
   async createHouseCreative(@Body() dto: CreateHouseCreativeDto, @Req() req: any) {
     if (dto.destinationUrl !== undefined) requireHouseDestination(dto.destinationUrl);
     const adType = dto.adType || 'image';
-    if (adType === 'text' && process.env.ADS_PUBLISHER_TEXT_DELIVERY_ENABLED !== 'true') {
+    if (adType === 'text' && !adTypeOpen('text')) {
       throw new BadRequestException('Text House Ads are not enabled yet and are coming soon.');
     }
-    if (adType === 'video' && process.env.CREATIVE_VIDEO_AUTHORING_ENABLED !== 'true') {
+    if (adType === 'video' && !adTypeOpen('video')) {
       throw new BadRequestException('Video House Ads are not enabled yet and are coming soon.');
     }
     await this.validateAssets(dto,req.user.sub);
@@ -350,6 +351,9 @@ export class AdminHouseAdsController {
     await this.validateAssets(dto, req.user.sub, existing);
 
     const mergedAdType = dto.adType || existing.adType;
+    if ((mergedAdType !== existing.adType || dto.isActive === true) && !adTypeOpen(mergedAdType)) {
+      throw new BadRequestException('Only picture House Ads can be used now. Text and video are coming soon.');
+    }
     const mergedImageUrl = dto.imageUrl !== undefined ? dto.imageUrl : existing.imageUrl;
     const mergedVideoUrl = dto.videoUrl !== undefined ? dto.videoUrl : existing.videoUrl;
 

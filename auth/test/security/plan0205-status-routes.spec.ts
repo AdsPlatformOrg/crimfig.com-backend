@@ -117,7 +117,7 @@ describe('PLAN-0205 paid ads status routes over HTTP', () => {
     const response = await fetch(billingUrl, { headers: { 'x-internal-key': settings.INTERNAL_ECOSYSTEM_KEY } });
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ status: 'success', data: { ready: true, reasonCodes: [], rulesVersion: AUCTION_RULES.version } });
+    expect(body).toEqual({ status: 'success', data: { ready: true, reasonCodes: [], rulesVersion: AUCTION_RULES.version, adTypes: ['image'] } });
     showsNoSettings(body);
   });
 });

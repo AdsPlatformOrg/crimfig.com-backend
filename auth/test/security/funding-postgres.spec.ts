@@ -166,11 +166,12 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
     const key = 'plan0096-isolated-authority';
     // House ads read this switch. No reward program is part of this test.
     await pool.query("insert into program_feature_switches(key, enabled) values('house_cfig_earning', false) on conflict (key) do update set enabled = false");
-    Object.assign(process.env, { INTERNAL_ECOSYSTEM_KEY:key,
+    // Text ads open only on a local database (PLAN-0230), and Ads must hear from Billing that they are open there too.
+    Object.assign(process.env, { INTERNAL_ECOSYSTEM_KEY:key, ADS_PUBLISHER_TEXT_DELIVERY_ENABLED:'true', DATABASE_URL:'postgresql://localhost/plan0096',
       ADS_IMPRESSION_SIGNING_KEY:'plan0096-local-impression-secret-32-bytes', ADS_EVIDENCE_HASH_SECRET:'plan0096-local-evidence-secret-32-bytes' });
     const f = await settlementFixture();
     await pool.query("update ads_campaigns set target_devices='[\"desktop\",\"mobile\"]',cost_per_click_usd_cents=10,cost_per_impression_usd_cents=50 where id=$1",[f.campaign.id]);
-    await pool.query("update ads_creatives set ad_format='banner',ad_type='text' where id=$1",[f.creative.id]);
+    await pool.query("update ads_creatives set ad_format='card',ad_type='text' where id=$1",[f.creative.id]);
     await pool.query('update ads_promoters set trust_score=90 where id=$1',[f.promoter.id]);
     const [site] = await db.insert(schema.adsPromoterWebsites).values({promoterId:f.promoter.id,url:'https://mobile.example.test',domain:'mobile.example.test',verificationToken:randomUUID(),verificationMethod:'dns_txt',verificationStatus:'verified',verificationExpiresAt:new Date(Date.now()+86400000),policyStatus:'approved',trustScore:90}).returning();
     const [slot] = await db.insert(schema.adstationSlots).values({websiteId:site.id,promoterId:f.promoter.id,name:'Mobile integration',slotTagId:'cf-slot-plan0096-mobile',slotType:'network',format:'banner',lifecycleStatus:'active',installationStatus:'verified',allowedAdTypes:'["text"]',isActive:true}).returning();
@@ -199,7 +200,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
         const response = await fetch(deliveryOrigin+'/api/v1/delivery/ad/'+slot.slotTagId+'?domain=mobile.example.test',{headers:{'user-agent':agent,origin:'https://mobile.example.test'}});
         const result: any = await response.json();
         expect({status:response.status,body:result}).toMatchObject({status:200});
-        expect(result).toMatchObject({status:'success',data:{isHouseAd:false,impToken:expect.stringMatching(/^imp_/)}});
+        expect(result).toMatchObject({status:'success',data:{isHouseAd:false,adType:'text',width:970,height:250,siteName:expect.stringMatching(/\./),impToken:expect.stringMatching(/^imp_/)}});
         const record = (await pool.query('select request_id from ads_serves where slot_id=$1 order by served_at desc limit 1',[slot.id])).rows[0];
         const trace = await new AdsOperationsService(db).getAuctionDecision(record.request_id);
         expect(trace?.inventoryClass).toBe('paid'); expect(trace?.eligibleGroupCount).toBe(1);
@@ -216,7 +217,8 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
         ["update ads_campaigns set target_devices='[\"desktop\"]' where id=$1",'DEVICE_MISMATCH'],
         ["update ads_campaigns set target_devices='[\"mobile\"]',cost_per_click_usd_cents=1 where id=$1",'BELOW_MODEL_BID_FLOOR'],
         ["update ads_campaigns set target_devices='{' where id=$1",'INVALID_TARGETING'],
-        ["update ads_creatives set ad_format='card' where campaign_id=$1",'CREATIVE_FORMAT_MISMATCH'],
+        // PLAN-0230: a text ad takes the slot's size, so only a slot without a usable size turns it away.
+        ["update adstation_slots set allowed_preset_ids='[\"unknown\"]' where website_id in (select website_id from adstation_slots) and $1::uuid is not null",'CREATIVE_SIZE_POLICY_MISMATCH'],
       ]) {
         await pool.query("update ads_campaigns set target_devices='[\"mobile\"]',cost_per_click_usd_cents=10 where id=$1",[f.campaign.id]);
         await pool.query(statement,[f.campaign.id]);
@@ -229,6 +231,16 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
         expect(trace?.excludedCandidates).toEqual(expect.arrayContaining([expect.objectContaining({reasonCode:reason,campaignId:f.campaign.id,creativeId:f.creative.id})]));
         expect(trace?.billingPriceNanos).toBe('0');
         fs.writeFileSync(path.resolve(__dirname,'../../../../docs/reviews/plan-0096/fallback-contract.json'),JSON.stringify({evaluatedCandidates:trace?.evaluatedCandidates,excludedCandidates:trace?.excludedCandidates},null,2));
+      }
+      // PLAN-0230: a fitting text ad is never sold into a slot with no saved choice, or while text ads are switched off.
+      const picture = await db.insert(schema.adsHouseCreatives).values({title:'House picture',headline:'House picture',bodyText:'Local test',adType:'image',imageUrl:'https://media.example.test/house.png',format:'banner'}).returning();
+      await pool.query("update ads_campaigns set target_devices='[\"mobile\"]',cost_per_click_usd_cents=10 where id=$1",[f.campaign.id]);
+      await pool.query("update ads_creatives set ad_format='banner' where campaign_id=$1",[f.campaign.id]);
+      for (const [choice,open] of [[null,'true'],['["image","text"]','false']] as const) {
+        await pool.query('update adstation_slots set allowed_ad_types=$2,allowed_preset_ids=null where id=$1',[slot.id,choice]);
+        process.env.ADS_PUBLISHER_TEXT_DELIVERY_ENABLED = open;
+        const response = await fetch(deliveryOrigin+'/api/v1/delivery/ad/'+slot.slotTagId+'?domain=mobile.example.test',{headers:{'user-agent':agents[0],origin:'https://mobile.example.test'}});
+        expect(await response.json()).toMatchObject({data:{isHouseAd:true,adType:'image',headline:picture[0].headline}});
       }
       expect((await pool.query('select count(*)::int n from ads_opportunity_reservations')).rows[0].n).toBe(reservationsBefore);
       expect((await pool.query('select count(*)::int n from billing_transactions')).rows[0].n).toBe(ledgerBefore);
@@ -1234,7 +1246,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       slotType: 'network', format: 'banner', lifecycleStatus: 'testing', isActive: true,
     }).returning();
     await db.insert(schema.adsHouseCreatives).values({
-      title: 'House fixture', headline: 'House fixture', bodyText: 'Local test', adType: 'text', format: 'banner',
+      title: 'House fixture', headline: 'House fixture', bodyText: 'Local test', adType: 'image', imageUrl: 'https://media.example.test/house.png', format: 'banner',
     });
     const tokens = { assertConfigured: () => undefined, hashIp: () => 'fixture-ip-hash', generateToken: () => 'fixture-token' };
     const delivery = new DeliveryService(db, tokens as any, new AuctionEngineService(), new FraudRulesService());
@@ -2046,12 +2058,16 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
       expect(advertiser.body.data.daily[0]).toMatchObject({date:today,incomplete:true,spend});
       expect(advertiser.body.data.comparison.totals.spend).toBe('0');
       expect(advertiser.body.data.breakdown.some((row:any)=>row.creativeId===f.creative.id && row.spend===spend)).toBe(true);
+      // PLAN-0230: spend by ad type adds up, and money tied to no ad is left out.
+      expect(advertiser.body.data.byType).toEqual([expect.objectContaining({adType:f.creative.adType,spend,posted:'0'})]);
       expect((await get(range,f.publisher)).body.data.totals.spend).toBe('0');
       const earnings=(await get(range+'&role=promoter',f.publisher)).body.data;
       expect(advertiser.body.data.breakdown).toEqual(expect.arrayContaining([
         expect.objectContaining({ campaignId: f.campaign.id, campaign: f.campaign.title }),
       ]));
       expect(earnings.breakdown).not.toHaveLength(0);
+      expect(earnings.byType).toEqual([expect.objectContaining({adType:f.creative.adType,confirmed:expect.any(String)})]);
+      expect(earnings.byType[0]).not.toHaveProperty('spend');
       for (const row of earnings.breakdown) {
         expect(row.campaignId).toMatch(/^[0-9a-f]{64}$/);
         expect(row.campaignId).not.toBe(f.campaign.id);
@@ -4056,7 +4072,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
         status: 'active',
         reviewStatus: 'approved',
         adFormat: 'banner',
-        adType: 'text',
+        adType: 'image',
       }).returning();
       const [site] = await db.insert(schema.adsPromoterWebsites).values({
         promoterId: promoter.id,
@@ -4078,7 +4094,7 @@ run('PLAN-0009 real PostgreSQL funding, session and escrow boundaries', () => {
         format: 'banner',
         lifecycleStatus: 'active',
         installationStatus: 'verified',
-        allowedAdTypes: '["text"]',
+        allowedAdTypes: '["image"]',
         isActive: true,
       }).returning();
 

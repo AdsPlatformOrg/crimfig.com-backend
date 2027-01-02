@@ -542,7 +542,7 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
     await change({});
     expect(await age()).toBeLessThan(60);
   });
-  it("emails when administrator access is removed, but not for a rejected request or another role", async () => {
+  it("emails when access is removed and when an independent role is given, but not for a rejected request", async () => {
     const f = await fixture();
     await pool.query(
       "INSERT INTO platform_user_role_grants(user_id,role_key,scope,state,source) VALUES($1,'super_admin','auth','active','fixture')",
@@ -582,7 +582,11 @@ run("PLAN0156 real PostgreSQL and HTTP platform access", () => {
       code: code(h.reviewer),
     });
     expect(await accessEmails(rejected.requestId)).toEqual([]);
-    expect(await accessEmails(support.requestId)).toEqual([]);
+    // PLAN-0224: independent roles send one too, and name the role.
+    expect((await accessEmails(support.requestId)).map((r) => [r.kind, r.user_id, r.detail])).toEqual([
+      ["admin_access_given", h.target, { role: "Ads Support", audience: "account" }],
+      ["admin_access_given", null, { role: "Ads Support", audience: "security" }],
+    ]);
   });
   it("sends the same emails when the operator import gives administrator access", async () => {
     await user(true);

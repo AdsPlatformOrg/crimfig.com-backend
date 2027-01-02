@@ -1,3 +1,4 @@
+import { adTypeOpen, cleanAdText, TEXT_AD_RULES } from "@crimfig/shared";
 import { billedClick, observedClickRows } from '../analytics/observed-clicks';
 import { eventCampaignId } from '../analytics/event-attribution';
 import { readinessReport } from '../delivery/readiness-report';
@@ -102,14 +103,7 @@ export interface CreativeInput {
 }
 
 function advertiserCanAuthorType(type: AdType): boolean {
-  return type === "image";
-}
-
-function videoAuthoringEnabled(): boolean {
-  return (
-    (process.env.CREATIVE_VIDEO_AUTHORING_ENABLED || "false").toLowerCase() ===
-    "true"
-  );
+  return type === "image" || (type === "text" && adTypeOpen("text"));
 }
 
 function parseJsonArray<T>(
@@ -138,6 +132,12 @@ function cleanString(
       `${field} must be ${max} characters or fewer.`,
     );
   return text;
+}
+
+function textAdWords(value: string | null | undefined, field: string, max: number): string | null {
+  const result = cleanAdText(value, field, max);
+  if ("error" in result) throw new BadRequestException(result.error);
+  return result.text || null;
 }
 
 function assertHttpUrl(value: string): string {
@@ -208,7 +208,8 @@ export class CampaignsService {
       allowedVideoPlacements: [],
       scheduleVersion: 1,
       imagePreparationEnabled: true,
-      supportedAdTypes: ["image"],
+      supportedAdTypes: advertiserCanAuthorType("text") ? ["image", "text"] : ["image"],
+      textAds: advertiserCanAuthorType("text") ? TEXT_AD_RULES : null,
     };
   }
 
@@ -692,29 +693,48 @@ export class CampaignsService {
     if (!adType) {
       adType = input.videoUrl ? "video" : input.imageUrl ? "image" : "text";
     }
-    if (!advertiserCanAuthorType(adType)) throw new BadRequestException("Replace legacy ads with an image before saving or submitting.");
+    if (!advertiserCanAuthorType(adType)) throw new BadRequestException("This ad type is not available. Use an image ad.");
     if (!AD_TYPES.includes(adType))
       throw new BadRequestException("Unsupported ad type.");
-    if (adType === "video" && !videoAuthoringEnabled()) {
+    if (adType === "video" && !adTypeOpen("video")) {
       throw new BadRequestException("Video authoring is not available yet.");
     }
 
-    // Image/video artwork may contain the entire advertising message. Text ads are
-    // the only type that must carry a discrete headline.
+    if (adType === "text") {
+      const headline = textAdWords(input.headline, "Headline", TEXT_AD_RULES.headlineMax);
+      if (!partial && !headline) throw new BadRequestException("A headline is required for text ads.");
+      if (destinationUrl && !destinationUrl.startsWith("https:"))
+        throw new BadRequestException("The website link of a text ad must start with https://.");
+      const ctaText = input.ctaText?.trim() || TEXT_AD_RULES.buttons[0];
+      if (!TEXT_AD_RULES.buttons.some(button => button === ctaText))
+        throw new BadRequestException("Choose a button from the list.");
+      return {
+        adType,
+        headline,
+        bodyText: textAdWords(input.bodyText, "Text", TEXT_AD_RULES.bodyMax),
+        ctaText,
+        destinationUrl,
+        adFormat,
+        imageUrl: null,
+        videoUrl: null,
+        posterUrl: null,
+        mediaAssetId: null,
+        mediaFormat: "image",
+        width: null,
+        height: null,
+      };
+    }
+
+    // Image/video artwork may contain the entire advertising message.
     const headline = input.headline?.trim()
       ? cleanString(input.headline, "Headline", 100)
       : null;
-    if (!partial && adType === "text" && !headline) {
-      throw new BadRequestException("A headline is required for text ads.");
-    }
     const bodyText = input.bodyText?.trim()
       ? cleanString(input.bodyText, "Body text", 2000)
       : null;
-    const configuredCta = input.ctaText?.trim()
+    const ctaText = input.ctaText?.trim()
       ? cleanString(input.ctaText, "Call to action", 50)
       : null;
-    const ctaText =
-      adType === "text" ? configuredCta || "Learn More" : configuredCta;
 
     let asset: typeof adsMediaAssets.$inferSelect | undefined;
     if (input.mediaAssetId) {
@@ -755,21 +775,6 @@ export class CampaignsService {
       }
     }
 
-    if (adType === "text") {
-      return {
-        adType,
-        headline,
-        bodyText,
-        ctaText,
-        destinationUrl,
-        adFormat,
-        imageUrl: null,
-        videoUrl: null,
-        posterUrl: null,
-        mediaAssetId: null,
-        mediaFormat: "image",
-      };
-    }
     if (!asset && partial && !input.mediaAssetId && !input.imageUrl && !input.videoUrl) {
       const sizePolicy=input.sizePolicy??'dynamic';
       if(!['legacy','dynamic','single','selected'].includes(sizePolicy)||input.allowedPresetIds!==undefined&&(!Array.isArray(input.allowedPresetIds)||input.allowedPresetIds.length>9||input.allowedPresetIds.some(id=>!isApprovedImagePreset(id))))throw new BadRequestException('Choose a supported image size policy.');
@@ -1000,7 +1005,7 @@ export class CampaignsService {
     return this.replaceCreative(creativeId,owner,input,input,true);
   }
 
-  /** Wording and sizes go live at once. Images and links go through a reviewed replacement instead. */
+  /** Wording and sizes go live at once. Images, links and the words of a text ad go through a reviewed replacement instead. */
   async updateLiveCreativeContent(id: string, creativeId: string, owner: string, input: any) {
     return this.workflow.mutate(id,owner,'live_creative_content',input,{creativeId,...input},async tx => {
       const fields = ['headline','bodyText','ctaText','sizePolicy','allowedPresetIds'];
@@ -1009,15 +1014,12 @@ export class CampaignsService {
       const [creative] = await tx.select().from(adsCreatives).where(and(eq(adsCreatives.id,creativeId),eq(adsCreatives.campaignId,id))).limit(1);
       if (!creative || creative.status === 'archived') throw new NotFoundException('Current creative not found.');
       if (creative.reviewStatus !== 'approved') throw new ConflictException('Only an approved ad can change without a review.');
+      if (creative.adType === 'text') throw new BadRequestException('The words are the whole ad here, so a change needs a review. Use Replace creative.');
       const update: Partial<typeof adsCreatives.$inferInsert> = { updatedAt: new Date() };
       const text = (value: string, label: string, max: number) => value.trim() ? cleanString(value, label, max) : null;
       if (input.headline !== undefined) update.headline = text(input.headline, 'Headline', 100);
       if (input.bodyText !== undefined) update.bodyText = text(input.bodyText, 'Body text', 2000);
       if (input.ctaText !== undefined) update.ctaText = text(input.ctaText, 'Call to action', 50);
-      if (creative.adType === 'text') {
-        if (update.headline === null) throw new BadRequestException('A headline is required for text ads.');
-        if (update.ctaText === null) update.ctaText = 'Learn More';
-      }
       if (input.sizePolicy !== undefined || input.allowedPresetIds !== undefined) {
         const policy = input.sizePolicy ?? creative.sizePolicy;
         if (creative.adType !== 'image') throw new BadRequestException('Sizes can be chosen only for image ads.');

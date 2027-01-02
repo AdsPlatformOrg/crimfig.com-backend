@@ -1,8 +1,9 @@
 import { defaultHouseDestination, parseHouseDestination, resolveSafeHouseDestinationUrl, isHouseCampaignTokenPayload } from './house-click-policy';
-import { resolveGeneralSlotCreativeTypes, resolveSlotCreativeTypes } from '../../../../billing-api/src/modules/ecosystem/creative-slot-policy';
+import { resolveSlotCreativeTypes } from '../../../../billing-api/src/modules/ecosystem/creative-slot-policy';
 import { cpcVisitorContinuity } from './cpc-visitor-continuity';
 import { matchesDeviceTarget } from './device-targeting';
 import { responsiveImageBounds } from './image-sizing';
+import { pageIsDark, textAdCard, textAdSize } from './text-ad-card';
 import { APPROVED_IMAGE_AD_PRESETS, selectGeneralSlotImage } from '../uploads/image-ad-presets';
 import { intersectCreativeSlotSizes } from '../uploads/creative-size-policy';
 import { adsPublicOrigin } from '@crimfig/shared';
@@ -11,7 +12,7 @@ import { assertEventReplay, assertInstanceBinding } from './interaction-binding'
 import { DeliveryDeadlineError, DELIVERY_RUNTIME, requireDeliveryTime, withinDeliveryBudget } from './delivery-budgets';
 import { EvidenceService } from './evidence.service';
 import { OpportunityClient, OpportunityConflictError, OpportunityHttpError } from '../billing/opportunity-client';
-import { adDigest, AUCTION_RULES, paidAdsSwitchedOn, stableAdValue } from '@crimfig/shared';
+import { adDigest, adSiteName, adTypeOpen, AUCTION_RULES, openAdTypes, paidAdsSwitchedOn, stableAdValue, type AdCreativeType } from '@crimfig/shared';
 import { currentApproval } from '../campaigns/campaign-workflow';
 import { paidDeliveryReadiness } from './paid-delivery-policy';
 import { evaluateDirectSlotReadiness } from '../adstation/adstation-gating';
@@ -122,13 +123,6 @@ const VIDEO_PLACEMENTS = new Set([
   'listing_interstitial',
 ]);
 
-function videoDeliveryEnabled(): boolean {
-  return (
-    (process.env.CREATIVE_VIDEO_AUTHORING_ENABLED || 'false').toLowerCase() ===
-    'true'
-  );
-}
-
 export function extractHostnameFromHeader(
   rawUrlOrDomain?: string,
 ): string | null {
@@ -209,8 +203,7 @@ export class DeliveryService {
     containerWidth: number | undefined,
     clientIp?: string,
   ) {
-    const allowedTypes = slot.format === 'general' ? resolveGeneralSlotCreativeTypes : resolveSlotCreativeTypes;
-    if (!allowedTypes(slot.allowedAdTypes).types.includes('image')) return null;
+    if (!resolveSlotCreativeTypes(slot.allowedAdTypes).types.includes('image')) return null;
     const now = new Date();
     const behindPace = sql<boolean>`coalesce(${adstationDirectCampaigns.targetImpressions} > 0
       AND ${adstationDirectCampaigns.deliveredImpressions} < ${adstationDirectCampaigns.targetImpressions} *
@@ -312,10 +305,26 @@ export class DeliveryService {
     return 'in_content_mid';
   }
 
-  private allowedAdTypes(handle: string): Array<'text' | 'image' | 'video'> {
-    if (videoDeliveryEnabled() && VIDEO_PLACEMENTS.has(handle))
-      return ['text', 'image', 'video'];
-    return ['text', 'image'];
+  private allowedAdTypes(handle: string): AdCreativeType[] {
+    return openAdTypes().filter(type => type !== 'video' || VIDEO_PLACEMENTS.has(handle));
+  }
+
+  private billingTypes: { at: number; types: string[] } | undefined;
+
+  /**
+   * Types open in both Ads and Billing, so the auction never picks an ad Billing will refuse. No answer means pictures
+   * only. Billing is asked at most once a minute, and only where Ads itself has text or video open.
+   */
+  private async paidAdTypes(): Promise<AdCreativeType[]> {
+    const own = openAdTypes();
+    if (own.length === 1) return own;
+    if (!this.billingTypes || Date.now() - this.billingTypes.at > 60_000) {
+      const at = Date.now();
+      const answer = await this.opportunities?.status().catch(() => null);
+      this.billingTypes = { at, types: answer?.adTypes ?? [] };
+    }
+    const billing = this.billingTypes.types;
+    return own.filter(type => type === 'image' || billing.includes(type));
   }
 
   /** A valid signature is necessary but never sufficient: bind every identity to its stored serve. */
@@ -442,9 +451,13 @@ export class DeliveryService {
 
   function trackViewability(container, ad, minSeconds, baseOverride) {
     if (!container || !ad || !ad.impToken || !('IntersectionObserver' in window)) return;
-    var sent=false, timer=null, ratio=0, startedAt=0;
+    var sent=false, timer=null, ratio=0, startedAt=0, playedFrom=0;
+    // A video counts only while it is really playing. Time on the screen alone is not a view.
+    var video=ad.adType==='video'?(container.tagName==='VIDEO'?container:container.querySelector('video')):null;
+    if(ad.adType==='video'&&!video)return;
     function clear(){if(timer)clearTimeout(timer);timer=null;startedAt=0;}
     function visible(){
+      if(video&&(video.error||video.paused||video.ended||video.readyState<3))return false;
       if(!container.isConnected || document.visibilityState!=='visible' || ratio<0.5)return false;
       var rect=container.getBoundingClientRect();
       var x=Math.max(0,Math.min(window.innerWidth-1,rect.left+rect.width/2));
@@ -456,9 +469,11 @@ export class DeliveryService {
       if(sent)return;
       if(!visible()){clear();return;}
       if(timer)return;
-      startedAt=Date.now();
-      timer=setTimeout(function(){
-        timer=null;if(!visible()){clear();return;}sent=true;
+      startedAt=Date.now();playedFrom=video?video.currentTime:0;
+      timer=setTimeout(function finish(){
+        timer=null;if(!visible()||(video&&video.currentTime<playedFrom)){clear();return;}
+        if(video&&video.currentTime-playedFrom<minSeconds){timer=setTimeout(finish,100);return;}
+        sent=true;
         var elapsed = (Date.now() - startedAt) / 1000;
         sendBeaconPost((baseOverride||apiBase)+'/api/v1/delivery/viewability',withClaims(ad,{
           eventId:eventIdentity(),
@@ -602,6 +617,8 @@ export class DeliveryService {
   }
 
   var imageBounds = ${responsiveImageBounds.toString()};
+  var textCard = ${textAdCard.toString()};
+  var darkPage = ${pageIsDark.toString()};
   var imageFormats = ${JSON.stringify(Object.fromEntries([...APPROVED_IMAGE_AD_PRESETS.map(p => [p.id, { width: p.width, height: p.height }]), ['banner', { width: 728, height: 250 }], ['card', { width: 336, height: 280 }], ['sidebar_sticky', { width: 300, height: 600 }]]))};
   function renderAdCard(container, ad, mode, slotApiBase, state) {
     var activeBase = slotApiBase || apiBase;
@@ -623,8 +640,13 @@ export class DeliveryService {
         state.assetCancel=function(){cleanup();reject(new Error('Creative disposed'));};
       }));
     }
-    var card = document.createElement('div');
-    if (ad.adType === 'image') {
+    var textAd = ad.adType === 'text' ? textCard(document, ad, darkPage(container, window)) : null;
+    var card = textAd ? textAd.card : document.createElement('div');
+    if (textAd) {
+      // Drawn above, with its own label, border and link.
+      // The ad tag is an <ins>, which browsers underline.
+      container.style.textDecoration = 'none';
+    } else if (ad.adType === 'image') {
       // Frameless, clean image serving without dark backgrounds, borders, or redundant text overlays
       var cardMaxWidth = (bounds.width || limits.width) + 'px';
       card.style.cssText = "background:transparent;border:0;padding:0;margin:0 auto;box-shadow:none;position:relative;overflow:hidden;box-sizing:border-box;display:block;max-width:" + cardMaxWidth + ";text-align:center;";
@@ -733,8 +755,7 @@ export class DeliveryService {
       }
     }
 
-    // Only render text overlays (headline, body, CTA button) for text-only ads
-    if (ad.adType !== 'image') {
+    if (ad.adType === 'video') {
       if (ad.headline) {
         var headline = document.createElement('h4');
         headline.style.cssText = 'margin:0 0 6px 0;font-size:16px;font-weight:700;color:#FFFFFF;line-height:1.3;';
@@ -960,6 +981,7 @@ export class DeliveryService {
     attachRatingOverlay(card, ad, activeBase);
     container.innerHTML = '';
     container.appendChild(card);
+    if (textAd) textAd.fit();
     function engagement(type){sendBeaconPost(activeBase+'/api/v1/delivery/interaction',withClaims(ad,{eventId:eventIdentity(),occurredAt:new Date().toISOString(),impToken:ad.impToken,type:type,source:'embed'}));}
     card.addEventListener('pointerenter',function(){engagement('hover');},{once:true});
     card.addEventListener('pointerdown',function(event){if(event.pointerType==='touch')engagement('touch');},{once:true});
@@ -1570,6 +1592,7 @@ export class DeliveryService {
       let activeHouseCreative = CRIMFIG_HOUSE_CREATIVE;
       let chosenHouseCreativeId: string | null = null;
       let chosenHouseCreativeVersion = 1;
+      let houseTextSize: ReturnType<typeof textAdSize> = textAdSize(null, params.format, params.containerWidth);
 
       {
         const dbHouseCreatives = await tx
@@ -1587,7 +1610,7 @@ export class DeliveryService {
         if (dbHouseCreatives && dbHouseCreatives.length > 0) {
           // PLAN-0067: Size-aware House creative matching considering slot allowed preset policy
           const candidateCreatives = dbHouseCreatives.filter(c =>
-            (params.format === 'general' || this.allowedAdTypes(params.format).includes(c.adType as any)) &&
+            (params.format === 'general' ? adTypeOpen(c.adType) : this.allowedAdTypes(params.format).includes(c.adType as any)) &&
             (params.format === 'general' || c.format === params.format || c.format === 'any') &&
             (c.adType === 'text' || (c.adType === 'image' && !!c.imageUrl) || (c.adType === 'video' && !!c.videoUrl))
           );
@@ -1607,10 +1630,12 @@ export class DeliveryService {
               .where(eq(adstationSlots.id, params.slotId))
               .limit(1);
 
+            houseTextSize = textAdSize(slotRecord, params.format, params.containerWidth);
             if (params.format === 'general') {
-              const allowed = resolveGeneralSlotCreativeTypes(slotRecord?.allowedAdTypes);
+              const allowed = resolveSlotCreativeTypes(slotRecord?.allowedAdTypes);
               preferred = candidateCreatives.find(candidate => {
                 if (!allowed.types.includes(candidate.adType as 'text' | 'image' | 'video')) return false;
+                if (candidate.adType === 'text') return houseTextSize !== null;
                 if (candidate.adType !== 'image') return true;
                 const preset = APPROVED_IMAGE_AD_PRESETS.find(item => item.id === candidate.targetPreset);
                 const width = candidate.renditionWidth ?? candidate.width;
@@ -1629,10 +1654,14 @@ export class DeliveryService {
                   return false;
                 }
               })!;
-            } else if (slotRecord?.allowedPresetIds) {
-              try {
+            } else {
+              // Text and video need the owner's choice. Pictures always carry on.
+              const chosen = resolveSlotCreativeTypes(slotRecord?.allowedAdTypes).types;
+              const fitting = candidateCreatives.filter(c => c.adType === 'image' || chosen.includes(c.adType as AdCreativeType));
+              preferred = fitting[0];
+              if (slotRecord?.allowedPresetIds) try {
                 const allowed: string[] = JSON.parse(slotRecord.allowedPresetIds);
-                const matchingPreset = candidateCreatives.find(c => c.targetPreset && allowed.includes(c.targetPreset));
+                const matchingPreset = fitting.find(c => c.targetPreset && allowed.includes(c.targetPreset));
                 if (matchingPreset) {
                   preferred = matchingPreset;
                 }
@@ -1657,8 +1686,8 @@ export class DeliveryService {
               imageUrl: preferred.imageUrl || null,
               videoUrl: preferred.videoUrl || null,
               posterUrl: preferred.posterUrl || null,
-              width: preferred.renditionWidth || preferred.width || 300,
-              height: preferred.renditionHeight || preferred.height || 250,
+              width: (preferred.adType === 'text' && houseTextSize?.width) || preferred.renditionWidth || preferred.width || 300,
+              height: (preferred.adType === 'text' && houseTextSize?.height) || preferred.renditionHeight || preferred.height || 250,
               durationSeconds: null,
               destinationUrl: resolveSafeHouseDestinationUrl(preferred.destinationUrl),
             };
@@ -1807,6 +1836,7 @@ export class DeliveryService {
       headline: activeHouseCreative.headline,
       bodyText: activeHouseCreative.bodyText,
       ctaText: activeHouseCreative.ctaText,
+      ...(activeHouseCreative.adType === 'text' ? { siteName: adSiteName(activeHouseCreative.destinationUrl) } : {}),
       imageUrl: activeHouseCreative.imageUrl,
       videoUrl: activeHouseCreative.videoUrl,
       posterUrl: activeHouseCreative.posterUrl,
@@ -2280,9 +2310,10 @@ export class DeliveryService {
         ? canonicalSlot.slotTagId
         : this.requestedPlacementHandle(token, false);
       const slotTypePolicy = canonicalSlot
-        ? (canonicalSlot.format === 'general' ? resolveGeneralSlotCreativeTypes : resolveSlotCreativeTypes)(canonicalSlot.allowedAdTypes)
+        ? resolveSlotCreativeTypes(canonicalSlot.allowedAdTypes)
         : null;
-      const allowedTypes = new Set(slotTypePolicy?.types ?? this.allowedAdTypes(requestedHandle));
+      const paidTypes = await this.paidAdTypes();
+      const allowedTypes = new Set((slotTypePolicy?.types ?? this.allowedAdTypes(requestedHandle)).filter(type => paidTypes.includes(type)));
 
       if (
         placement &&
@@ -2329,8 +2360,15 @@ export class DeliveryService {
           return false;
         };
         if (!allowedTypes.has(candidate.adType || 'text')) return reject('CREATIVE_TYPE_NOT_ALLOWED');
-        if (requestedLayout !== 'general' && candidate.format !== requestedLayout && (canonicalSlot || candidate.adType !== 'video'))
+        if (requestedLayout !== 'general' && candidate.format !== requestedLayout && !(canonicalSlot && candidate.adType === 'text') && (canonicalSlot || candidate.adType !== 'video'))
           return reject('CREATIVE_FORMAT_MISMATCH');
+        if (candidate.adType === 'text') {
+          const size = textAdSize(canonicalSlot, requestedLayout, containerWidth);
+          if (!size) return reject('CREATIVE_SIZE_POLICY_MISMATCH');
+          candidate.renderPresetId = size.presetId;
+          candidate.width = size.width;
+          candidate.height = size.height;
+        }
         if (candidate.adType === 'image') {
           const measuredSlot = canonicalSlot?.format === 'general' && containerWidth !== undefined
             ? { ...canonicalSlot, width: Math.min(canonicalSlot.width ?? containerWidth, containerWidth) } : canonicalSlot;
@@ -2662,6 +2700,7 @@ export class DeliveryService {
         headline: winningCreative.headline,
         bodyText: winningCreative.bodyText,
         ctaText: winningCreative.ctaText,
+        ...(adType === 'text' ? { siteName: adSiteName((winningCreative as any).destinationUrl) } : {}),
         imageUrl: this.absoluteMediaUrl(winningCreative.imageUrl),
         videoUrl: this.absoluteMediaUrl((winningCreative as any).videoUrl),
         posterUrl: this.absoluteMediaUrl((winningCreative as any).posterUrl),

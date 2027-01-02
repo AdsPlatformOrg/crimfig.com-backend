@@ -7,7 +7,7 @@ import type * as schema from '@crimfig/database/schema';
 import { DATABASE_TOKEN } from '../database/database.module';
 import { addReportMetrics, emptyReportMetrics, REPORT_ZONE, reportMetrics, reportRange, type ReportMetrics } from './report-range';
 
-type ReportRow = { day: string; campaignId: string | null; creativeId: string | null; campaign: string | null; creative: string | null } & ReportMetrics;
+type ReportRow = { day: string; campaignId: string | null; creativeId: string | null; campaign: string | null; creative: string | null; adType: string | null } & ReportMetrics;
 
 const promoterMetrics = [
   'confirmed',
@@ -172,11 +172,12 @@ export class ReportsService {
         entries.campaign_id AS "campaignId", entries.creative_id AS "creativeId",
         ${advertiser ? sql`campaign.title` : sql`null::text`} AS campaign,
         ${advertiser ? sql`creative.headline` : sql`null::text`} AS creative,
+        creative.ad_type::text AS "adType",
         ${sql.join(projections, sql`, `)}
       FROM entries
       LEFT JOIN ads_campaigns campaign ON campaign.id = entries.campaign_id
       LEFT JOIN ads_creatives creative ON creative.id = entries.creative_id AND creative.campaign_id = entries.campaign_id
-      GROUP BY 1, 2, 3, 4, 5
+      GROUP BY 1, 2, 3, 4, 5, 6
       ORDER BY 1, 2, 3
       LIMIT 10001
     `);
@@ -184,8 +185,9 @@ export class ReportsService {
     const days = new Map(range.dates.map(date => [date, { date, incomplete: date === range.today, ...emptyReportMetrics() }]));
     const totals = emptyReportMetrics();
     const previous = compare ? emptyReportMetrics() : null;
-    const breakdown = new Map<string, Omit<ReportRow, 'day'>>();
-    for (const { day, campaignId, creativeId, campaign, creative, ...metrics } of results.rows) {
+    const breakdown = new Map<string, Omit<ReportRow, 'day' | 'adType'>>();
+    const types = new Map<string, ReportMetrics>();
+    for (const { day, campaignId, creativeId, campaign, creative, adType, ...metrics } of results.rows) {
       const daily = days.get(day);
       if (!daily) {
         if (previous) addReportMetrics(previous, metrics);
@@ -197,11 +199,18 @@ export class ReportsService {
       const group = breakdown.get(key) ?? { campaignId, creativeId, campaign, creative, ...emptyReportMetrics() };
       addReportMetrics(group, metrics);
       breakdown.set(key, group);
+      // Money that belongs to no single ad, such as a posted debit, has no type and is left out.
+      if (adType) {
+        const type = types.get(adType) ?? emptyReportMetrics();
+        addReportMetrics(type, metrics);
+        types.set(adType, type);
+      }
     }
     return {
       role, timezone: REPORT_ZONE, updatedAt: now.toISOString(), from: range.from, to: range.to,
       daily: [...days.values()].map(({ date, incomplete, ...values }) => ({ date, incomplete, ...serializeMetrics(values) })),
       totals: serializeMetrics(totals),
+      byType: [...types].map(([adType, values]) => ({ adType, ...serializeMetrics(values) })),
       breakdown: [...breakdown.values()].map(({ campaignId, creativeId, campaign, creative, ...values }) => ({
         ...(advertiser
           ? { campaignId, creativeId, campaign, creative }

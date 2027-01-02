@@ -26,7 +26,7 @@ import {
   MaxLength,
   MinLength,
 } from "class-validator";
-import { Throttle, ThrottlerGuard } from "@nestjs/throttler";
+import { SkipThrottle, Throttle, ThrottlerGuard } from "@nestjs/throttler";
 import { JwtAuthGuard } from "../../guards/jwt-auth.guard";
 import { ACCESS_CHOICES, type AccessChoice } from "@crimfig/database/schema";
 import { PlatformAccessService } from "./platform-access.service";
@@ -186,6 +186,13 @@ export class PlatformAccessController {
       status: "success",
       data: await this.access.overview(req.user.sub),
     };
+  }
+  /** Every page load in all three apps asks this. The limits count everyone behind one address together, so they would block the menus. */
+  @Get("me")
+  @SkipThrottle({ short: true, medium: true })
+  @Header("Cache-Control", "private, no-store")
+  async me(@Req() req: any) {
+    return { status: "success", data: await this.access.me(req.user.sub) };
   }
   @Get("accounts")
   @Header("Cache-Control", "no-store")

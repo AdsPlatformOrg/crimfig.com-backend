@@ -19,10 +19,11 @@ export function securityNoticeText(kind: NoticeKind, detail: Record<string, unkn
     case 'password_changed': return { subject: 'Your password was changed', body: `The password for your CrimFig account was changed and you were signed out everywhere. ${wait}`, ignore: NOT_YOU };
     case 'admin_password_changed': return { subject: "An administrator's password was changed", body: `The password for an administrator account was changed and it was signed out everywhere. ${wait}`, ignore: CHECK_ADMINS };
     case 'admin_access_given': case 'admin_access_removed': {
-      const given = kind === 'admin_access_given', whose = detail.audience === 'account' ? 'your' : 'a', area = detail.access ? `Access: ${detail.access}` : `Area: ${areas[String(detail.scope)] ?? 'CrimFig'}`;
+      const given = kind === 'admin_access_given', whose = detail.audience === 'account' ? 'your' : 'a', area = detail.access || detail.role ? `Access: ${detail.access ?? detail.role}` : `Area: ${areas[String(detail.scope)] ?? 'CrimFig'}`;
       const until = given && detail.expiresAt ? ` It ends on ${String(detail.expiresAt).slice(0, 10)}.` : '';
-      return { subject: given ? 'Administrator access was given' : 'Administrator access was removed',
-        body: `Administrator access was ${given ? 'given to' : 'removed from'} ${whose} CrimFig account. ${area}.${until}`,
+      const what = detail.role ? 'Staff access' : 'Administrator access';
+      return { subject: `${what} was ${given ? 'given' : 'removed'}`,
+        body: `${what} was ${given ? 'given to' : 'removed from'} ${whose} CrimFig account. ${area}.${until}`,
         ignore: whose === 'your' ? 'If you did not expect this, contact support right away.' : CHECK_ADMINS };
     }
     case 'two_step_on': return { subject: 'Two-step sign-in is on', body: 'An authenticator app was set up for your CrimFig account. It can approve withdrawals after 48 hours.', ignore: NOT_YOU };
