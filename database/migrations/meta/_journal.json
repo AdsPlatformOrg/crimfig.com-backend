@@ -568,6 +568,13 @@
       "when": 1798912800000,
       "tag": "0089_reward_pots",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1798920000000,
+      "tag": "0091_error_monitor_settings",
+      "breakpoints": true
     }
   ]
 }

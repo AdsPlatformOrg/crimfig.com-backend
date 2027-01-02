@@ -64,7 +64,6 @@ export {
   DEFAULT_SUPPRESSION_WINDOW_MS,
   REFUSED_INPUT_SUPPRESSION_WINDOW_MS,
   MAX_OCCURRENCE_SAMPLES_PER_GROUP,
-  resolveErrorAlertRecipients,
   resolveErrorMonitorEnvironment,
   resolveErrorMonitorConfig,
 } from './monitoring/error-alert.config';
@@ -101,7 +100,6 @@ export type {
 } from './monitoring/error-monitor.contract';
 export { ErrorMonitorCaptureInterceptor } from './monitoring/error-monitor.interceptor';
 export type { ErrorMonitorSink } from './monitoring/error-monitor.interceptor';
-export {HttpErrorMonitorSink} from './monitoring/error-monitor.http-sink';
 export {DurableErrorMonitorSink} from './monitoring/error-monitor.durable-sink';
 export {errorMonitorBoundary,ErrorMonitorMetadataGuard} from './monitoring/error-monitor.boundary';
 export * from './ad-authority-policy';

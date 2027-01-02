@@ -17,7 +17,6 @@ export class ErrorDiagnosticsRetentionWorker
   private readonly logger = new Logger("ErrorDiagnosticsRetention");
   constructor(@Inject(DATABASE_TOKEN) private readonly db: any) {}
   onModuleInit() {
-    diagnosticPolicy();
     this.timer = setInterval(() => {
       void this.tick();
     }, 3600000);

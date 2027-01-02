@@ -13,10 +13,8 @@ import { Reflector } from '@nestjs/core';
 import { ForbiddenException, HttpException } from '@nestjs/common';
 import { of, throwError, lastValueFrom } from 'rxjs';
 import {
-  DEFAULT_ERROR_ALERT_RECIPIENTS,
   DEFAULT_SUPPRESSION_WINDOW_MS,
   REFUSED_INPUT_SUPPRESSION_WINDOW_MS,
-  resolveErrorAlertRecipients,
   resolveErrorMonitorConfig,
   FinancialOperation,
   classifyErrorEmailEligibility,
@@ -37,7 +35,6 @@ import {
 } from '../../src/modules/error-monitor/error-monitor.service';
 import {
   ErrorMonitorAdminController,
-  ErrorMonitorIngestionController,
 } from '../../src/modules/error-monitor/error-monitor.controller';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -119,6 +116,7 @@ function createInMemoryErrorMonitorDb() {
           if (tableName === 'error_monitor_occurrences') return [...occurrences];
           if (tableName === 'error_monitor_outbox') return [...outbox.values()];
           if (tableName === 'error_monitor_sources') return [...sources.values()];
+          if (tableName === 'error_monitor_settings') return [{ emailsOn: true }];
           return [];
         };
 
@@ -177,42 +175,11 @@ function createInMemoryErrorMonitorDb() {
 
 describe('PLAN-0045: Platform Error Monitor in Auth & Email Notifications', () => {
   describe('T3: Recipient configuration & environment toggles', () => {
-    it('exports DEFAULT_ERROR_ALERT_RECIPIENTS = ["jed@crimfig.com"] and uses it when ERROR_ALERT_EMAILS is unset', () => {
-      expect(DEFAULT_ERROR_ALERT_RECIPIENTS).toEqual(['jed@crimfig.com']);
-      const recipients = resolveErrorAlertRecipients({});
-      expect(recipients).toEqual(['jed@crimfig.com']);
-    });
-
-    it('parses and normalizes valid comma-separated ERROR_ALERT_EMAILS overrides', () => {
-      const recipients = resolveErrorAlertRecipients({
-        ERROR_ALERT_EMAILS: '  JED@crimfig.com , ops@crimfig.com , jed@crimfig.com ',
-      });
-      expect(recipients).toEqual(['jed@crimfig.com', 'ops@crimfig.com']);
-    });
-
-    it('fails closed with a clear configuration error on empty or invalid ERROR_ALERT_EMAILS overrides', () => {
-      expect(() => resolveErrorAlertRecipients({ ERROR_ALERT_EMAILS: '   ' })).toThrow(
-        /Invalid ERROR_ALERT_EMAILS override/,
-      );
-      expect(() =>
-        resolveErrorAlertRecipients({ ERROR_ALERT_EMAILS: 'jed@crimfig.com, not-an-email' }),
-      ).toThrow(/Invalid email address in ERROR_ALERT_EMAILS/);
-    });
-
-    it('disables email sending by default in staging/development unless explicitly enabled', () => {
-      const stagingCfg = resolveErrorMonitorConfig({ NODE_ENV: 'staging' });
-      expect(stagingCfg.environment).toBe('staging');
-      // PLAN-0057: staging captures error telemetry by default to populate error monitor dashboard
-      expect(stagingCfg.captureEnabled).toBe(true);
-      expect(stagingCfg.emailEnabled).toBe(false);
-
-      const prodCfg = resolveErrorMonitorConfig({
-        NODE_ENV: 'production',
-        ERROR_MONITOR_EMAIL_ENABLED: 'true',
-      });
-      expect(prodCfg.environment).toBe('production');
-      expect(prodCfg.captureEnabled).toBe(true);
-      expect(prodCfg.emailEnabled).toBe(true);
+    it('records errors only on production and staging, and emails one fixed address', () => {
+      for (const [name, on] of [['production', true], ['staging', true], ['development', false], ['test', false]] as const) {
+        const cfg = resolveErrorMonitorConfig({ NODE_ENV: name });
+        expect([cfg.environment, cfg.captureEnabled, cfg.recipients]).toEqual([name, on, ['jed@crimfig.com']]);
+      }
     });
   });
 
@@ -425,37 +392,6 @@ describe('PLAN-0045: Platform Error Monitor in Auth & Email Notifications', () =
       }
     });
 
-    it('rejects internal ingestion with missing/invalid x-internal-key or non-allowlisted service names', async () => {
-      const prevKey = process.env.ERROR_MONITOR_INTERNAL_KEY;
-      process.env.ERROR_MONITOR_INTERNAL_KEY = 'test-internal-monitor-secret-key';
-
-      try {
-        const db = createInMemoryErrorMonitorDb();
-        const emailService = Object.create(EmailService.prototype) as EmailService;
-        const service = new ErrorMonitorService(db, emailService);
-        const controller = new ErrorMonitorIngestionController(service);
-
-        await expect(
-          controller.ingestInternalEvent('wrong-key', {
-            service: 'ads-api',
-            httpMethod: 'POST',
-            route: '/api/v1/campaigns',
-            statusCode: 500,
-          }),
-        ).rejects.toThrow(/Invalid internal error monitor service key/);
-
-        await expect(
-          controller.ingestInternalEvent('test-internal-monitor-secret-key', {
-            service: 'rogue-untrusted-service',
-            httpMethod: 'POST',
-            route: '/api/v1/campaigns',
-            statusCode: 500,
-          }),
-        ).rejects.toThrow(/not an allowlisted CRIMFIG error source/);
-      } finally {
-        process.env.ERROR_MONITOR_INTERNAL_KEY = prevKey;
-      }
-    });
   });
 
   describe('T5 & T6: 30m duplicate window suppression, outbox delivery, single capture per request, and paused sources', () => {
@@ -473,8 +409,6 @@ describe('PLAN-0045: Platform Error Monitor in Auth & Email Notifications', () =
       const service = new ErrorMonitorService(db, fakeEmailService);
       const env = {
         NODE_ENV: 'production',
-        ERROR_MONITOR_CAPTURE_ENABLED: 'true',
-        ERROR_MONITOR_EMAIL_ENABLED: 'true',
       };
 
       const baseTime = new Date('2026-10-30T10:00:00.000Z');
@@ -575,7 +509,6 @@ describe('PLAN-0045: Platform Error Monitor in Auth & Email Notifications', () =
       const reflector = new Reflector();
       const interceptor = new ErrorMonitorCaptureInterceptor('billing-api', reflector, sink, {
         NODE_ENV: 'production',
-        ERROR_MONITOR_CAPTURE_ENABLED: 'true',
       });
 
       const req: any = {

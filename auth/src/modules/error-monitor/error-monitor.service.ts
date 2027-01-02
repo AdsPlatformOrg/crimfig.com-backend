@@ -16,6 +16,7 @@ import {
   errorMonitorOutbox,
   errorMonitorSources,
   errorMonitorIngestReceipts,
+  errorMonitorSettings,
 } from '@crimfig/database/schema';
 import {
   and,
@@ -173,6 +174,45 @@ export class ErrorMonitorService implements ErrorMonitorSink {
       return {id,replayed:false};
     });
   }
+  /** Errors that Ads and Billing saved in the shared database. Each one is taken once; a failed one is tried again later. */
+  async takeSourceErrors(limit=50,env:Record<string,string|undefined>=process.env){
+    const {captureEnabled,environment}=resolveErrorMonitorConfig(env);
+    if(!captureEnabled)return {taken:0,failed:0};
+    await this.db.execute(sql`UPDATE error_monitor_source_outbox SET status='dead',lease_id=NULL,lease_expires_at=NULL,last_error_code='RETRY_LIMIT_REACHED'
+      WHERE environment=${environment} AND status='processing' AND attempts>=20 AND lease_expires_at<=now()`);
+    const leaseId=randomUUID();
+    const claimed=await this.db.execute(sql`UPDATE error_monitor_source_outbox SET status='processing',lease_id=${leaseId},lease_expires_at=now()+interval '60 seconds',attempts=attempts+1
+      WHERE id IN (SELECT id FROM error_monitor_source_outbox WHERE environment=${environment} AND status IN ('pending','failed','processing') AND attempts<20
+        AND next_attempt_at<=now() AND (lease_expires_at IS NULL OR lease_expires_at<=now()) ORDER BY next_attempt_at LIMIT ${limit} FOR UPDATE SKIP LOCKED) RETURNING id,service,payload`);
+    let taken=0,failed=0;
+    for(const row of claimed.rows as {id:string;service:string;payload:SanitizedErrorMonitorEvent}[]){
+      try{
+        const [seen]=await this.db.select({id:errorMonitorIngestReceipts.id}).from(errorMonitorIngestReceipts)
+          .where(and(eq(errorMonitorIngestReceipts.environment,environment),eq(errorMonitorIngestReceipts.service,row.service),eq(errorMonitorIngestReceipts.sourceEventId,row.id))).limit(1);
+        if(!seen){const e=row.payload;await this.ingestRawEvent({...e,service:row.service,environment,route:e.normalizedRoute,context:e.sanitizedContext,sourceEventId:row.id} as RawErrorCaptureInput,env);}
+        await this.db.execute(sql`UPDATE error_monitor_source_outbox SET status='delivered',payload='{}'::jsonb,delivered_at=now(),lease_id=NULL,lease_expires_at=NULL,last_error_code=NULL WHERE id=${row.id} AND lease_id=${leaseId}`);
+        taken++;
+      }catch{
+        failed++;
+        await this.db.execute(sql`UPDATE error_monitor_source_outbox SET status=CASE WHEN attempts>=20 THEN 'dead' ELSE 'failed' END,
+          next_attempt_at=now()+least(3600,power(2,least(attempts,10))*5)*interval '1 second',last_error_code='INTAKE_FAILED',lease_id=NULL,lease_expires_at=NULL WHERE id=${row.id} AND lease_id=${leaseId}`);
+      }
+    }
+    return {taken,failed};
+  }
+  private async emailsOn(db:Pick<NodePgDatabase<typeof schema>,'select'>=this.db){
+    const [row]=await db.select({emailsOn:errorMonitorSettings.emailsOn}).from(errorMonitorSettings).limit(1);
+    return row?.emailsOn===true;
+  }
+  /** Turning emails off also cancels the ones still waiting, so turning them on later never sends old news. */
+  async setEmails(enabled:boolean,actorId:string){
+    return this.db.transaction(async tx=>{
+      await tx.insert(errorMonitorSettings).values({id:1,emailsOn:enabled,changedBy:actorId}).onConflictDoUpdate({target:errorMonitorSettings.id,set:{emailsOn:enabled,changedBy:actorId,changedAt:new Date()}});
+      if(!enabled)await tx.execute(sql`WITH stopped AS (UPDATE error_monitor_outbox SET status='cancelled',updated_at=now() WHERE status IN ('pending','failed') RETURNING group_id)
+        UPDATE error_monitor_groups SET notification_state='disabled' WHERE id IN (SELECT group_id FROM stopped)`);
+      return {emailEnabled:enabled};
+    });
+  }
   async ingestRawEvent(
     rawInput: RawErrorCaptureInput,
     env: Record<string, string | undefined> = process.env,
@@ -254,9 +294,10 @@ export class ErrorMonitorService implements ErrorMonitorSink {
       let outboxScheduled: 'none' | 'initial' | 'window_summary' = 'none';
 
       const isEligible = event.emailEligibility === 'eligible';
+      const emailEnabled = isEligible && (await this.emailsOn(tx));
       const initialNotificationState: NotificationDeliveryState = !isEligible
         ? 'excluded_by_policy'
-        : !runtimeConfig.emailEnabled
+        : !emailEnabled
           ? 'disabled'
           : 'pending';
 
@@ -299,7 +340,7 @@ export class ErrorMonitorService implements ErrorMonitorSink {
 
         group = inserted;
 
-        if (isEligible && runtimeConfig.emailEnabled && windowStartedAt && windowEndsAt) {
+        if (isEligible && emailEnabled && windowStartedAt && windowEndsAt) {
           const emailPayload = this.emailService.buildErrorAlertEmailContent({
             kind: 'initial',
             environment: event.environment,
@@ -361,7 +402,7 @@ export class ErrorMonitorService implements ErrorMonitorSink {
 
         if (!isEligible) {
           notificationState = 'excluded_by_policy';
-        } else if (!runtimeConfig.emailEnabled) {
+        } else if (!emailEnabled) {
           notificationState = 'disabled';
           if (!activeWindowValid) {
             windowStartedAt = now;
@@ -516,7 +557,7 @@ export class ErrorMonitorService implements ErrorMonitorSink {
           deviceType: event.deviceType,
           countryCode: event.countryCode,
           diagnostics: event.diagnostics || null,
-          diagnosticsExpiresAt: event.diagnostics ? new Date(Date.now()+diagnosticPolicy(env).retentionDays*86400000) : null,
+          diagnosticsExpiresAt: event.diagnostics ? new Date(Date.now()+diagnosticPolicy().retentionDays*86400000) : null,
           sanitizedContext: event.sanitizedContext,
           railwayLogUrl: event.railwayLogUrl,
           occurredAt,
@@ -542,7 +583,7 @@ export class ErrorMonitorService implements ErrorMonitorSink {
 
   async processDueOutbox(now: Date = new Date(), batchSize = 10, env:Record<string,string|undefined>=process.env) {
     const runtime=resolveErrorMonitorConfig(env);
-    if(!runtime.captureEnabled || !runtime.emailEnabled) return {processedCount:0,results:[]};
+    if(!runtime.captureEnabled || !(await this.emailsOn())) return {processedCount:0,results:[]};
     const leaseDurationMs = 60_000;
     const leaseExpiresAt = new Date(now.getTime() + leaseDurationMs);
 
@@ -757,8 +798,9 @@ export class ErrorMonitorService implements ErrorMonitorSink {
       runtimePolicy: {
         environment: runtimeConfig.environment,
         captureEnabled: runtimeConfig.captureEnabled,
-        emailEnabled: runtimeConfig.emailEnabled,
+        emailEnabled: await this.emailsOn(),
         recipientsCount: runtimeConfig.recipients.length,
+        recipients: runtimeConfig.recipients,
         suppressionWindowMinutes: Math.round(runtimeConfig.suppressionWindowMs / 60_000),
         excludedStatuses: [403, 404, 429],
       },

@@ -1,4 +1,4 @@
-import { diagnosticPolicy, sanitizedDiagnostics } from './request-diagnostics';
+import { sanitizedDiagnostics } from './request-diagnostics';
 import { createHash, randomUUID } from 'crypto';
 import { SetMetadata } from '@nestjs/common';
 import {
@@ -545,7 +545,7 @@ export function redactAndSanitizeErrorEvent(
     deviceType: input.deviceType ? sanitizeMonitorString(input.deviceType, 32) : null,
     countryCode: input.countryCode ? sanitizeMonitorString(input.countryCode, 8).toUpperCase() : null,
     sanitizedContext: sanitizeMonitorContext(input.context),
-    diagnostics: source === 'server' && diagnosticPolicy(env).enabled && input.diagnostics ? sanitizedDiagnostics(input.diagnostics) : null,
+    diagnostics: source === 'server' && input.diagnostics ? sanitizedDiagnostics(input.diagnostics) : null,
     railwayLogUrl,
     occurredAt,
   };
