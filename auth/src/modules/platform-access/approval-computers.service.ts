@@ -26,7 +26,7 @@ export class ApprovalComputersService {
   private signingKey(): string {
     const key = config.FINANCIAL_AUTH.SIGNING_PRIVATE_KEY;
     try { if (key && financialKeyId(key)) return key; } catch { /* Reported below without key details. */ }
-    throw new ServiceUnavailableException("Computer approvals are not configured");
+    throw new ServiceUnavailableException("Device approvals are not configured");
   }
   private async transaction<T>(userId: string, work: (tx: any) => Promise<T>): Promise<T> {
     return this.db.transaction(async (tx: any) => {
@@ -55,15 +55,15 @@ export class ApprovalComputersService {
   }
   /** Nothing is accepted that could not be carried out. */
   private async requireJob(tx: any) {
-    if (!(await this.jobRunning(tx))) throw new ServiceUnavailableException("Computers cannot be registered right now. Nothing was changed. Try again later.");
+    if (!(await this.jobRunning(tx))) throw new ServiceUnavailableException("Devices cannot be registered right now. Nothing was changed. Try again later.");
   }
 
   async request(userId: string, input: { requestId: string; publicKey: string; signature: string }) {
     const keyId = verifyComputerRequest({ ...input, userId });
-    if (!keyId) throw new BadRequestException("This computer's key could not be checked. Set it up again.");
+    if (!keyId) throw new BadRequestException("This device's key could not be checked. Set it up again.");
     this.signingKey();
     return this.transaction(userId, async (tx) => {
-      if (!(await isAnyPlatformAdmin(tx, userId))) throw new ForbiddenException("Only a Platform Admin can register a computer.");
+      if (!(await isAnyPlatformAdmin(tx, userId))) throw new ForbiddenException("Only a Platform Admin can register a device.");
       if ((await this.identity(tx, userId))?.active === false)
         throw new ForbiddenException("Withdrawal approval was stopped for your account. It cannot be restarted here.");
       await tx.execute(sql`UPDATE approval_computer_requests SET state='expired',updated_at=clock_timestamp()
@@ -76,7 +76,7 @@ export class ApprovalComputersService {
       const [busy] = rows(await tx.execute(sql`SELECT state,key_id FROM approval_computer_requests
         WHERE (user_id=${userId}::uuid AND state IN ('waiting','approved')) OR (key_id=${keyId} AND state IN ('waiting','approved','registered','removing','removed')) ORDER BY state LIMIT 1`));
       if (busy) throw new ConflictException(["waiting", "approved"].includes(busy.state) ? "You already have a request open." : busy.state === "registered"
-        ? "This computer is already registered." : "This computer was removed and its key cannot be used again. Set it up again.");
+        ? "This device is already registered." : "This device was removed and its key cannot be used again. Set it up again.");
       await this.requireJob(tx);
       const [{ count }] = rows(await tx.execute(sql`SELECT count(*)::integer AS count FROM approval_computer_requests WHERE user_id=${userId}::uuid AND approval IS NULL AND requested_at>clock_timestamp()-interval '24 hours' AND state<>'registered'`));
       if (count >= rules.requestsPerDay) throw new HttpException("You asked too many times today. Try again tomorrow.", 429);
@@ -105,7 +105,7 @@ export class ApprovalComputersService {
     const { totpConfigured, activeFrom } = await this.authenticator(userId);
     const others = (await this.approvers(this.db)).filter((id) => id !== userId && !samePerson.has(id));
     const ready = others.length ? rows(await this.db.execute(sql`SELECT count(DISTINCT d.user_id)::integer AS count FROM mfa_devices d WHERE d.type='TOTP' AND d.is_verified
-      AND d.revoked_at IS NULL AND d.confirmed_at<=clock_timestamp()-${policy.recoveryCooldownMs}::bigint*interval '1 millisecond'
+      AND d.revoked_at IS NULL AND d.confirmed_at<=clock_timestamp()-${policy.computerApprovalWaitMs}::bigint*interval '1 millisecond'
       AND d.user_id IN (${sql.join(others.map((id) => sql`${id}::uuid`), sql`,`)})`))[0].count : 0;
     const who = (r: any) => ({ id: r.id, name: r.name as string | null, email: r.email as string });
     return {
@@ -211,10 +211,10 @@ export class ApprovalComputersService {
     const key = this.signingKey();
     const work = async (tx: any, ownOnly: boolean) => {
       const [request] = rows(await tx.execute(sql`SELECT * FROM approval_computer_requests WHERE id=${id}::uuid FOR UPDATE`));
-      if (!request) throw new NotFoundException("Computer not found");
+      if (!request) throw new NotFoundException("Device not found");
       if (ownOnly && request.user_id !== userId) throw new BadRequestException("Enter the code from your authenticator app.");
       // A removal that is still waiting can be signed again, for example after Auth's signing key changed.
-      if (!["registered", "removing"].includes(request.state)) throw new ConflictException("This computer is not registered now. Refresh the list.");
+      if (!["registered", "removing"].includes(request.state)) throw new ConflictException("This device is not registered now. Refresh the list.");
       const order = signComputerOrder({ kind: "remove", requestId: id, keyId: request.key_id, publicKey: request.public_key, actorId: request.user_id,
         personId: await this.person(tx, request.user_id), deciderId: userId, deciderPersonId: await this.person(tx, userId), issuedAt: Date.now() }, key);
       await tx.execute(sql`UPDATE approval_computer_requests SET state='removing',removed_by=${userId}::uuid,removal=${JSON.stringify(order)}::jsonb,updated_at=clock_timestamp() WHERE id=${id}::uuid`);
