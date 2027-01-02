@@ -260,6 +260,7 @@ export function documentValidatedDto(dto: AnyConstructor) {
     },['name','ads']));
     if (dto.name === 'SubmissionReviewDto' && property === 'rejectedAds') schema = array(object({ id: { type: 'string', format: 'uuid' }, ...reviewReason.properties }, ['id']));
     if (dto.name === 'SubmissionReviewDto' && property === 'rejectCampaign') schema = reviewReason;
+    if (dto.name === 'PoliticalChangesDto' && property === 'changes') schema = array(object({ type: enumeration('website', 'slot'), id: { type: 'string', format: 'uuid' }, value: enumeration('on', 'off', 'website'), expected: enumeration('on', 'off', 'website') }));
     for (const [rule, key] of [['min', 'minimum'], ['max', 'maximum'], ['minLength', 'minLength'], ['maxLength', 'maxLength'], ['arrayMaxSize', 'maxItems']] as const) {
       const meta = rules.find(m => m.name === rule);
       if (meta) { if (meta.each && schema.items) schema.items[key] = meta.constraints[0]; else schema[key] = meta.constraints[0]; }

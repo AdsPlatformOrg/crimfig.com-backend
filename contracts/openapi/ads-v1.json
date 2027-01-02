@@ -23440,7 +23440,43 @@
         "properties": {
           "changes": {
             "items": {
-              "type": "string"
+              "additionalProperties": true,
+              "properties": {
+                "expected": {
+                  "enum": [
+                    "on",
+                    "off",
+                    "website"
+                  ],
+                  "type": "string"
+                },
+                "id": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "website",
+                    "slot"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "enum": [
+                    "on",
+                    "off",
+                    "website"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "id",
+                "value",
+                "expected"
+              ],
+              "type": "object"
             },
             "maxItems": 1000,
             "type": "array"
