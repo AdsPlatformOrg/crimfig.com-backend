@@ -2,37 +2,8 @@ import { AsyncLocalStorage } from "async_hooks";
 
 const secretKey =
   /password|passcode|otp|secret|credential|token|authorization|cookie|api.?key|private.?key|signature|cvv|cvc|card|^pin$|^pan$|connection|database.?url|raw.?body/i;
-export function diagnosticPolicy(
-  env: Record<string, string | undefined> = process.env,
-) {
-  const retentionDays = Number(
-      env.ERROR_MONITOR_DIAGNOSTICS_RETENTION_DAYS || 14,
-    ),
-    maxBytes = Number(env.ERROR_MONITOR_DIAGNOSTICS_MAX_BYTES || 131072);
-  const perMinute = Number(env.ERROR_MONITOR_DIAGNOSTICS_PER_MINUTE || 100);
-  if (
-    !Number.isInteger(retentionDays) ||
-    retentionDays < 1 ||
-    retentionDays > 30 ||
-    !Number.isInteger(maxBytes) ||
-    maxBytes < 32768 ||
-    maxBytes > 131072
-  )
-    throw Error("Invalid diagnostic retention or byte limit");
-  if (
-    env.ERROR_MONITOR_DIAGNOSTICS_ENABLED &&
-    !["true", "false"].includes(env.ERROR_MONITOR_DIAGNOSTICS_ENABLED)
-  )
-    throw Error("Invalid diagnostic enable flag");
-  if (!Number.isInteger(perMinute) || perMinute < 1 || perMinute > 1000)
-    throw Error("Invalid diagnostic rate limit");
-  return {
-    enabled: env.ERROR_MONITOR_DIAGNOSTICS_ENABLED !== "false",
-    retentionDays,
-    maxBytes,
-    perMinute,
-  };
-}
+const POLICY = Object.freeze({ retentionDays: 14, maxBytes: 131072, perMinute: 100 });
+export const diagnosticPolicy = () => POLICY;
 const rates = new Map<string, { minute: number; count: number }>();
 export function reserveDiagnosticCapture(service: string, now = Date.now()) {
   const minute = Math.floor(now / 60000),

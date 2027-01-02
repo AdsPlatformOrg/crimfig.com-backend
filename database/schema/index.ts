@@ -98,3 +98,4 @@ export * from './account_deletion';
 export * from './account_deletion_steps';
 export * from './email_news';
 export * from './reward_pots';
+export * from './error_monitor_settings';

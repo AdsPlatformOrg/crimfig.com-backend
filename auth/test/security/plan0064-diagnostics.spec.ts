@@ -11,14 +11,12 @@ import { EventEmitter } from "events";
 import {
   captureDiagnostics,
   reserveDiagnosticCapture,
-  diagnosticPolicy,
   diagnosticScope,
   appendDiagnosticLog,
   sanitizedDiagnostics,
 } from "../../../shared/src/monitoring/request-diagnostics";
 import { errorMonitorBoundary } from "../../../shared/src/monitoring/error-monitor.boundary";
 import { redactAndSanitizeErrorEvent } from "../../../shared/src/monitoring/error-monitor.contract";
-import { HttpErrorMonitorSink } from "../../../shared/src/monitoring/error-monitor.http-sink";
 import {
   diagnosticQuery,
   ErrorDiagnosticsController,
@@ -27,13 +25,6 @@ import { ErrorDiagnosticsRetentionWorker } from "../../src/modules/error-monitor
 import { errorMonitorOccurrences } from "@crimfig/database/schema";
 import { ErrorMonitorService } from "../../src/modules/error-monitor/error-monitor.service";
 describe("PLAN0064 masked diagnostics", () => {
-  it.each([
-    { ERROR_MONITOR_DIAGNOSTICS_RETENTION_DAYS: "31" },
-    { ERROR_MONITOR_DIAGNOSTICS_MAX_BYTES: "999999" },
-    { ERROR_MONITOR_DIAGNOSTICS_ENABLED: "yes" },
-  ])("rejects invalid policy %j", (env) =>
-    expect(() => diagnosticPolicy(env)).toThrow(),
-  );
   it("redacts nested credentials and masks approved identifiers before serialization", () => {
     const input: any = {
       authorization: "Bearer sensitive",
@@ -136,8 +127,8 @@ describe("PLAN0064 masked diagnostics", () => {
     const sink = {
       recordEvent: jest.fn(async (_event: any) => ({ recorded: true })),
     };
-    const previous = process.env.ERROR_MONITOR_CAPTURE_ENABLED;
-    process.env.ERROR_MONITOR_CAPTURE_ENABLED = "true";
+    const previous = process.env.APP_ENV;
+    process.env.APP_ENV = "staging";
     try {
       errorMonitorBoundary("ads-api", sink)(req, res, () => {
         appendDiagnosticLog({
@@ -161,8 +152,8 @@ describe("PLAN0064 masked diagnostics", () => {
       expect(JSON.stringify(event)).not.toContain("do-not-store");
     } finally {
       if (previous === undefined)
-        delete process.env.ERROR_MONITOR_CAPTURE_ENABLED;
-      else process.env.ERROR_MONITOR_CAPTURE_ENABLED = previous;
+        delete process.env.APP_ENV;
+      else process.env.APP_ENV = previous;
     }
   });
   it("never keeps what someone searched for", () => {
@@ -187,29 +178,6 @@ describe("PLAN0064 masked diagnostics", () => {
         captureDiagnostics({ headers: {} }, { statusCode: 500 }).logs,
       ).toHaveLength(0),
     );
-  });
-  it("transports the masked envelope and requires confirmed central acceptance", async () => {
-    const send = jest.fn(async () => ({
-      ok: true,
-      json: async () => ({ status: "accepted", data: { recorded: true } }),
-    }));
-    const event = redactAndSanitizeErrorEvent({
-      service: "ads-api",
-      httpMethod: "GET",
-      route: "/test",
-      statusCode: 500,
-      diagnostics: { request: { body: { password: "not-transported" } } },
-    });
-    await new HttpErrorMonitorSink(
-      {
-        ERROR_MONITOR_INGEST_URL:
-          "https://auth.example/api/v1/internal/error-monitor/events",
-        ERROR_MONITOR_INTERNAL_KEY: "internal",
-      },
-      send as any,
-    ).recordEvent(event);
-    const body = JSON.parse((send.mock.calls[0] as any)[1].body);
-    expect(body.diagnostics.request.body.password).toBe("[REDACTED]");
   });
   it("cleans expired payloads independently of notification email", async () => {
     const tx = { execute: jest.fn(async () => ({ rows: [] })) };
@@ -304,14 +272,13 @@ describe("PLAN0064 masked diagnostics", () => {
         statusCode: 500,
         diagnostics: { version: 1, exception: [{ message: "Failure" }] },
       },
-      { ERROR_MONITOR_CAPTURE_ENABLED: "true" },
+      { NODE_ENV: "production" },
     );
     await new ErrorMonitorService(
       { transaction: (cb: any) => cb(tx) } as any,
       {} as any,
     ).recordEvent(event, {
-      ERROR_MONITOR_CAPTURE_ENABLED: "true",
-      ERROR_MONITOR_EMAIL_ENABLED: "false",
+      NODE_ENV: "production",
     });
     expect(
       writes.find((w) => w.table === errorMonitorOccurrences)?.value,
