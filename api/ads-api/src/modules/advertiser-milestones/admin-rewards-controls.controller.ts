@@ -38,13 +38,6 @@ class ReserveTransferDto {
   @IsUUID() requestId: string;
 }
 
-class OperatingProceedsDto {
-  @IsInt() @IsPositive() amountCents: number;
-  @IsString() @MinLength(3) @MaxLength(128) sourceRef: string;
-  @IsString() @MinLength(3) @MaxLength(500) reason: string;
-  @IsUUID() requestId: string;
-}
-
 class ManualCommitmentDto {
   @IsIn(['platform_operating_reserve', 'promotional_ad_reserve', 'rewards_fund_available', 'cfig_conversion_reserve'])
   targetPool: ReserveBucket;
@@ -92,17 +85,6 @@ export class AdminRewardsControlsController {
     return {
       status: 'success',
       data: await this.controls.transferBetweenReserves(req.user.sub, body),
-    };
-  }
-
-  @AdsRoles('super_admin')
-  @Post('reserves/operating-proceeds')
-  @Header('Cache-Control', 'no-store')
-  @ApiOperation({ summary: 'Record verified realized platform proceeds into Platform Operating Reserve' })
-  async recordOperatingProceeds(@Req() req: any, @Body() body: OperatingProceedsDto) {
-    return {
-      status: 'success',
-      data: await this.controls.recordOperatingProceeds(req.user.sub, body),
     };
   }
 

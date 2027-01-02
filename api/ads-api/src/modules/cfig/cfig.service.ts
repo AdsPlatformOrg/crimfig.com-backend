@@ -124,12 +124,31 @@ export class CfigService {
         sql`SELECT coalesce(sum(pending_delta),0)::text AS pending,coalesce(sum(available_delta),0)::text AS available,coalesce(sum(invalid_delta),0)::text AS invalid,coalesce(sum(converted_delta),0)::text AS converted FROM cfig_ledger WHERE (${promoterId ?? null}::uuid IS NULL OR promoter_id=${promoterId ?? null}::uuid)`,
       ),
     );
-    return {
-      ...(await this.status()),
+    const status = await this.status();
+    const answer = {
       balances: { ...balance },
       units: "micro-cfig",
       backedValue: null,
     };
+    if (!promoterId) return { ...status, ...answer };
+    // Budgets and funding notes are for Platform Admin only. A publisher gets the earning rules.
+    const { housePolicy, conversionReason: _reason, ...open } = status;
+    const { monthlyBudgetUsdCents: _budget, maxOutstandingUsdCents: _limit, ...rules } = housePolicy;
+    return {
+      ...open,
+      housePolicy: rules,
+      earningStarted: await this.earningStarted(),
+      ...answer,
+    };
+  }
+  /** $cfig has started once a first day of rewards was closed. The switch alone pays nobody. */
+  private async earningStarted() {
+    const [found] = rows(
+      await this.db.execute(
+        sql`SELECT EXISTS(SELECT 1 FROM cfig_finalizations) AS started`,
+      ),
+    );
+    return found?.started === true;
   }
   async history(promoterId: string | undefined, page: number) {
     if (!Number.isSafeInteger(page) || page < 1 || page > 100000)
@@ -139,7 +158,10 @@ export class CfigService {
         sql`SELECT id,event_id,promoter_id,policy_id,kind,pending_delta::text,available_delta::text,invalid_delta::text,converted_delta::text,reason,created_at FROM cfig_ledger WHERE (${promoterId ?? null}::uuid IS NULL OR promoter_id=${promoterId ?? null}::uuid) ORDER BY created_at DESC,id DESC LIMIT 26 OFFSET ${(page - 1) * 25}`,
       ),
     );
-    return { items: data.slice(0, 25), page, hasNext: data.length > 25 };
+    const items = data.slice(0, 25);
+    // The reason is a staff note. A publisher's own history never carries it.
+    if (promoterId) for (const item of items) delete item.reason;
+    return { items, page, hasNext: data.length > 25 };
   }
   async policies() {
     return rows(

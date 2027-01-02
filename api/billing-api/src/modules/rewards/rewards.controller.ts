@@ -64,7 +64,13 @@ export class RewardsController {
     } catch {
       // Fallback when switch table is absent in lightweight unit fixtures
     }
+    // Points have started once an approved amount is there to pay them. The switch alone pays nobody.
+    const startedResult: any = await this.db.execute(
+      sql`SELECT EXISTS(SELECT 1 FROM reward_program_allocations WHERE program='paid_performance' AND approved_at IS NOT NULL) AS started`,
+    );
+    const earningStarted = (startedResult?.rows?.[0] ?? startedResult?.[0])?.started === true;
     return {
+      earningStarted,
       paidEarningEnabled: gate('paid', process.env, paidSwitchOn),
       availablePoints: balance.availablePoints,
       pendingPoints: balance.pendingPoints,

@@ -169,7 +169,7 @@ export class ProgramControlsService {
       actorCapabilities: {
         canManualSeedCommitment: isSuperAdmin,
         canTransferReserves: isSuperAdmin,
-        canRecordOperatingProceeds: isSuperAdmin,
+        canRecordOperatingProceeds: false,
         canTurnSwitchesOn: isSuperAdmin,
       },
       limits: {
@@ -778,6 +778,8 @@ export class ProgramControlsService {
    * Record realized platform proceeds into Platform Operating Reserve (PLAN-0155 G01).
    * Verifies sourceRef against an actual completed ads_settlement_batches receipt and prevents
    * crediting unverified proceeds or consuming the same settlement batch proceeds twice.
+   * PLAN-0234: no route calls this. Before the 72-hour check a batch shows nothing paid to publishers,
+   * so it could count their share as CRIMFIG's. Automatic refills replace it.
    */
   async recordOperatingProceeds(
     actorId: string,
