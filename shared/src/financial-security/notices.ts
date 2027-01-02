@@ -16,8 +16,8 @@ export function noticeText(kind: AuthorityNotice, audience: 'actor' | 'security'
     withdrawals_lift_requested: ['Your approval is needed to allow withdrawals', `Another administrator asked to allow withdrawals again. Open Security in the Billing administration console and approve within 30 minutes.`],
     paystack_balance_low: ['Paystack balance is too low', 'An approved withdrawal is waiting because the Paystack balance cannot cover it. Add money to Paystack. It is sent automatically while its approval is valid.'],
     payout_unconfirmed: ['A withdrawal result is not confirmed', 'Paystack has not confirmed whether a withdrawal was sent. Its money stays locked and nothing is sent again. Check the transfer in Paystack.'],
-    device_registered: ['Approval computer registered', `A computer was registered for ${audience === 'actor' ? 'you' : 'an administrator'}. It can approve withdrawals 48 hours after this, and only with Withdrawal approvals access that is also at least 48 hours old. If this is wrong, remove the computer on the Security page in the Billing administration console.`],
-    device_revoked: ['Approval computer removed', `A computer can no longer approve withdrawals for ${audience === 'actor' ? 'you' : 'an administrator'}.`],
+    device_registered: ['Approval device registered', `A device was registered for ${audience === 'actor' ? 'you' : 'an administrator'}. It can approve withdrawals 48 hours after this, and only with Withdrawal approvals access that is also at least 48 hours old. If this is wrong, remove the device on the Security page in the Billing administration console.`],
+    device_revoked: ['Approval device removed', `A device can no longer approve withdrawals for ${audience === 'actor' ? 'you' : 'an administrator'}.`],
   }[kind];
   return { subject: `${environment === 'test' ? '[Test] ' : ''}CRIMFIG: ${text[0]}`,
     text: `${text[1]}\n\nTime: ${when}\n\nIf you did not expect this, freeze withdrawals in the Billing administration console and tell the other administrators right away.` };
