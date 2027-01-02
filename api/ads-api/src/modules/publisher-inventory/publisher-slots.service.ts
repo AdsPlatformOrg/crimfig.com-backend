@@ -87,7 +87,7 @@ export function buildSlotEmbed(slot: typeof adstationSlots.$inferSelect, website
   ).replace(/\/$/, '');
 
   const slotSnippet = [
-    `<!-- CrimFig Ad Slot: ${slot.slotTagId} -->`,
+    `<!-- CRIMFIG Ad Slot: ${slot.slotTagId} -->`,
     `<!-- If you have a visitor consent choice, supply it before loading the SDK. The default is unknown. -->`,
     `<ins class="crimfig-pub-slot"`,
     `     style="display:block;min-height:0;"`,
@@ -345,7 +345,7 @@ export class PublisherSlotsService {
       let nextSlotType = slot.slotType;
       let nextDeliveryPreference = dto.slotDeliveryPreference === undefined ? slot.slotDeliveryPreference : dto.slotDeliveryPreference;
       if (dto.adstationEnabled === true && !canShowDirectAds(slot.slotType)) {
-        if (slot.slotType !== 'network') throw new BadRequestException('This slot is reserved for CrimFig Network ads.');
+        if (slot.slotType !== 'network') throw new BadRequestException('This slot is reserved for CRIMFIG Network ads.');
         nextSlotType = 'hybrid';
       } else if (dto.adstationEnabled === false && canShowDirectAds(slot.slotType)) {
         if (slot.slotType === 'direct') throw new BadRequestException('This slot was created for sponsor ads only. Choose Full to show only Network ads.');

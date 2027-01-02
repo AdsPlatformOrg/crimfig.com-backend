@@ -84,7 +84,7 @@ export class SubscriptionPaymentsService {
     if (!subscriptionForSale(price.appSlug, price.planId)) throw new ConflictException('This plan is not for sale yet. You have not been charged.');
     const quote = await this.rates.forPayer(), ngnKobo = quote ? koboFor(price.cents, quote.buyMicros) : 0;
     if (!quote || !Number.isSafeInteger(ngnKobo) || ngnKobo <= 0 || ngnKobo > 2147483647) {
-      throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CrimFig rate is not available, so this payment did not start. You have not been charged.' });
+      throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CRIMFIG rate is not available, so this payment did not start. You have not been charged.' });
     }
     const unpaid = await this.unpaidExpired(input.userId, price.appSlug);
     const claim = await this.db.transaction(async tx => {
@@ -269,7 +269,7 @@ export class SubscriptionPaymentsService {
       return data.status === 'success' ? this.complete(reference, data) : this.view(prior);
     }
     const quote = await this.rates.payment();
-    if (!quote) throw new ServiceUnavailableException('CrimFig rate unavailable for this renewal');
+    if (!quote) throw new ServiceUnavailableException('CRIMFIG rate unavailable for this renewal');
     const ngnKobo = koboFor(found.priceUsdCents, quote.buyMicros);
     const domain = this.provider.paymentDomain();
     const claim = await this.db.transaction(async tx => {

@@ -36,7 +36,7 @@ export class CrimfigRateService {
   }
   async current(db: Db = this.db): Promise<CrimfigRate> {
     const rate = await this.currentOrNull(db);
-    if (!rate) throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CrimFig rate is not available right now. Try again later.' });
+    if (!rate) throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CRIMFIG rate is not available right now. Try again later.' });
     return rate;
   }
   /** For new payments to CrimFig. Null before the first good rate and after 5 days without a new one. */

@@ -9,10 +9,10 @@ export class ExchangeRateController {
   constructor(private readonly rates: CrimfigRateService) {}
 
   @Get('current')
-  @ApiOperation({ summary: 'The CrimFig rate in naira per dollar: buy for payments to us, sell for withdrawals. Both are the last good rates' })
+  @ApiOperation({ summary: 'The CRIMFIG rate in naira per dollar: buy for payments to us, sell for withdrawals. Both are the last good rates' })
   async getCurrentRate() {
     const rate = await this.rates.payment(), sell = await this.rates.currentOrNull();
-    if (!rate || !sell) throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CrimFig rate is not available right now. Try again later.' });
+    if (!rate || !sell) throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CRIMFIG rate is not available right now. Try again later.' });
     return { status: 'success', data: { baseCurrency: 'USD', targetCurrency: 'NGN', buyRate: rate.buy, sellRate: sell.sell, rateId: rate.rateId,
       fetchedAt: rate.fetchedAt, providerUpdatedAt: rate.providerUpdatedAt } };
   }
@@ -35,7 +35,7 @@ export class ExchangeRateController {
       throw new BadRequestException('Say whether this is for a payment or a withdrawal');
     }
     const fx = use === 'withdrawal' ? await this.rates.current() : await this.rates.payment();
-    if (!fx) throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CrimFig rate is not available right now. Try again later.' });
+    if (!fx) throw new ServiceUnavailableException({ statusCode: 503, code: 'RATE_PAUSED', message: 'The CRIMFIG rate is not available right now. Try again later.' });
     const micros = use === 'withdrawal' ? fx.sellMicros : fx.buyMicros, rate = use === 'withdrawal' ? fx.sell : fx.buy;
     const cents = usdCents !== undefined ? amount : Number(BigInt(amount) * 1_000_000n / micros), kobo = usdCents !== undefined ? koboFor(amount, micros) : amount;
     if (!Number.isSafeInteger(kobo)) throw new BadRequestException('This amount is too large');
@@ -43,7 +43,7 @@ export class ExchangeRateController {
   }
 
   @Get('history')
-  @ApiOperation({ summary: 'Past CrimFig rates, newest first' })
+  @ApiOperation({ summary: 'Past CRIMFIG rates, newest first' })
   async getHistory(@Query('limit') limit?: string) {
     if (limit !== undefined && (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 100)) throw new BadRequestException('History limit must be between 1 and 100');
     return { status: 'success', data: await this.rates.history(limit === undefined ? 30 : Number(limit)) };

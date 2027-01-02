@@ -1,7 +1,7 @@
-# Crimfig Design System & Brand Guidelines
+# CRIMFIG Design System & Brand Guidelines
 > **Version:** 1.0 · **Created:** 2026-08-08 · **Maintained by:** Design & Frontend Teams
 >
-> This is the **single source of truth** for all visual design decisions across the Crimfig Ecosystem.
+> This is the **single source of truth** for all visual design decisions across the CRIMFIG Ecosystem.
 > All frontend developers (web and mobile) must reference this document before writing any UI code.
 > All design tokens defined here should be mirrored in the shared design token package at `frontend/shared/design-tokens/`.
 
@@ -9,7 +9,7 @@
 
 ## 1. Brand Identity
 
-**Brand Name:** CrimFig
+**Brand Name:** CRIMFIG
 **Brand Voice:** Modern · Confident · Clean · African
 **Platform Target:** Nigeria-first, Africa-wide. Design must be culturally neutral and accessible across all African regions and devices (including low-end Android phones).
 
@@ -19,7 +19,7 @@
 
 ### Primary Font: Poppins
 
-Poppins is the **only approved typeface** for all CrimFig digital products. It is a geometric modern sans-serif available from Google Fonts and must be loaded via `@fontsource/poppins` in production (not a CDN link) to guarantee offline availability and performance.
+Poppins is the **only approved typeface** for all CRIMFIG digital products. It is a geometric modern sans-serif available from Google Fonts and must be loaded via `@fontsource/poppins` in production (not a CDN link) to guarantee offline availability and performance.
 
 | Use | Font | Weight | Weight Name |
 |---|---|---|---|
@@ -127,7 +127,7 @@ background: linear-gradient(180deg, transparent 0%, rgba(23, 27, 42, 0.85) 100%)
 
 ### ⚠️ Critical Rule: No Multi-Coloured Icons in the Same Section
 
-> **This rule is non-negotiable across all Crimfig apps.**
+> **This rule is non-negotiable across all CRIMFIG apps.**
 >
 > Within any given UI section, card group, navigation bar, sidebar, or tab bar, **all icons must use a single, consistent colour**. Mixing icon colours within the same section is strictly prohibited.
 
@@ -338,7 +338,7 @@ One shared menu component serves all three apps. Do not build a menu inside one 
 ## 10. Theme & Mode Strategy: Light Theme by Default
 
 ### ⚠️ Core Principle: White Background by Default
-> **CrimFig prioritizes a crisp, high-contrast white and soft-gray background across all web and mobile applications.**
+> **CRIMFIG prioritizes a crisp, high-contrast white and soft-gray background across all web and mobile applications.**
 >
 > - **Public and sign-in pages:** white page background.
 > - **Signed-in screens in Ads, Billing and Account:** soft gray page (`#F8FAFC`) with white cards. A screen changes when PLAN-0209 reaches it. (JED, 2026-12-29)
@@ -452,18 +452,18 @@ Ads, Billing and Auth share one file: `shared/ui/styles/tokens.css` in the front
 
 ## 12. Per-App Theme Identity
 
-While all apps share the same base Crimfig brand system, each sub-app may have a subtle **accent identity** layered on top of the core crimson brand — useful for helping users visually distinguish which Crimfig product they are in.
+While all apps share the same base CRIMFIG brand system, each sub-app may have a subtle **accent identity** layered on top of the core crimson brand — useful for helping users visually distinguish which CRIMFIG product they are in.
 
 | App | Subdomain | Accent Overlay Idea | Primary Identity |
 |---|---|---|---|
-| Auth (SSO) | auth.crimfig.com | Pure Crimfig crimson — no overlay | Brand flagship |
+| Auth (SSO) | auth.crimfig.com | Pure CRIMFIG crimson — no overlay | Brand flagship |
 | Ads | ads.crimfig.com | Deep navy + crimson | Professional / B2B |
 | Chat | chat.crimfig.com | Crimson + warm off-white | Friendly / Conversational |
 | Reels | reels.crimfig.com | Crimson + dark cinematic black | Entertainment |
 | Stream | stream.crimfig.com | Crimson + purple-tinted dark | Live / Broadcast |
 | Tetris | tetrisgame.crimfig.com | Crimson + neon green accents | Gaming / Fun |
 
-> Accent overlays are **additive only** — they never replace or conflict with the core brand colours. The logo, primary CTAs, and wordmark always remain in the Crimfig Crimson family.
+> Accent overlays are **additive only** — they never replace or conflict with the core brand colours. The logo, primary CTAs, and wordmark always remain in the CRIMFIG Crimson family.
 
 ---
 
@@ -629,11 +629,11 @@ export function EmptyState({
 
 ## 16. Modern UI Patterns & Replacement Component Standards
 
-To guarantee that all CrimFig interfaces feel modern, fluid, responsive, and state-of-the-art, engineering workflows should adhere to modern UI patterns. Older web interface idioms have modern equivalents that improve progressive disclosure, mobile responsiveness, accessibility, and cognitive load.
+To guarantee that all CRIMFIG interfaces feel modern, fluid, responsive, and state-of-the-art, engineering workflows should adhere to modern UI patterns. Older web interface idioms have modern equivalents that improve progressive disclosure, mobile responsiveness, accessibility, and cognitive load.
 
 ### Component Evolution & Equivalents Reference
 
-| Legacy / Older UI Feature | Modern Equivalent Component / Pattern | CrimFig Design Directive & Use Case |
+| Legacy / Older UI Feature | Modern Equivalent Component / Pattern | CRIMFIG Design Directive & Use Case |
 |---|---|---|
 | **Wizards** | **Step-by-step flows, guided journeys** | Multi-stage onboarding or creation (e.g. ad campaign builder, publication review). Keep users oriented with clear milestone indicators, linear progress, and contextual recovery. |
 | **Modal dialogs** | **Dialogs, drawers, bottom sheets** | Responsive interaction: use centered accessible dialogs on desktop, sliding bottom sheets / side drawers on mobile viewports (<= 375px) for natural thumb interaction. |
