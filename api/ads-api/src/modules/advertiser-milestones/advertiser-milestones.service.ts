@@ -141,7 +141,7 @@ export class AdvertiserMilestonesService {
       const consumedBonusCents = bonusClaims.reduce((s: number, c: any) => s + Number(c.consumed_credit_cents ?? 0), 0);
       const lifetimeClaimedCents = bonusClaims.reduce((s: number, c: any) => s + Number(c.credit_cents ?? 0), 0);
 
-      const definitions = decisions.map(({ qualified, heldByInvestigation, ...definition }) => {
+      const definitions = decisions.map(({ qualified, heldByInvestigation, maxPromoterEarningsCents: _cost, ...definition }) => {
         const claim = claimedByTier.get(definition.tier);
         const legacyPaid = legacyMonetaryTiers.has(definition.tier);
         const earnedBadge = awards.rows.some(award => award.milestone_id === definition.tier && award.state === 'qualified');
@@ -167,7 +167,6 @@ export class AdvertiserMilestonesService {
           milestoneId: d.tier,
           title: d.title,
           bonusCreditCents: d.bonusCreditCents,
-          maxPromoterEarningsCents: d.maxPromoterEarningsCents,
           isPrestige: d.isPrestige,
         }));
 
@@ -177,14 +176,11 @@ export class AdvertiserMilestonesService {
         monetaryProgram: {
           status: !bonusSwitchOn
             ? 'paused_by_admin'
-            : !deliverySwitchOn
+            : !deliverySwitchOn || promoRemainingCents <= 0
               ? 'claims_active_delivery_paused'
-              : promoRemainingCents <= 0
-                ? 'claims_active_reserve_pacing'
-                : 'active',
+              : 'active',
           bonusClaimsEnabled: bonusSwitchOn,
           bonusDeliveryEnabled: deliverySwitchOn,
-          promotionalReserveAvailableCents: promoRemainingCents,
           reason: !bonusSwitchOn
             ? 'Bonus Ad Credit claims are temporarily paused.'
             : !deliverySwitchOn || promoRemainingCents <= 0

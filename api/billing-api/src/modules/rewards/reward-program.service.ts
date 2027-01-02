@@ -1251,7 +1251,7 @@ export class RewardProgramService {
         termsVersion: c.policy_snapshot.policyVersion,
       })),
       notice:
-        "Eligibility and reconciled capacity are checked atomically at conversion; displayed totals are not a funding promise.",
+        "We check your $cfig again when you change it into points.",
     };
   }
   async receipt(userId: string, requestId: string) {
