@@ -1,6 +1,8 @@
 # Backend repository guide
 
-In the full Crimfig workspace, also follow the main agent guide at `../.agents/AGENTS.md`.
+In the full CRIMFIG workspace, also follow the main agent guide at `../.agents/AGENTS.md`.
+
+Write the name **CRIMFIG** everywhere people read it: emails, messages, ads and payment pages (JED, 2027-01-02). Code names, headers, web addresses and saved values keep their spelling. `auth/test/security/brand-name.spec.ts` checks this.
 
 ## Tests
 

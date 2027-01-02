@@ -1,4 +1,4 @@
-# Crimfig backend
+# CRIMFIG backend
 
 Start with the [repository guide](AGENTS.md).
 

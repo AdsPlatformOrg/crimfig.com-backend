@@ -84,7 +84,7 @@ export class WalletService {
         totalKobo,
         totalAmount: totalKobo! / 100,
         exchangeRate: rate.sell,
-        rateSource: 'CrimFig rate',
+        rateSource: 'CRIMFIG rate',
       },
       /** Naira per dollar for adding money. Null only before the first good rate. */
       buyRate: pay?.buy ?? null,
@@ -134,7 +134,7 @@ export class WalletService {
         const fx=await this.rates.forPayer(),ngnKobo=fx?koboFor(usdCents,fx.buyMicros):0;
         if(!fx||!Number.isSafeInteger(ngnKobo)||ngnKobo<=0||ngnKobo>2147483647)throw new Error('Invalid quote');
         return {fx,ngnKobo};
-      }catch{throw new ServiceUnavailableException({code:'FUNDING_QUOTE_UNAVAILABLE',message:'The CrimFig rate is not available, so this payment did not start. Try again later.',fundingOutcome:'not_started'});}
+      }catch{throw new ServiceUnavailableException({code:'FUNDING_QUOTE_UNAVAILABLE',message:'The CRIMFIG rate is not available, so this payment did not start. Try again later.',fundingOutcome:'not_started'});}
     })();
     const claim = await this.db.transaction(async tx => {
       await tx.execute(sql`set local lock_timeout = '5s'`);

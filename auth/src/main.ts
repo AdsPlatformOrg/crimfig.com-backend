@@ -88,7 +88,7 @@ async function bootstrap() {
       SwaggerModule.createDocument(
         app,
         new DocumentBuilder()
-          .setTitle('CrimFig Auth API')
+          .setTitle('CRIMFIG Auth API')
           .setDescription('OAuth2/OIDC, JWT, MFA, Organization & Consent management')
           .setVersion('1.0')
           .addBearerAuth()
@@ -104,7 +104,7 @@ async function bootstrap() {
   }
 
   registerApiWelcomeRoute(app, {
-    service: 'CrimFig Auth API',
+    service: 'CRIMFIG Auth API',
     code: 'auth-api',
     description: 'OAuth2/OIDC, JWT, MFA, Organization & Consent management',
     version: '1.0',
