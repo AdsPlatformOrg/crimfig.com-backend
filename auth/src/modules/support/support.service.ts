@@ -17,7 +17,7 @@ const waitingSince = sql`CASE WHEN t.status IN ('open','in_progress') THEN coale
 const staffColumns = sql`${ticketColumns},t.priority,t.assigned_to_staff_id,${nameOf('ap')} AS assigned_name,${nameOf('cp')} AS customer_name,u.email AS customer_email,u.is_email_verified AS email_updates,${waitingSince} AS waiting_since`;
 const staffTables = sql`support_tickets t JOIN users u ON u.id=t.user_id LEFT JOIN individual_profiles cp ON cp.user_id=t.user_id LEFT JOIN individual_profiles ap ON ap.user_id=t.assigned_to_staff_id`;
 /** Finds the item only if this person owns it. */
-const ownedItem: Record<string, (id: string, userId: string) => ReturnType<typeof sql>> = {
+const ownedItem: Record<string, ((id: string, userId: string) => ReturnType<typeof sql>) | undefined> = {
  campaign: (id, userId) => sql`SELECT title AS name FROM ads_campaigns WHERE id=${id}::uuid AND advertiser_id=${userId}::uuid`,
  website: (id, userId) => sql`SELECT w.domain AS name FROM ads_promoter_websites w JOIN ads_promoters p ON p.id=w.promoter_id WHERE w.id=${id}::uuid AND p.user_id=${userId}::uuid`,
  slot: (id, userId) => sql`SELECT s.name FROM adstation_slots s JOIN ads_promoters p ON p.id=s.promoter_id WHERE s.id=${id}::uuid AND p.user_id=${userId}::uuid`,
@@ -40,7 +40,7 @@ export class SupportService {
  }
  private async about(conn: any, item: string | null, userId: string): Promise<{kind: string; name: string} | null> {
   const [kind,id]=(item??'').split(':'); const find=ownedItem[kind];
-  const row=find && id ? (await conn.execute(find(id,userId))).rows[0] : null;
+  const row=find ? (await conn.execute(find(id,userId))).rows[0] : null;
   return row ? {kind,name:row.name} : null;
  }
  async create(userId: string, dto: CreateSupportDto) {
