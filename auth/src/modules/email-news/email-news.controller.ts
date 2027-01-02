@@ -42,7 +42,7 @@ export class EmailNewsController {
   }
 }
 
-/** Mailchimp calls this. The signature is the only way in, so there is no sign-in. */
+/** Only used if the Mailchimp plan has webhooks. Without them, the check every 48 hours does the same. Mailchimp calls this. The signature is the only way in, so there is no sign-in. */
 @ApiExcludeController()
 @Controller({ path: 'auth/mailchimp/events', version: '1' })
 export class MailchimpEventsController {

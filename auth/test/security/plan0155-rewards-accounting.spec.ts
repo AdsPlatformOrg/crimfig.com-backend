@@ -56,13 +56,12 @@ function makeDb(responder: (sqlText: string, params: any[]) => any[]) {
 describe('PLAN-0155 Live Rewards Accounting, Authority & Compliance — failure cases first', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('enforces single super_admin @AdsRoles on reserve transfers, operating proceeds, and manual commitments', () => {
+  it('enforces single super_admin @AdsRoles on reserve transfers and manual commitments, and offers no way to record proceeds', () => {
     expect(Reflect.getMetadata(ADS_ROLES_KEY, AdminRewardsControlsController.prototype.transferReserves)).toEqual([
       'super_admin',
     ]);
-    expect(
-      Reflect.getMetadata(ADS_ROLES_KEY, AdminRewardsControlsController.prototype.recordOperatingProceeds),
-    ).toEqual(['super_admin']);
+    // PLAN-0234: proceeds can no longer be recorded by hand, by anyone.
+    expect(AdminRewardsControlsController.prototype).not.toHaveProperty('recordOperatingProceeds');
     expect(
       Reflect.getMetadata(ADS_ROLES_KEY, AdminRewardsControlsController.prototype.recordManualCommitment),
     ).toEqual(['super_admin']);

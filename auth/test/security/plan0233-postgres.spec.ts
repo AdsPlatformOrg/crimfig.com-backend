@@ -15,7 +15,7 @@ import { AUTH_DELETION_STEPS } from '../../src/modules/account-deletion/deletion
 import { AuthController } from '../../src/modules/auth/auth.controller';
 import { AuthService } from '../../src/modules/auth/auth.service';
 import { EmailNewsController, MailchimpEventsController } from '../../src/modules/email-news/email-news.controller';
-import { sendWaitingChoices } from '../../src/modules/email-news/email-news.store';
+import { copyUnsubscribes, sendWaitingChoices } from '../../src/modules/email-news/email-news.store';
 import { EmailService } from '../../src/modules/email/email.service';
 import { AuthStaffGrants } from '../../src/security/auth-staff-grants';
 jest.setTimeout(30_000);
@@ -24,7 +24,7 @@ jest.setTimeout(30_000);
 (process.env.PLAN0233_PG_URL ? describe : describe.skip)('PLAN-0233 CRIMFIG news choices on real PostgreSQL', () => {
   let pool: Pool, db: any, app: any, base: string;
   const real = global.fetch, settings = (config as any).MAILCHIMP as Record<string, string | undefined>;
-  const asked: { id: string; method: string; status?: string; gone: boolean }[] = []; let down = false, duringSend: (() => Promise<unknown>) | null = null;
+  const asked: { id: string; method: string; status?: string; gone: boolean }[] = []; let down = false, left: { email_address: string; last_changed: string }[] = [], duringSend: (() => Promise<unknown>) | null = null;
   const sql = async (text: string, values: unknown[] = []) => (await pool.query(text, values)).rows;
   const one = async (text: string, values: unknown[] = []) => (await sql(text, values))[0];
   const idOf = (email: string) => createHash('md5').update(email).digest('hex');
@@ -52,6 +52,7 @@ jest.setTimeout(30_000);
     global.fetch = (async (url: string, init: any) => {
       if (!String(url).startsWith('https://us9.api.mailchimp.com/')) throw Error('Unexpected request');
       await duringSend?.(); if (down) throw Error('down');
+      if (init.method === 'GET') return new Response(JSON.stringify({ members: left }), { status: 200 });
       const gone = /delete-permanent$/.test(url); asked.push({ id: /members\/([0-9a-f]{32})/.exec(url)![1], method: init.method, status: init.body && JSON.parse(init.body).status, gone });
       return new Response(gone ? null : '{}', { status: gone ? 204 : 200 });
     }) as any;
@@ -63,7 +64,7 @@ jest.setTimeout(30_000);
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: true } }));
     await app.listen(0, '127.0.0.1'); base = await app.getUrl();
   }, 60_000);
-  beforeEach(async () => { asked.length = 0; down = false; duringSend = null; for (const key of Object.keys(settings)) delete settings[key]; Object.assign(settings, { API_KEY: 'fake-us9', AUDIENCE_ID: 'list1', WEBHOOK_SECRET: 'hook' }); await sql('DELETE FROM email_news_choices'); });
+  beforeEach(async () => { asked.length = 0; down = false; left = []; duringSend = null; for (const key of Object.keys(settings)) delete settings[key]; Object.assign(settings, { API_KEY: 'fake-us9', AUDIENCE_ID: 'list1', WEBHOOK_SECRET: 'hook' }); await sql('DELETE FROM email_news_choices'); });
   afterAll(async () => { global.fetch = real; await app?.close(); await pool?.end(); });
 
   test('sign-up saves the answer, and no answer means no', async () => {
@@ -115,6 +116,16 @@ jest.setTimeout(30_000);
     expect((await event('nobody@example.test')).status).toBe(200); expect((await row(ada.id)).wants).toBe(true);
     expect((await event(ada.email.toUpperCase())).status).toBe(200); await event(ada.email); expect(await row(ada.id)).toMatchObject({ wants: false, sync_needed: false });
     expect(await sources(ada.id)).toEqual(['settings:true', 'mailchimp:false']); await send(); expect(asked).toHaveLength(1);
+  });
+  test('the unsubscribe check turns the choice off once, even on two servers, and leaves everyone else alone', async () => {
+    const ada = await person(), ben = await person(), cat = await person(); for (const who of [ada, ben, cat]) await choose(who.id, true); await send(); asked.length = 0;
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString(), check = () => copyUnsubscribes(db, new Date(Date.now() - 86_400_000));
+    left = [{ email_address: ada.email.toUpperCase(), last_changed: at(2000) }, { email_address: cat.email, last_changed: at(-3_600_000) }, { email_address: 'nobody@example.test', last_changed: at(0) }];
+    down = true; await expect(check()).rejects.toMatchObject({ code: 'MAILCHIMP_UNREACHABLE' }); expect((await row(ada.id)).wants).toBe(true); down = false;
+    expect((await Promise.all([check(), check()])).reduce((a, b) => a + b)).toBe(1); expect(await check()).toBe(0);
+    expect(await row(ada.id)).toMatchObject({ wants: false, sync_needed: false }); expect(await sources(ada.id)).toEqual(['settings:true', 'mailchimp:false']);
+    // Cat said yes again after an older unsubscribe, so it stays yes.
+    for (const who of [ben, cat]) expect((await row(who.id)).wants).toBe(true); await send(); expect(asked).toEqual([]);
   });
   test('deleting an account removes the person from Mailchimp first, and waits if it cannot', async () => {
     const admins = [await person(), await person()];

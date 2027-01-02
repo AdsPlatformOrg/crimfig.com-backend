@@ -1,8 +1,10 @@
 import { Inject, Injectable, Logger, Module, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { config } from '../../config/config';
 import { DATABASE_TOKEN } from '../database/database.module';
 import { EmailNewsController, MailchimpEventsController } from './email-news.controller';
-import { sendWaitingChoices } from './email-news.store';
+import { copyUnsubscribes, sendWaitingChoices } from './email-news.store';
+import { MailchimpError, mailchimpReady } from './mailchimp';
 
 @Injectable()
 export class EmailNewsWorker implements OnModuleInit, OnModuleDestroy {
@@ -22,5 +24,22 @@ export class EmailNewsWorker implements OnModuleInit, OnModuleDestroy {
   }
 }
 
-@Module({ controllers: [EmailNewsController, MailchimpEventsController], providers: [EmailNewsWorker] })
+/** Turns the Settings switch off for people who unsubscribed in Mailchimp. Repeating it changes nothing, so a second replica is safe. */
+@Injectable()
+export class UnsubscribesSchedule {
+  private readonly logger = new Logger(UnsubscribesSchedule.name);
+  constructor(@Inject(DATABASE_TOKEN) private readonly db: any) {}
+
+  /** Every 48 hours, and a day sooner when a month ends on an odd day. Looks back 30 days, so a failed run is made up by the next one. */
+  @Cron('0 0 3 */2 * *', { name: 'auth.news.unsubscribes', timeZone: 'UTC' })
+  async run(): Promise<void> {
+    if (!mailchimpReady()) return;
+    try {
+      const changed = await copyUnsubscribes(this.db, new Date(Date.now() - 30 * 86_400_000));
+      if (changed) this.logger.log(`Turned off news for ${changed} person(s) who unsubscribed in Mailchimp.`);
+    } catch (error) { this.logger.warn(`Unsubscribes could not be read from Mailchimp (${error instanceof MailchimpError ? error.code : 'NEWS_CHECK_FAILED'}). They are read on the next run.`); }
+  }
+}
+
+@Module({ controllers: [EmailNewsController, MailchimpEventsController], providers: [EmailNewsWorker, UnsubscribesSchedule] })
 export class EmailNewsModule {}

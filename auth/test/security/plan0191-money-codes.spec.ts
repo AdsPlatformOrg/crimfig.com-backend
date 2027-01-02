@@ -70,7 +70,7 @@ describe('PLAN-0191 money actions', () => {
     expect(t.execute).not.toHaveBeenCalled();
     await expect(controller.toggleSwitch(finance, 'bonus_ad_delivery', { enabled: false, reason: 'Stop it', requestId })).resolves.toMatchObject({ status: 'success' });
     expect(t.writes.some(sql => sql.includes('admin_action_confirmations'))).toBe(false);
-    for (const name of ['transferReserves', 'recordManualCommitment', 'recordOperatingProceeds'] as const)
+    for (const name of ['transferReserves', 'recordManualCommitment'] as const)
       expect(Reflect.getMetadata(ADS_ROLES_KEY, AdminRewardsControlsController.prototype[name])).toEqual(['super_admin']);
   });
 });
