@@ -36,6 +36,8 @@ const tableNames: Record<ReleaseService, string[]> = {
   ],
 };
 
+// A service does not start until every table and column listed here exists.
+// Apply a new migration to an environment before merging or releasing the code that needs it.
 export async function requireServiceSchema(
   db: { execute: (query: any) => Promise<any> },
   service: ReleaseService,
