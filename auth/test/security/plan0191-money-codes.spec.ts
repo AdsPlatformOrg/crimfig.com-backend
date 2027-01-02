@@ -5,7 +5,6 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { MONEY_ACTION_POLICY, moneyActionDigest } from '@crimfig/shared';
 import { PgDialect } from 'drizzle-orm/pg-core';
-import { ADS_ROLES_KEY } from '../../../api/ads-api/src/modules/security/ads-staff-grants';
 import { AdminRewardsControlsController } from '../../../api/ads-api/src/modules/advertiser-milestones/admin-rewards-controls.controller';
 import { ProgramControlsService } from '../../../api/ads-api/src/modules/advertiser-milestones/program-controls.service';
 import { safeApiError } from '../../../api/ads-api/src/contracts/api-error';
@@ -70,8 +69,6 @@ describe('PLAN-0191 money actions', () => {
     expect(t.execute).not.toHaveBeenCalled();
     await expect(controller.toggleSwitch(finance, 'bonus_ad_delivery', { enabled: false, reason: 'Stop it', requestId })).resolves.toMatchObject({ status: 'success' });
     expect(t.writes.some(sql => sql.includes('admin_action_confirmations'))).toBe(false);
-    for (const name of ['transferReserves', 'recordManualCommitment'] as const)
-      expect(Reflect.getMetadata(ADS_ROLES_KEY, AdminRewardsControlsController.prototype[name])).toEqual(['super_admin']);
   });
 });
 

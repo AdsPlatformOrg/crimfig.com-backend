@@ -11,38 +11,16 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   IsBoolean,
-  IsIn,
-  IsInt,
-  IsPositive,
   IsString,
   IsUUID,
   MaxLength,
   MinLength,
 } from 'class-validator';
 import { AdsRoles } from '../security/ads-staff-grants';
-import { ProgramControlsService, ReserveBucket } from './program-controls.service';
+import { ProgramControlsService } from './program-controls.service';
 
 class ToggleSwitchDto {
   @IsBoolean() enabled: boolean;
-  @IsString() @MinLength(3) @MaxLength(500) reason: string;
-  @IsUUID() requestId: string;
-}
-
-class ReserveTransferDto {
-  @IsIn(['platform_operating_reserve', 'promotional_ad_reserve', 'rewards_fund_available', 'cfig_conversion_reserve'])
-  fromReserve: ReserveBucket;
-  @IsIn(['platform_operating_reserve', 'promotional_ad_reserve', 'rewards_fund_available', 'cfig_conversion_reserve'])
-  toReserve: ReserveBucket;
-  @IsInt() @IsPositive() amountCents: number;
-  @IsString() @MinLength(3) @MaxLength(500) reason: string;
-  @IsUUID() requestId: string;
-}
-
-class ManualCommitmentDto {
-  @IsIn(['platform_operating_reserve', 'promotional_ad_reserve', 'rewards_fund_available', 'cfig_conversion_reserve'])
-  targetPool: ReserveBucket;
-  @IsInt() @IsPositive() amountCents: number;
-  @IsString() @MinLength(3) @MaxLength(128) commitmentRef: string;
   @IsString() @MinLength(3) @MaxLength(500) reason: string;
   @IsUUID() requestId: string;
 }
@@ -74,28 +52,6 @@ export class AdminRewardsControlsController {
       status: 'success',
       data: await this.controls.toggleSwitch(
         req.user.sub, key, body, Array.isArray(req?.platformRoles) && req.platformRoles.includes('super_admin')),
-    };
-  }
-
-  @AdsRoles('super_admin')
-  @Post('reserves/transfer')
-  @Header('Cache-Control', 'no-store')
-  @ApiOperation({ summary: 'Single super_admin transfer between Platform Operating Reserve, Promotional Ad Reserve, Rewards Fund, and $cfig Conversion Reserve' })
-  async transferReserves(@Req() req: any, @Body() body: ReserveTransferDto) {
-    return {
-      status: 'success',
-      data: await this.controls.transferBetweenReserves(req.user.sub, body),
-    };
-  }
-
-  @AdsRoles('super_admin')
-  @Post('reserves/manual-commitment')
-  @Header('Cache-Control', 'no-store')
-  @ApiOperation({ summary: 'Record an explicit single super_admin owner seed commitment into any reward or operating reserve pool (no gateway deposit)' })
-  async recordManualCommitment(@Req() req: any, @Body() body: ManualCommitmentDto) {
-    return {
-      status: 'success',
-      data: await this.controls.recordManualCommitment(req.user.sub, body),
     };
   }
 

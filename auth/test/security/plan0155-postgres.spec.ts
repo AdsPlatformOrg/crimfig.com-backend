@@ -131,6 +131,7 @@ run('PLAN-0155 isolated PostgreSQL 17 accounting, concurrency, carry, pause & re
       '0056_cfig_conversion_reserve.sql',
       '0057_plan0155_rewards_accounting_invariants.sql',
       '0071_admin_action_confirmations.sql',
+      '0089_reward_pots.sql',
     ]) {
       await pool.query(readFileSync(resolve(__dirname, '../../../database/migrations', mig), 'utf8'));
     }
@@ -446,8 +447,8 @@ run('PLAN-0155 isolated PostgreSQL 17 accounting, concurrency, carry, pause & re
       requestId: randomUUID(),
     });
     const ov = await controls.getAdminOverview(true);
-    expect(ov.actorCapabilities.canTransferReserves).toBe(true);
-    expect(ov.actorCapabilities.canRecordOperatingProceeds).toBe(true);
+    expect(ov.actorCapabilities.canTransferReserves).toBe(false);
+    expect(ov.actorCapabilities.canRecordOperatingProceeds).toBe(false);
     expect(ov.reserves.cfigConversionReserve?.availableCents).toBe(1500);
     expect(ov.reserves.promotionalAdReserve?.remainingPromoBudgetCents).toBe(3000);
   });

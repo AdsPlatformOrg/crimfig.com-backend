@@ -205,9 +205,15 @@ const responses: Record<string, Record<string, Schema>> = {
   AdminRewardsControlsController: {
     overview: json(),
     toggleSwitch: json(),
-    transferReserves: json(),
-    recordManualCommitment: json(),
     acknowledgeAlert: json(),
+  },
+  RewardChangesController: {
+    overview: json(),
+    preview: json(),
+    ask: json(),
+    approve: json(),
+    close: json(),
+    refills: json(),
   },
 };
 

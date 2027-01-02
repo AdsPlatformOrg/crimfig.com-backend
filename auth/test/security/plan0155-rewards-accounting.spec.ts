@@ -56,15 +56,10 @@ function makeDb(responder: (sqlText: string, params: any[]) => any[]) {
 describe('PLAN-0155 Live Rewards Accounting, Authority & Compliance — failure cases first', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('enforces single super_admin @AdsRoles on reserve transfers and manual commitments, and offers no way to record proceeds', () => {
-    expect(Reflect.getMetadata(ADS_ROLES_KEY, AdminRewardsControlsController.prototype.transferReserves)).toEqual([
-      'super_admin',
-    ]);
-    // PLAN-0234: proceeds can no longer be recorded by hand, by anyone.
-    expect(AdminRewardsControlsController.prototype).not.toHaveProperty('recordOperatingProceeds');
-    expect(
-      Reflect.getMetadata(ADS_ROLES_KEY, AdminRewardsControlsController.prototype.recordManualCommitment),
-    ).toEqual(['super_admin']);
+  it('offers no way for one administrator to move or add money, or to record proceeds', () => {
+    // PLAN-0234: two administrators change the pots together, and proceeds cannot be recorded by hand.
+    for (const name of ['transferReserves', 'recordManualCommitment', 'recordOperatingProceeds']) expect(AdminRewardsControlsController.prototype).not.toHaveProperty(name);
+    expect(Reflect.getMetadata(ADS_ROLES_KEY, AdminRewardsControlsController)).toEqual(['super_admin', 'ads_finance']);
   });
 
   it('fails closed when a program switch row is missing or locked off (G07)', async () => {
