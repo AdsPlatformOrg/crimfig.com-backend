@@ -133,10 +133,10 @@ export class CfigService {
     if (!promoterId) return { ...status, ...answer };
     // Budgets and funding notes are for Platform Admin only. A publisher gets the earning rules.
     const { housePolicy, conversionReason: _reason, ...open } = status;
-    const { monthlyBudgetUsdCents: _budget, maxOutstandingUsdCents: _limit, ...rules } = housePolicy;
+    const { impressionsPerCfig, clicksPerCfig, dailyCapApprovedCfig, monthlyCapPerPromoterCfig } = housePolicy;
     return {
       ...open,
-      housePolicy: rules,
+      housePolicy: { impressionsPerCfig, clicksPerCfig, dailyCapApprovedCfig, monthlyCapPerPromoterCfig },
       earningStarted: await this.earningStarted(),
       ...answer,
     };
