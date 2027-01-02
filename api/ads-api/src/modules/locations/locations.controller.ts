@@ -39,7 +39,7 @@ export class LocationsController {
   }
 
   @Get('hierarchy')
-  @ApiOperation({ summary: 'Browse the canonical CrimFig geography hierarchy' })
+  @ApiOperation({ summary: 'Browse the canonical CRIMFIG geography hierarchy' })
   async hierarchy(@Query('parentId') parentId?: string, @Query('scope') scope?: string) {
     return { status: 'success', data: scope === 'country' ? await this.locations.getCountries() : await this.locations.getHierarchy(parentId) };
   }
@@ -71,7 +71,7 @@ export class LocationsController {
   }
 
   @Post('resolve')
-  @ApiOperation({ summary: 'Resolve a provider selection into a canonical CrimFig place' })
+  @ApiOperation({ summary: 'Resolve a provider selection into a canonical CRIMFIG place' })
   async resolve(@Req() req: any, @Body() dto: ResolveLocationDto) {
     const place = await this.locations.resolveSelection({
       userId: req.user.sub,
@@ -85,7 +85,7 @@ export class LocationsController {
   }
 
   @Get('place/:canonicalId')
-  @ApiOperation({ summary: 'Read a canonical CrimFig place' })
+  @ApiOperation({ summary: 'Read a canonical CRIMFIG place' })
   async place(@Param('canonicalId') canonicalId: string) {
     return { status: 'success', data: await this.locations.getPlace(canonicalId) };
   }

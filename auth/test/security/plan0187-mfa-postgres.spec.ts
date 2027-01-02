@@ -180,9 +180,9 @@ run('PLAN-0187 two-step sign-in on real PostgreSQL', () => {
   }, 30_000);
   test('administrator access emails say whose access changed, where, and until when', () => {
     const given = securityNoticeText('admin_access_given', { scope: 'auth_finance', audience: 'account', expiresAt: '2027-01-31T10:00:00.000Z' });
-    expect(given.body).toBe('Administrator access was given to your CrimFig account. Area: Withdrawal approvals. It ends on 2027-01-31.'); expect(given.ignore).toContain('contact support');
+    expect(given.body).toBe('Administrator access was given to your CRIMFIG account. Area: Withdrawal approvals. It ends on 2027-01-31.'); expect(given.ignore).toContain('contact support');
     const removed = securityNoticeText('admin_access_removed', { scope: 'billing', audience: 'security' });
-    expect(removed.body).toBe('Administrator access was removed from a CrimFig account. Area: Billing.'); expect(removed.ignore).toContain('administrator list');
+    expect(removed.body).toBe('Administrator access was removed from a CRIMFIG account. Area: Billing.'); expect(removed.ignore).toContain('administrator list');
   });
   describe('reset', () => {
     const request = async (user: string) => { await mfa.requestReset(user); return (await sql("SELECT id FROM auth_mfa_resets WHERE user_id=$1 AND state='pending'", [user]))[0].id; };

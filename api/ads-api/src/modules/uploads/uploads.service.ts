@@ -157,7 +157,7 @@ export class UploadsService {
 
         if (options?.targetSlot === "photo") {
           throw new BadRequestException(
-            "Animated GIFs are classified as videos on the CrimFig Ads platform. " +
+            "Animated GIFs are classified as videos on the CRIMFIG Ads platform. " +
               "Please select the Video ad format (up to 20MB) to upload animated GIFs, or upload a static image (JPG/PNG/WEBP/AVIF/Static GIF up to 750KB).",
           );
         }

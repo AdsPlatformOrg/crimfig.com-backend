@@ -65,7 +65,7 @@ export function evaluateDirectSlotReadiness(
 
   const blockerReasons: string[] = [];
   if (!websiteEligible) blockerReasons.push('Website ownership and approval are required before sponsor ads can show.');
-  if (rejected) blockerReasons.push(slot.reviewReason || 'Crimfig staff blocked sponsor ads in this slot.');
+  if (rejected) blockerReasons.push(slot.reviewReason || 'CRIMFIG staff blocked sponsor ads in this slot.');
 
   let displayStatus: DirectSlotDisplayStatus;
   if (rejected) displayStatus = 'Rejected';

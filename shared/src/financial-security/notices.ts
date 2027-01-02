@@ -19,7 +19,7 @@ export function noticeText(kind: AuthorityNotice, audience: 'actor' | 'security'
     device_registered: ['Approval computer registered', `A computer was registered for ${audience === 'actor' ? 'you' : 'an administrator'}. It can approve withdrawals 48 hours after this, and only with Withdrawal approvals access that is also at least 48 hours old. If this is wrong, remove the computer on the Security page in the Billing administration console.`],
     device_revoked: ['Approval computer removed', `A computer can no longer approve withdrawals for ${audience === 'actor' ? 'you' : 'an administrator'}.`],
   }[kind];
-  return { subject: `${environment === 'test' ? '[Test] ' : ''}CrimFig: ${text[0]}`,
+  return { subject: `${environment === 'test' ? '[Test] ' : ''}CRIMFIG: ${text[0]}`,
     text: `${text[1]}\n\nTime: ${when}\n\nIf you did not expect this, freeze withdrawals in the Billing administration console and tell the other administrators right away.` };
 }
 /** Sends queued notices. A failure is retried later and never touches a payout. */
