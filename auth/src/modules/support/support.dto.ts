@@ -1,10 +1,14 @@
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsString, IsUUID, IsIn, IsOptional, MinLength, MaxLength, IsBoolean } from 'class-validator';
-import { SUPPORT_CATEGORIES, SUPPORT_STATUSES } from './support-policy';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsString, IsUUID, IsIn, IsOptional, Matches, MinLength, MaxLength, IsBoolean } from 'class-validator';
+import { SUPPORT_ABOUT, SUPPORT_APPS, SUPPORT_CATEGORIES, SUPPORT_STATUSES } from './support-policy';
 export class CreateSupportDto {
  @IsUUID() requestId!: string;
  @IsIn(SUPPORT_CATEGORIES) category!: string;
  @IsString() @MinLength(3) @MaxLength(200) subject!: string;
  @IsString() @MinLength(10) @MaxLength(10000) body!: string;
+ /** The site the person wrote from. */
+ @IsOptional() @IsIn(SUPPORT_APPS) app?: string;
+ /** What the message is about, such as `campaign:<id>`. Kept only if it belongs to the person. */
+ @IsOptional() @Matches(SUPPORT_ABOUT) about?: string;
 }
 export class ReplySupportDto {
  @IsUUID() requestId!: string;
