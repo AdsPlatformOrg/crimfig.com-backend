@@ -16,6 +16,13 @@ const waitingSince = sql`CASE WHEN t.status IN ('open','in_progress') THEN coale
  AND m.created_at>coalesce((SELECT max(r.created_at) FROM support_messages r WHERE r.ticket_id=t.id AND r.is_staff_reply AND NOT r.is_internal_note),'-infinity')),t.last_message_at) END`;
 const staffColumns = sql`${ticketColumns},t.priority,t.assigned_to_staff_id,${nameOf('ap')} AS assigned_name,${nameOf('cp')} AS customer_name,u.email AS customer_email,u.is_email_verified AS email_updates,${waitingSince} AS waiting_since`;
 const staffTables = sql`support_tickets t JOIN users u ON u.id=t.user_id LEFT JOIN individual_profiles cp ON cp.user_id=t.user_id LEFT JOIN individual_profiles ap ON ap.user_id=t.assigned_to_staff_id`;
+/** Finds the item only if this person owns it. */
+const ownedItem: Record<string, (id: string, userId: string) => ReturnType<typeof sql>> = {
+ campaign: (id, userId) => sql`SELECT title AS name FROM ads_campaigns WHERE id=${id}::uuid AND advertiser_id=${userId}::uuid`,
+ website: (id, userId) => sql`SELECT w.domain AS name FROM ads_promoter_websites w JOIN ads_promoters p ON p.id=w.promoter_id WHERE w.id=${id}::uuid AND p.user_id=${userId}::uuid`,
+ slot: (id, userId) => sql`SELECT s.name FROM adstation_slots s JOIN ads_promoters p ON p.id=s.promoter_id WHERE s.id=${id}::uuid AND p.user_id=${userId}::uuid`,
+ transaction: (id, userId) => sql`SELECT coalesce(reference,'') AS name FROM billing_transactions WHERE id=${id}::uuid AND user_id=${userId}::uuid`,
+};
 const forStaff = (ticket: any) => ({ ...ticket, customer_email: maskEmail(ticket.customer_email) });
 @Injectable()
 export class SupportService {
@@ -31,9 +38,14 @@ export class SupportService {
   const result = await tx.execute(sql`SELECT id,user_id,status,assigned_to_staff_id FROM support_tickets WHERE id=${id}::uuid AND (${staff} OR user_id=${userId}::uuid) FOR UPDATE`);
   if (!result.rows[0]) throw new NotFoundException('Request not found'); return result.rows[0];
  }
+ private async about(conn: any, item: string | null, userId: string): Promise<{kind: string; name: string} | null> {
+  const [kind,id]=(item??'').split(':'); const find=ownedItem[kind];
+  const row=find && id ? (await conn.execute(find(id,userId))).rows[0] : null;
+  return row ? {kind,name:row.name} : null;
+ }
  async create(userId: string, dto: CreateSupportDto) {
   if (!dto.subject.trim() || dto.body.trim().length < 10) throw new BadRequestException('Enter a subject and description');
-  const fingerprint=hash([dto.category,dto.subject,dto.body]);
+  const fingerprint=hash([dto.category,dto.subject,dto.body,...(dto.about?[dto.about]:[])]);
   return this.transaction(async tx => {
    // One message at a time for each person, so the limit below cannot be raced.
    const owner=(await tx.execute(sql`SELECT is_email_verified FROM users WHERE id=${userId}::uuid AND status IN ('ACTIVE','PENDING_VERIFICATION') FOR NO KEY UPDATE`)).rows[0];
@@ -45,9 +57,10 @@ export class SupportService {
     const {rows}=await tx.execute(sql`SELECT count(*)::int AS count FROM support_tickets WHERE user_id=${userId}::uuid AND (status NOT IN ('resolved','closed') OR created_at>now()-interval '1 day')`);
     if(rows[0].count>=UNCONFIRMED_LIMIT) throw new ConflictException({statusCode:409,code:'SUPPORT_LIMIT',message:'Confirm your email to send more new messages, or write in one you already have.'});
    }
+   const about=dto.about && await this.about(tx,dto.about,userId) ? dto.about : null;
    const sequence=await tx.execute(sql`SELECT nextval('support_ticket_reference_seq') value`);
    const reference=ticketReference(sequence.rows[0].value); const id=randomUUID(); const messageId=randomUUID();
-   await tx.execute(sql`INSERT INTO support_tickets(id,ticket_number,user_id,category,subject,request_id,request_hash) VALUES(${id}::uuid,${reference},${userId}::uuid,${dto.category},${dto.subject.trim()},${dto.requestId}::uuid,${fingerprint})`);
+   await tx.execute(sql`INSERT INTO support_tickets(id,ticket_number,user_id,app,related_entity_ref,category,subject,request_id,request_hash) VALUES(${id}::uuid,${reference},${userId}::uuid,${dto.app??'ads'},${about},${dto.category},${dto.subject.trim()},${dto.requestId}::uuid,${fingerprint})`);
    await tx.execute(sql`INSERT INTO support_messages(id,ticket_id,sender_id,body) VALUES(${messageId}::uuid,${id}::uuid,${userId}::uuid,${dto.body.trim()})`);
    await tx.execute(sql`INSERT INTO support_notification_outbox(ticket_id,message_id,kind,recipient_user_id) VALUES(${id}::uuid,${messageId}::uuid,'staff',NULL)`);
    // An unconfirmed address may belong to someone else, so nothing is sent to it.
@@ -110,13 +123,14 @@ export class SupportService {
  }
  async detail(userId: string,id: string,staff=false): Promise<Record<string, any>> {
   if(staff) await this.requireStaff(userId);
-  const ticket=(await this.db.execute<any>(staff?sql`SELECT ${staffColumns} FROM ${staffTables} WHERE t.id=${id}::uuid`
-   :sql`SELECT ${ticketColumns},u.is_email_verified AS email_updates FROM support_tickets t JOIN users u ON u.id=t.user_id WHERE t.id=${id}::uuid AND t.user_id=${userId}::uuid`)).rows[0];
+  const ticket=(await this.db.execute<any>(staff?sql`SELECT ${staffColumns},t.user_id AS owner_id,t.related_entity_ref FROM ${staffTables} WHERE t.id=${id}::uuid`
+   :sql`SELECT ${ticketColumns},t.user_id AS owner_id,t.related_entity_ref,u.is_email_verified AS email_updates FROM support_tickets t JOIN users u ON u.id=t.user_id WHERE t.id=${id}::uuid AND t.user_id=${userId}::uuid`)).rows[0];
   if(!ticket) throw new NotFoundException('Request not found');
+  const {owner_id,related_entity_ref,...shown}=ticket; const about=await this.about(this.db,related_entity_ref,owner_id);
   const messages=(await this.db.execute<any>(staff?sql`SELECT m.id,m.body,m.is_staff_reply,m.is_internal_note,m.created_at,CASE WHEN m.is_staff_reply THEN ${nameOf('p')} END AS sender_name FROM support_messages m LEFT JOIN individual_profiles p ON p.user_id=m.sender_id WHERE m.ticket_id=${id}::uuid ORDER BY m.created_at,m.id`
    :sql`SELECT id,body,is_staff_reply,is_internal_note,created_at FROM support_messages WHERE ticket_id=${id}::uuid AND is_internal_note=false ORDER BY created_at,id`)).rows;
   const audit=staff?(await this.db.execute<any>(sql`SELECT a.actor_id,a.action,a.details,a.created_at,${nameOf('p')} AS actor_name FROM support_ticket_audit a LEFT JOIN individual_profiles p ON p.user_id=a.actor_id WHERE a.ticket_id=${id}::uuid ORDER BY a.created_at,a.id`)).rows:undefined;
-  return {...(staff?forStaff(ticket):ticket),messages,...(staff?{audit}:{})};
+  return {...(staff?forStaff(shown):shown),about,messages,...(staff?{audit}:{})};
  }
  async reply(userId: string,id: string,dto: ReplySupportDto,staff=false,internal=false,solve?:{lastSeenMessageId?:string}) {
   if(staff) await this.requireStaff(userId); else if(internal) throw new ForbiddenException();

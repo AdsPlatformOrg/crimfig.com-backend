@@ -9,6 +9,9 @@ import { PassportModule } from '@nestjs/passport';
 import { JwtService } from '@nestjs/jwt';
 import { ThrottlerModule } from '@nestjs/throttler';
 jest.mock('../../src/config/config',()=>({config:{JWT:{ACCESS_SECRET:'support-test-secret'},APP:{AUTH_WEB_URL:'https://auth.example.test'},EMAIL:{},SUPPORT:{OUTBOX_WORKER_ENABLED:false}}}));
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { CreateSupportDto } from '../../src/modules/support/support.dto';
 import { JwtStrategy } from '../../src/strategies/jwt.strategy';
 import { SupportService } from '../../src/modules/support/support.service';
 import { SupportController } from '../../src/modules/support/support.controller';
@@ -24,7 +27,7 @@ run('PLAN0140 real PostgreSQL and authenticated HTTP support',()=>{
  const createBody=()=>({requestId:randomUUID(),category:'technical',subject:'Need help',body:'Please help with this issue.'});
  beforeAll(async()=>{
   const u=new URL(process.env.PLAN0009_PG_URL!);if(u.hostname!=='127.0.0.1'||u.port!=='25440'||u.pathname!=='/plan0009_test'||u.username!=='plan0009test')throw Error('Refusing non-disposable database');
-  pool=new Pool({connectionString:u.href,max:12,connectionTimeoutMillis:3000});await pool.query('CREATE TABLE users(id uuid PRIMARY KEY,email text,is_email_verified boolean,status text);CREATE TABLE individual_profiles(user_id uuid PRIMARY KEY,full_name text,display_name text)');
+  pool=new Pool({connectionString:u.href,max:12,connectionTimeoutMillis:3000});await pool.query('CREATE TABLE users(id uuid PRIMARY KEY,email text,is_email_verified boolean,status text);CREATE TABLE individual_profiles(user_id uuid PRIMARY KEY,full_name text,display_name text);CREATE TABLE ads_campaigns(id uuid,advertiser_id uuid,title text);CREATE TABLE ads_promoters(id uuid,user_id uuid);CREATE TABLE ads_promoter_websites(id uuid,promoter_id uuid,domain text);CREATE TABLE adstation_slots(id uuid,promoter_id uuid,name text);CREATE TABLE billing_transactions(id uuid,user_id uuid,reference text)');
   await pool.query(readFileSync(resolve(__dirname,'../../../database/migrations/0050_support_center.sql'),'utf8'));
   await pool.query(readFileSync(resolve(__dirname,'../../../database/migrations/0058_support_staff_message_reads.sql'),'utf8'));
   // Real Nest controller, pipes, Passport JWT guard, staff policy, service and PostgreSQL. Only mail is fake.
@@ -133,5 +136,26 @@ run('PLAN0140 real PostgreSQL and authenticated HTTP support',()=>{
   for(const text of ['%','_','nothing like this',"' OR 1=1 --",'@example.test']) expect((await find(text)).filter((id:string)=>text!=='%'||id!==t.id)).toEqual([]);
   expect((await post(staff,'admin/tickets/search',{text:'   '})).status).toBe(400);
   const seen=JSON.stringify([(await (await call(owner,'tickets')).json()),(await (await call(owner,'tickets/'+t.id)).json())]);for(const secret of [staff,staff2,'Sam','assigned','priority','customer_email','audit','sender_name']) expect(seen).not.toContain(secret);
+ });
+ test('PLAN0228 a message carries the item it is about, only when the person owns it',async()=>{
+  const items:Record<string,string>={campaign:'Rainy sale',website:'shop.example.test',slot:'Header',transaction:'ref_123'};const ids=Object.fromEntries(Object.keys(items).map(kind=>[kind,randomUUID()]));const publisher=randomUUID();
+  await pool.query('INSERT INTO ads_promoters VALUES($1,$2)',[publisher,owner]);await pool.query('INSERT INTO ads_campaigns VALUES($1,$2,$3)',[ids.campaign,owner,items.campaign]);
+  await pool.query('INSERT INTO ads_promoter_websites VALUES($1,$2,$3)',[ids.website,publisher,items.website]);await pool.query('INSERT INTO adstation_slots VALUES($1,$2,$3)',[ids.slot,publisher,items.slot]);await pool.query('INSERT INTO billing_transactions VALUES($1,$2,$3)',[ids.transaction,owner,items.transaction]);
+  const read=async(user:string,path:string)=>((await (await call(user,path)).json()) as any).data;
+  for(const [kind,name] of Object.entries(items)){
+   const about=kind+':'+ids[kind];const mine=await service.create(owner,{...createBody(),app:'billing',about});
+   expect((await read(owner,'tickets/'+mine.id)).about).toEqual({kind,name});expect((await read(staff,'admin/tickets/'+mine.id)).about).toEqual({kind,name});
+   const theirs=await service.create(other,{...createBody(),about});
+   const seen=await read(other,'tickets/'+theirs.id);expect(seen.about).toBeNull();expect(JSON.stringify(seen)).not.toContain(name);expect(JSON.stringify(seen)).not.toContain('owner_id');
+   expect((await pool.query('SELECT app,related_entity_ref FROM support_tickets WHERE id=ANY($1) ORDER BY app',[[mine.id,theirs.id]])).rows).toEqual([{app:'ads',related_entity_ref:null},{app:'billing',related_entity_ref:about}]);
+  }
+  const wrong=async(extra:any)=>(await validate(plainToInstance(CreateSupportDto,{...createBody(),...extra}))).length;
+  for(const bad of [{about:'campaign:1'},{about:'user:'+owner},{about:'campaign:'+ids.campaign+"' OR 1=1"},{app:'shop'}]) expect(await wrong(bad)).toBe(1);
+  expect(await wrong({app:'ads',about:'slot:'+ids.slot})).toBe(0);expect(await wrong({})).toBe(0);
+  // A lost answer can be sent again, and the same key never covers a different item.
+  const body={...createBody(),about:'campaign:'+ids.campaign};const first=await service.create(owner,body);expect((await service.create(owner,body)).id).toBe(first.id);
+  await expect(service.create(owner,{...body,about:'slot:'+ids.slot})).rejects.toMatchObject({status:409});
+  // Once the item is gone, the message still opens.
+  await pool.query('DELETE FROM ads_campaigns');expect((await read(owner,'tickets/'+first.id)).about).toBeNull();
  });
 });
