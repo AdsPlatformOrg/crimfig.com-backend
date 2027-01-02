@@ -18,7 +18,7 @@ const _messages = {
   'wrong_app': 'This code belongs to another app.',
   'unknown_slot': 'This ad slot was not found.',
   'paused': 'This ad slot is paused.',
-  'no_answer': 'CrimFig did not answer. The app still works.',
+  'no_answer': 'CRIMFIG did not answer. The app still works.',
   'repeated': 'It was already counted.',
   'too_late': 'It came too late.',
   'not_viewed_yet': 'The ad was not on screen long enough yet.',
@@ -48,7 +48,7 @@ class _BusTimesAppState extends State<BusTimesApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Bus Times (CrimFig test app)',
+    title: 'Bus Times (CRIMFIG test app)',
     debugShowCheckedModeBanner: false,
     theme: _theme(Brightness.light),
     darkTheme: _theme(Brightness.dark),
@@ -225,8 +225,8 @@ class ChoiceQuestion extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text('Ads keep this app free. The app works the same with either choice.'),
-            option(AdChoice.basic, 'Choose Basic', 'Basic: CrimFig sees which ad you saw or tapped, and your internet address to stop cheating.'),
-            option(AdChoice.advanced, 'Choose Advanced', 'Advanced: also shares your phone\'s advertising ID with CrimFig, so you do not see the same ad too often.'),
+            option(AdChoice.basic, 'Choose Basic', 'Basic: CRIMFIG sees which ad you saw or tapped, and your internet address to stop cheating.'),
+            option(AdChoice.advanced, 'Choose Advanced', 'Advanced: also shares your phone\'s advertising ID with CRIMFIG, so you do not see the same ad too often.'),
             const SizedBox(height: 12),
             const Text('You can change this at any time. If you do not choose, we use Basic.'),
           ],

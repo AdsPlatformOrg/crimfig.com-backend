@@ -70,8 +70,8 @@ describe('PLAN0224 the list of admin pages', () => {
 describe('PLAN0224 access emails', () => {
   it('names the role in an email about an independent role', () => {
     const given = securityNoticeText('admin_access_given', { role: 'Ads Support', audience: 'account' });
-    expect(given.subject).toBe('Staff access was given'); expect(given.body).toBe('Staff access was given to your CrimFig account. Access: Ads Support.');
+    expect(given.subject).toBe('Staff access was given'); expect(given.body).toBe('Staff access was given to your CRIMFIG account. Access: Ads Support.');
     const removed = securityNoticeText('admin_access_removed', { role: 'Ads Support', audience: 'security' });
-    expect(removed.body).toBe('Staff access was removed from a CrimFig account. Access: Ads Support.');
+    expect(removed.body).toBe('Staff access was removed from a CRIMFIG account. Access: Ads Support.');
   });
 });

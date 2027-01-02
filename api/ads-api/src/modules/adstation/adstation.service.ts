@@ -209,7 +209,7 @@ export class AdstationService extends PublisherSlotsService {
 
       if (slots.some(slot => slot.isConsiderationSlot || slot.slotType === 'consideration')) {
         throw new BadRequestException(
-          'Direct deals cannot be assigned to a Consideration Slot. Consideration slots serve exclusively CrimFig network ads.',
+          'Direct deals cannot be assigned to a Consideration Slot. Consideration slots serve exclusively CRIMFIG network ads.',
         );
       }
     }
@@ -412,7 +412,7 @@ export class AdstationService extends PublisherSlotsService {
         .for('share')
         .limit(1);
       if (slot.manualReviewStatus === 'rejected') {
-        throw new ForbiddenException('Crimfig staff blocked sponsor ads in this slot. Contact support to request a review.');
+        throw new ForbiddenException('CRIMFIG staff blocked sponsor ads in this slot. Contact support to request a review.');
       }
 
       const nextLifecycle = slot.lifecycleStatus === 'draft' ? 'testing' : slot.lifecycleStatus;

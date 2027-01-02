@@ -106,8 +106,8 @@ export class EmailService {
   private buildVerificationEmail(name: string | undefined, token: string) {
     const verifyUrl = `${config.APP.AUTH_WEB_URL}/verify-email?token=${encodeURIComponent(token)}`;
     return {
-      subject: 'Confirm your CrimFig email address',
-      textContent: `Confirm your email\n\nOpen this link to confirm your email address. You need to do this before you can add money or show ads. The link works for 24 hours.\n\n${verifyUrl}\n\nIf you did not create a CrimFig account, you can safely ignore this email.`,
+      subject: 'Confirm your CRIMFIG email address',
+      textContent: `Confirm your email\n\nOpen this link to confirm your email address. You need to do this before you can add money or show ads. The link works for 24 hours.\n\n${verifyUrl}\n\nIf you did not create a CRIMFIG account, you can safely ignore this email.`,
       htmlContent: `
         <div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
           <h2 style="color:#171B2A;font-weight:700;">Confirm your email</h2>
@@ -121,7 +121,7 @@ export class EmailService {
           </p>
           <p style="color:#6B7280;font-size:13px;">Or copy this URL: <code>${verifyUrl}</code></p>
           <hr style="border:none;border-top:1px solid #E5E7EB;margin:24px 0;">
-          <p style="color:#9CA3AF;font-size:12px;">If you did not create a CrimFig account, you can safely ignore this email.</p>
+          <p style="color:#9CA3AF;font-size:12px;">If you did not create a CRIMFIG account, you can safely ignore this email.</p>
         </div>
       `,
     };
@@ -138,12 +138,12 @@ export class EmailService {
   private buildPasswordResetEmail(name: string | undefined, token: string) {
     const resetUrl = `${config.APP.AUTH_WEB_URL}/reset-password?token=${encodeURIComponent(token)}`;
     return {
-      subject: 'Reset your CrimFig password',
+      subject: 'Reset your CRIMFIG password',
       htmlContent: `
         <div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
           <h2 style="color:#171B2A;font-weight:700;">Reset your password</h2>
           <p>Hi${name ? ` ${escapeHtml(name)}` : ''},</p>
-          <p>We received a request to reset the password for your CrimFig account. Click below — this link expires in <strong>15 minutes</strong>.</p>
+          <p>We received a request to reset the password for your CRIMFIG account. Click below — this link expires in <strong>15 minutes</strong>.</p>
           <p style="margin:32px 0;">
             <a href="${resetUrl}"
                style="background:#D4143A;color:#ffffff;padding:14px 28px;border-radius:8px;text-decoration:none;font-weight:600;display:inline-block;">
@@ -180,12 +180,12 @@ export class EmailService {
   }) {
     const acceptUrl = `${config.APP.AUTH_WEB_URL}/org/accept-invite?token=${encodeURIComponent(params.inviteToken)}`;
     return {
-      subject: `You've been invited to join ${params.orgName} on CrimFig`,
+      subject: `You've been invited to join ${params.orgName} on CRIMFIG`,
       htmlContent: `
         <div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
           <h2 style="color:#171B2A;font-weight:700;">Organisation Invitation</h2>
           <p>Hi${name ? ` ${escapeHtml(name)}` : ''},</p>
-          <p><strong>${escapeHtml(params.inviterName)}</strong> has invited you to join <strong>${escapeHtml(params.orgName)}</strong> on CrimFig as a <strong>${escapeHtml(params.role)}</strong>.</p>
+          <p><strong>${escapeHtml(params.inviterName)}</strong> has invited you to join <strong>${escapeHtml(params.orgName)}</strong> on CRIMFIG as a <strong>${escapeHtml(params.role)}</strong>.</p>
           <p style="margin:32px 0;">
             <a href="${acceptUrl}"
                style="background:#D4143A;color:#ffffff;padding:14px 28px;border-radius:8px;text-decoration:none;font-weight:600;display:inline-block;">
@@ -206,8 +206,8 @@ export class EmailService {
   }
   private buildWithdrawalCode({ code, amountUsdCents, bankName, accountEnding }: WithdrawalCodeEmail) {
     const request = `$${(amountUsdCents / 100).toFixed(2)} to ${bankName}, account ending ${accountEnding}`;
-    const warning = 'Never share this code. CrimFig staff will never ask for it. If you did not ask for this withdrawal, change your password and contact support right away.';
-    return { subject: 'Your CrimFig withdrawal code',
+    const warning = 'Never share this code. CRIMFIG staff will never ask for it. If you did not ask for this withdrawal, change your password and contact support right away.';
+    return { subject: 'Your CRIMFIG withdrawal code',
       textContent: `Your code is ${code}\n\nUse it to confirm this withdrawal: ${request}.\nIt works once and expires in 10 minutes.\n\n${warning}`,
       htmlContent: `<div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
         <h2 style="font-weight:700;">Confirm your withdrawal</h2><p>${escapeHtml(request)}</p>
@@ -221,9 +221,9 @@ export class EmailService {
   }
   private buildSignInCode({ code, minutes }: { code: string; minutes: number }) {
     const use = `It works once and expires in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`;
-    const warning = 'Never share this code. CrimFig staff will never ask for it. If you are not signing in, someone knows your password: change it right away.';
-    return { subject: 'Your CrimFig sign-in code',
-      textContent: `Your code is ${code}\n\nUse it to finish signing in to CrimFig. ${use}\n\n${warning}`,
+    const warning = 'Never share this code. CRIMFIG staff will never ask for it. If you are not signing in, someone knows your password: change it right away.';
+    return { subject: 'Your CRIMFIG sign-in code',
+      textContent: `Your code is ${code}\n\nUse it to finish signing in to CRIMFIG. ${use}\n\n${warning}`,
       htmlContent: `<div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;">
         <h2 style="font-weight:700;">Finish signing in</h2>
         <p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:24px 0;">${code}</p>
@@ -243,7 +243,7 @@ export class EmailService {
   /** Sent only to the address on the account. The page behind the link asks again before anything changes. */
   async sendDeletionLink(to: { email: string }, token: string): Promise<boolean> {
     const url = `${config.APP.AUTH_WEB_URL}/delete-account?token=${encodeURIComponent(token)}`, subject = 'Confirm that you want to delete your account';
-    const body = 'We received a request to delete your CrimFig account. Open this link to confirm that it came from you. The link works for 7 days.', ignore = 'If you did not ask for this, ignore this email. Your account stays open.';
+    const body = 'We received a request to delete your CRIMFIG account. Open this link to confirm that it came from you. The link works for 7 days.', ignore = 'If you did not ask for this, ignore this email. Your account stays open.';
     return this.send({ to, subject, textContent: [body, url, ignore].join('\n\n'),
       htmlContent: `<div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;"><h2 style="font-weight:700;">${escapeHtml(subject)}</h2><p>${escapeHtml(body)}</p><p><a style="color:#A80F32;font-weight:600;" href="${escapeHtml(url)}">Confirm the request</a></p><p>${escapeHtml(ignore)}</p></div>` });
   }
@@ -290,10 +290,10 @@ export class EmailService {
     ];
 
     return {
-      subject: 'Welcome to CrimFig!',
+      subject: 'Welcome to CRIMFIG!',
       htmlContent: `
         <div style="font-family:'Poppins',Arial,sans-serif;max-width:560px;margin:0 auto;color:#171B2A;padding:24px;line-height:1.6;">
-          <h2 style="margin-top:0;">Welcome to CrimFig!</h2>
+          <h2 style="margin-top:0;">Welcome to CRIMFIG!</h2>
           <p>Hi there,</p>
           <p>${intro}</p>
           ${sections.map(({ title, description, link, url }) => `
@@ -301,14 +301,14 @@ export class EmailService {
             <p style="margin:0 0 6px;">${description}</p>
             <a style="color:#A80F32;font-weight:600;" href="${escapeHtml(url)}">${escapeHtml(link)}</a>
           `).join('')}
-          <p style="margin-top:28px;">See you on CrimFig,<br>The CrimFig team</p>
+          <p style="margin-top:28px;">See you on CRIMFIG,<br>The CRIMFIG team</p>
         </div>
       `,
       textContent: [
         'Hi there,',
         intro,
         ...sections.map(({ title, description, link, url }) => `${title}\n${description}\n${link}: ${url}`),
-        'See you on CrimFig,\nThe CrimFig team',
+        'See you on CRIMFIG,\nThe CRIMFIG team',
       ].join('\n\n'),
     };
   }
@@ -321,7 +321,7 @@ export class EmailService {
       : kind === 'reply'
         ? `There is a new reply to request ${ticket.ticket_number}. Sign in to read it: ${target.href} — or email support@crimfig.com.`
         : `A support request ${ticket.ticket_number} needs attention. Sign in to review it: ${target.href}`;
-    return { subject: `CrimFig Support ${ticket.ticket_number}`, textContent: text };
+    return { subject: `CRIMFIG Support ${ticket.ticket_number}`, textContent: text };
   }
 
   listTemplatePreviews() {
@@ -393,8 +393,8 @@ export class EmailService {
 
     const subjectPrefix =
       input.kind === 'window_summary'
-        ? `[CrimFig ${input.environment.toUpperCase()} Summary • ${count}x]`
-        : `[CrimFig ${input.environment.toUpperCase()} Alert]`;
+        ? `[CRIMFIG ${input.environment.toUpperCase()} Summary • ${count}x]`
+        : `[CRIMFIG ${input.environment.toUpperCase()} Alert]`;
     const subject = `${subjectPrefix} ${input.service} ${status} ${input.httpMethod.toUpperCase()} ${input.normalizedRoute} (${input.errorCategory})`.slice(
       0,
       240,
@@ -404,7 +404,7 @@ export class EmailService {
       <div style="font-family:'Poppins',Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;background:#FFFFFF;border:1px solid #E5E7EB;border-radius:12px;overflow:hidden;color:#171B2A;">
         <div style="background:#171B2A;color:#FFFFFF;padding:20px 24px;border-bottom:3px solid #D4143A;">
           <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#F87171;margin-bottom:4px;">
-            CrimFig Platform Error Monitor • ${envBadge}
+            CRIMFIG Platform Error Monitor • ${envBadge}
           </div>
           <h2 style="margin:0;font-size:18px;font-weight:700;color:#FFFFFF;">
             ${input.kind === 'window_summary' ? `Suppressed Error Window Summary (${count} occurrences)` : `Service Error Detected: HTTP ${status}`}

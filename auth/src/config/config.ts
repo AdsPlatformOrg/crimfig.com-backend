@@ -65,7 +65,7 @@ export const config = {
   EMAIL: {
     BREVO_API_KEY: required('BREVO_API_KEY'),
     FROM: process.env.EMAIL_FROM ?? 'noreply@crimfig.com',
-    FROM_NAME: process.env.EMAIL_FROM_NAME ?? 'CrimFig',
+    FROM_NAME: process.env.EMAIL_FROM_NAME ?? 'CRIMFIG',
   },
 
   /** PLAN-0233. Nothing is sent to Mailchimp until both the key and the audience are set. */

@@ -51,7 +51,7 @@ export class MobileAdsService {
     await this.db.execute(sql`INSERT INTO mobile_ads_staging.test_ads(id, slot_id, visit_id, kit_version)
       VALUES (${id}, ${slot.id}, ${request.visitId}, ${request.kitVersion})`);
     return { ad: { token, label: 'Test ad', width: 320, height: 50, picture: '/api/v1/mobile-ads/picture',
-      description: 'Your ad could be here. A made-up CrimFig ad for testing.', viewRule: VIEW_RULE }, reason: null };
+      description: 'Your ad could be here. A made-up CRIMFIG ad for testing.', viewRule: VIEW_RULE }, reason: null };
   }
 
   async view(report: ViewReport): Promise<Counted> {

@@ -92,7 +92,7 @@ export const CRIMFIG_HOUSE_CREATIVE: HouseCreativeResolved = {
   creativeId: HOUSE_CREATIVE_UUID,
   adType: 'image',
   format: 'banner',
-  headline: 'Advertise with CrimFig',
+  headline: 'Advertise with CRIMFIG',
   bodyText: 'Reach real people. Grow your business.',
   ctaText: 'Start Advertising',
   imageUrl: 'https://media.crimfig.com/house-ads/crimfig-advertise-hero-1024x682.jpg',
@@ -655,9 +655,9 @@ export class DeliveryService {
       var badge = document.createElement('div');
       badge.style.cssText = 'font-size:10px;text-transform:uppercase;color:#94a3b8;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;letter-spacing:0.05em;';
       var badgeLeft = document.createElement('span');
-      badgeLeft.textContent = ad.isHouseAd ? 'CrimFig House Ad' : (mode === 'owned_site_direct' ? 'Direct Partner' : 'Promoted');
+      badgeLeft.textContent = ad.isHouseAd ? 'CRIMFIG House Ad' : (mode === 'owned_site_direct' ? 'Direct Partner' : 'Promoted');
       var badgeRight = document.createElement('span');
-      badgeRight.textContent = 'CrimFig Ads';
+      badgeRight.textContent = 'CRIMFIG Ads';
       badgeRight.style.cssText = 'font-weight:700;color:#D4143A;';
       badge.appendChild(badgeLeft);
       badge.appendChild(badgeRight);
@@ -803,7 +803,7 @@ export class DeliveryService {
       var trigger = document.createElement('button');
       trigger.type = 'button';
       trigger.setAttribute('data-cf-rating-trigger', 'true');
-      trigger.setAttribute('aria-label', 'Ads by CrimFig — Rate this advert');
+      trigger.setAttribute('aria-label', 'Ads by CRIMFIG — Rate this advert');
       trigger.setAttribute('aria-expanded', 'false');
       trigger.style.cssText = 'position:absolute;top:4px;right:4px;z-index:6;display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;border:1px solid #CBD5E1;background:rgba(255,255,255,0.92);color:#171B2A;font:600 10px/1.2 Poppins,Arial,sans-serif;cursor:pointer;opacity:0.88;transition:opacity 0.15s ease,background-color 0.15s ease;';
       var dot = document.createElement('span');
@@ -812,7 +812,7 @@ export class DeliveryService {
       dot.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;border-radius:999px;background:#E2E8F0;color:#171B2A;font-size:9px;font-weight:700;transition:background-color 0.15s ease,color 0.15s ease;';
       var attrLabel = document.createElement('span');
       attrLabel.setAttribute('data-cf-attribution-label', 'true');
-      attrLabel.textContent = 'Ads by CrimFig';
+      attrLabel.textContent = 'Ads by CRIMFIG';
       attrLabel.style.display = 'none';
       trigger.appendChild(dot);
       trigger.appendChild(attrLabel);
@@ -839,7 +839,7 @@ export class DeliveryService {
 
       var brandHeader = document.createElement('div');
       brandHeader.style.cssText = 'font-size:9px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#64748B;line-height:1.1;';
-      brandHeader.textContent = 'Ads by CrimFig';
+      brandHeader.textContent = 'Ads by CRIMFIG';
       var titleEl = document.createElement('div');
       titleEl.setAttribute('data-cf-rating-title', 'true');
       titleEl.style.cssText = 'font-size:12px;font-weight:700;color:#171B2A;line-height:1.2;white-space:nowrap;';
@@ -2102,7 +2102,7 @@ export class DeliveryService {
       // Legacy routes must obey the same release gate; a token cannot bypass the
       // missing distributed reservation authority by selecting a different path.
       paidReadiness ??= paidDeliveryReadiness(await paidAdsSwitchedOn(this.db));
-      if (!paidReadiness.ready) throw new ForbiddenException('Paid ad delivery is not available. Verified canonical slots can serve CrimFig default ads.');
+      if (!paidReadiness.ready) throw new ForbiddenException('Paid ad delivery is not available. Verified canonical slots can serve CRIMFIG default ads.');
 
       // 2. Legacy / Share-Link Placement lookup (`ads_placements.placementToken`)
       let placement: any = null;

@@ -580,7 +580,7 @@ run('PLAN-0188 withdrawal requests on real PostgreSQL with production services a
     expect(await act(second, 'unfreeze', 'environment:test', unfreeze)).toEqual({ state: 'applied' }); expect(await evidence.tick()).toMatchObject({ ready: true, unmatched: 0 });
     expect(await act(second, 'freeze', 'global', randomUUID())).toEqual({ state: 'applied' }); expect((await evidence.tick()).reasons).toEqual(['frozen']);
     const mails: any[] = [], notices = new FinancialNoticeWorker(pools.worker, { submit: async m => { mails.push(m); return 'ok' as any; } }, async id => `${id.slice(0, 1)}@example.test`, 'test'); await notices.tick(); await notices.tick();
-    expect(mails.filter(m => m.subject === '[Test] CrimFig: Withdrawals frozen')).toHaveLength(1); expect(mails.filter(m => m.subject.includes('allowed again'))).toHaveLength(1); expect(mails.filter(m => m.subject.includes('computer registered'))).toHaveLength(4);
+    expect(mails.filter(m => m.subject === '[Test] CRIMFIG: Withdrawals frozen')).toHaveLength(1); expect(mails.filter(m => m.subject.includes('allowed again'))).toHaveLength(1); expect(mails.filter(m => m.subject.includes('computer registered'))).toHaveLength(4);
     await expect(call('/internal/v1/incidents/overview', { userId: owner })).rejects.toThrow('Reviewer');
   });
   test('a provider outage writes nothing new, and a stopped alert process or stopped checks hold payouts', async () => {
