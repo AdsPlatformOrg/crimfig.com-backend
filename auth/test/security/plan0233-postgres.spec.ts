@@ -21,7 +21,7 @@ import { AuthStaffGrants } from '../../src/security/auth-staff-grants';
 jest.setTimeout(30_000);
 
 // Opt-in only: scripts/plan0190-postgres-test.cjs --plan0233. Real migrations, routes and steps on a disposable local database. Mailchimp is a fake that can fail.
-(process.env.PLAN0233_PG_URL ? describe : describe.skip)('PLAN-0233 CrimFig news choices on real PostgreSQL', () => {
+(process.env.PLAN0233_PG_URL ? describe : describe.skip)('PLAN-0233 CRIMFIG news choices on real PostgreSQL', () => {
   let pool: Pool, db: any, app: any, base: string;
   const real = global.fetch, settings = (config as any).MAILCHIMP as Record<string, string | undefined>;
   const asked: { id: string; method: string; status?: string; gone: boolean }[] = []; let down = false, duringSend: (() => Promise<unknown>) | null = null;

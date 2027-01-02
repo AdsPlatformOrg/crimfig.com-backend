@@ -27,7 +27,7 @@ export class EmailNewsController {
   constructor(@Inject(DATABASE_TOKEN) private readonly db: any) {}
 
   @Get()
-  @ApiOperation({ summary: 'Show whether I get CrimFig news by email' })
+  @ApiOperation({ summary: 'Show whether I get CRIMFIG news by email' })
   async read(@CurrentUser() user: JwtPayload) {
     const choice = await readEmailNewsChoice(this.db, user.sub);
     if (!choice) throw new NotFoundException('Account is not available');
@@ -35,7 +35,7 @@ export class EmailNewsController {
   }
 
   @Put()
-  @ApiOperation({ summary: 'Choose whether I get CrimFig news by email' })
+  @ApiOperation({ summary: 'Choose whether I get CRIMFIG news by email' })
   async change(@CurrentUser() user: JwtPayload, @Body() dto: EmailNewsDto) {
     await saveEmailNewsChoice(this.db, user.sub, dto.wants, 'settings');
     return this.read(user);

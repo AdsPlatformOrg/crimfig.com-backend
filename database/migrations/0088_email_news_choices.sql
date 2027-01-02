@@ -1,4 +1,4 @@
--- PLAN-0233: each person's choice about CrimFig news by email, and a history that shows when and how they chose.
+-- PLAN-0233: each person's choice about CRIMFIG news by email, and a history that shows when and how they chose.
 -- Adds empty tables only. Nobody is signed up by this change.
 CREATE TABLE IF NOT EXISTS email_news_choices (
   user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
