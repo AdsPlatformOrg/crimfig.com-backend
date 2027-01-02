@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { sql } from 'drizzle-orm';
 import { deletionChange, DeletionStepError, type DeletionJob } from '@crimfig/database/schema';
 import { config } from '../../config/config';
-import { deleteFromMailchimp, MailchimpError, mailchimpReady, sendNewsChoice } from './mailchimp';
+import { deleteFromMailchimp, MailchimpError, mailchimpReady, readUnsubscribed, sendNewsChoice } from './mailchimp';
 
 /** What the person saw, in English. Change these with the screens (frontend `auth-copy.ts` and `EmailNewsSetting.tsx`). */
 export const NEWS_WORDS = {
@@ -63,6 +63,13 @@ export async function sendWaitingChoices(db: any): Promise<number> {
 export async function unsubscribedInMailchimp(db: any, email: string, happenedAt?: Date): Promise<boolean> {
   const [user] = rows(await db.execute(sql`SELECT u.id FROM users u JOIN email_news_choices c ON c.user_id=u.id WHERE lower(u.email)=${email.trim().toLowerCase()} AND c.wants`));
   return user ? saveEmailNewsChoice(db, user.id, false, 'mailchimp', happenedAt) : false;
+}
+
+/** Turns the switch off for everyone who unsubscribed in Mailchimp since this time. Safe to repeat and to run on several servers. */
+export async function copyUnsubscribes(db: any, since: Date): Promise<number> {
+  let changed = 0;
+  for (const { email, changedAt } of await readUnsubscribed(since)) if (await unsubscribedInMailchimp(db, email, changedAt)) changed += 1;
+  return changed;
 }
 
 /** PLAN-0173 step. Mailchimp first, then our own rows, so a failure leaves enough to try again. */

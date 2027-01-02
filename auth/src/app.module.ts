@@ -1,4 +1,5 @@
 import { SupportModule } from './modules/support/support.module';
+import { ScheduleModule } from '@nestjs/schedule';
 import { EmailNewsModule } from './modules/email-news/email-news.module';
 import { AccountDeletionModule } from './modules/account-deletion/account-deletion.module';
 import { PlatformAccessModule } from './modules/platform-access/platform-access.module';
@@ -23,6 +24,8 @@ import { FinancialAuthorizationModule } from './modules/financial-authorization/
       { name: 'short',  ttl: 1_000,  limit: 10  },   // 10 req/s burst
       { name: 'medium', ttl: 60_000, limit: 100 },   // 100 req/min
     ]),
+
+    ScheduleModule.forRoot(), // Timed jobs
 
     // ─── Core Modules ─────────────────────────────────────────────────────
     SupportModule,
